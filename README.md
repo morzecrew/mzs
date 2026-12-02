@@ -20,7 +20,7 @@ mzs -e '"a,b,a".split(",").tally' --json        # {"a":2,"b":1}
 ```sh
 git clone https://github.com/morzecrew/mzs.git && cd mzs
 go install ./cmd/mzs           # → $(go env GOPATH)/bin/mzs
-mzs --version                  # mzs 0.2.0
+mzs --version                  # mzs 0.3.0
 ```
 
 Go 1.26 or newer, and nothing else. `CGO_ENABLED=0 go build -o bin/mzs ./cmd/mzs` gives one

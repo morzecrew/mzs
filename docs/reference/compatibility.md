@@ -72,7 +72,7 @@ There is no version at which a *quiet* break is allowed.
 ## One version string
 
 ```sh
-mzs --version      # mzs 0.2.0
+mzs --version      # mzs 0.3.0
 ```
 
 The binary, the newest version section of [`CHANGELOG.md`](../../CHANGELOG.md) and every
