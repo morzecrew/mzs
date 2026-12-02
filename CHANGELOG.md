@@ -12,10 +12,16 @@ version.
 
 `Unreleased` is what is on `main` and not in a version yet, so a host reading this page can
 tell what updating today would give it. A version section carries the date its tag was cut;
-`0.1.0` has none because no tag has been cut yet — it is the version `mzs --version` prints,
-and the release is still ahead of it.
+`0.1.0` has none: no tag was cut for it.
 
 ## Unreleased
+
+Nothing yet.
+
+## 0.2.0 — 2026-12-02
+
+The first tagged release. It breaks programs `0.1.0` ran in the places marked *a deliberate
+break* below, so it is a MINOR (SPEC §21.4).
 
 ### Added
 

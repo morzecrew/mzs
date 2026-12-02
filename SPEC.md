@@ -5421,7 +5421,7 @@ existed — a misspelling is a near-miss suggestion (§17), not a promise.
 
 ### 21.4 The one exception, while MAJOR is `0`
 
-The version is `0.1.0`. What a MAJOR of `0` buys is exactly one thing: the promise of §21.1
+The version is `0.2.0`. What a MAJOR of `0` buys is exactly one thing: the promise of §21.1
 may be broken **deliberately** — with a MINOR bump, a `CHANGELOG.md` entry that says what
 moved, and a diagnostic under §21.3 wherever a diagnostic can carry the reader across. So
 `0.2.0` may break a program `0.1.0` ran, and it has to say so in the changelog; `0.1.1` may
