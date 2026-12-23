@@ -278,6 +278,7 @@ func TestNoSignatureHelpOutsideACall(t *testing.T) {
 		{"closed call", "print(1)\n", 0, 8},
 		{"closure body", "xs = [1]\nprint(xs.map { x -> ", 1, 20},
 		{"parameter list", "fn f(a, ", 0, 8},
+		{"record fields", "record P(x, y)\n", 0, 12},
 		{"unknown function", "nothing(1, ", 0, 11},
 	} {
 		t.Run(c.name, func(t *testing.T) {

@@ -78,7 +78,7 @@ func enclosingCall(src string) (call, bool) {
 				continue
 			}
 			if toks[i].Kind == token.LPAREN && i > 0 && toks[i-1].Kind == token.IDENT {
-				if i > 1 && toks[i-2].Kind == token.KW_FN {
+				if i > 1 && (toks[i-2].Kind == token.KW_FN || toks[i-2].Kind == token.IDENT && toks[i-2].Value == "record") {
 					return call{}, false // a parameter list being written, not a call
 				}
 				start := i + 1
