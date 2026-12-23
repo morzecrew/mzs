@@ -209,6 +209,19 @@ Language Server Protocol on stdin and stdout.
 | completion | members after a `.` — after `lib.` the exports of `include lib from "./lib.mzs"`, with their doc comments — and names, modules and keywords elsewhere |
 | format document | the whole file through `mzs fmt` |
 | outline | what the file declares, in source order |
+| quick fix | the fix-it a diagnostic names, applied: `'def' is not an mzs keyword; use 'fn'` offers "Replace with 'fn'", and `did you mean 'lower'?` offers "Replace with 'lower'" |
+| signature help | while a call is typed, its parameters with the one being typed marked, and the first line of the doc comment of a `fn` written in mzs |
+
+Quick fixes are offered where the change is mechanical:
+- the Ruby spellings with one answer (`def`, `and`/`or`/`not`, `elsif`, `loop`, `...`, `::`,
+  a `?` on a name), and `unless c`/`until c`, which become `if !(c)`/`while !(c)`;
+- every "did you mean" of a compile error;
+- a module used without its `include`, which adds the line below the file's includes;
+- `=` where `==` was meant.
+
+A message that asks you to restructure code, such as `do … end`, has no quick fix.
+
+The editor sends only what changed on each keystroke, so a long file is not re-sent whole.
 
 The [VS Code extension](../../editors/vscode/README.md) starts it for you. Any other editor
 needs one line of configuration naming the command `mzs lsp` for the `mzs` language.

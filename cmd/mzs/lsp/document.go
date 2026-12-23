@@ -39,6 +39,44 @@ func (d *document) setText(text string) {
 	d.lines = strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 }
 
+// applyChange applies one `contentChanges` entry: a span replaced, or the whole text
+// when the entry has no range (a client may send either under incremental sync).
+func (d *document) applyChange(c contentChange) {
+	if c.Range == nil {
+		d.setText(c.Text)
+		return
+	}
+	start, end := d.offset(c.Range.Start), d.offset(c.Range.End)
+	if end < start {
+		start, end = end, start
+	}
+	d.setText(d.text[:start] + c.Text + d.text[end:])
+}
+
+// offset converts a protocol position into a byte offset into the text. A position past
+// the end of its line means the end of the line, and one past the last line the end of
+// the text, as the protocol says; a character in the middle of a surrogate pair rounds
+// down to the start of the character (utf16Prefix).
+func (d *document) offset(p position) int {
+	if p.Line < 0 {
+		return 0
+	}
+	start := 0
+	for i := 0; i < p.Line; i++ {
+		nl := strings.IndexByte(d.text[start:], '\n')
+		if nl < 0 {
+			return len(d.text)
+		}
+		start += nl + 1
+	}
+	line := d.text[start:]
+	if nl := strings.IndexByte(line, '\n'); nl >= 0 {
+		line = line[:nl]
+	}
+	line = strings.TrimSuffix(line, "\r")
+	return start + len(utf16Prefix(line, p.Character))
+}
+
 // path is the file the URI names, or "" when it names something else. Only `file:` URIs
 // have a path, and only they can be jumped to.
 func (d *document) path() string { return uriToPath(d.uri) }

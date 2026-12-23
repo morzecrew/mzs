@@ -1,0 +1,312 @@
+package lsp
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"mzs/mzs"
+)
+
+func actionsAt(id int, uri string, sl, sc, el, ec int, only ...string) any {
+	ctx := map[string]any{"diagnostics": []any{}}
+	if len(only) > 0 {
+		ctx["only"] = only
+	}
+	return msg("textDocument/codeAction", id, map[string]any{
+		"textDocument": map[string]any{"uri": uri},
+		"range": map[string]any{
+			"start": map[string]any{"line": sl, "character": sc},
+			"end":   map[string]any{"line": el, "character": ec},
+		},
+		"context": ctx,
+	})
+}
+
+func actionsFor(t *testing.T, text string, sl, sc, el, ec int, only ...string) []codeAction {
+	t.Helper()
+	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(uri, text),
+		actionsAt(2, uri, sl, sc, el, ec, only...),
+		msg("exit", nil, nil),
+	)
+	var got []codeAction
+	into(t, s.reply(2)["result"], &got)
+	return got
+}
+
+// apply runs one action's edits over the text the way an editor does, last first, so
+// the test checks the program a user ends up with rather than the shape of the edits.
+func apply(t *testing.T, text string, a codeAction) string {
+	t.Helper()
+	d := newDocument(uri, text, 1)
+	edits := a.Edit.Changes[uri]
+	for i := len(edits) - 1; i >= 0; i-- {
+		e := edits[i]
+		d.applyChange(contentChange{Range: &e.Range, Text: e.NewText})
+	}
+	return d.text
+}
+
+func TestCodeActionsApplyTheFixIts(t *testing.T) {
+	cases := []struct {
+		name, text string
+		line, char int
+		title      string
+		want       string
+	}{
+		{"keyword", "def f(x) { x }\n", 0, 1, "Replace with 'fn'", "fn f(x) { x }\n"},
+		{"ruby operator", "x = [1, 2]\ny = 1 and 2\n", 1, 7, "Replace with '&&'", "x = [1, 2]\ny = 1 && 2\n"},
+		{"range", "xs = 1...3\n", 0, 7, "Replace with '..<'", "xs = 1..<3\n"},
+		{"unless wraps its condition", "x = 3\nunless x > 1 { 2 }\n", 1, 0, "Replace with 'if !(…)'",
+			"x = 3\nif !(x > 1) { 2 }\n"},
+		{"until wraps its condition", "a = 1\nuntil a == 3 { a += 1 }\n", 1, 2, "Replace with 'while !(…)'",
+			"a = 1\nwhile !(a == 3) { a += 1 }\n"},
+		{"renamed method", "s = \"A\"\nt = s.downcase\n", 1, 8, "Replace with 'lower'", "s = \"A\"\nt = s.lower\n"},
+		{"misspelt method", "n = \"abc\".lenght\n", 0, 12, "Replace with 'len'", "n = \"abc\".len\n"},
+		{"misspelt function", "printn(1)\n", 0, 0, "Replace with 'print'", "print(1)\n"},
+		{"predicate question mark", "xs = [1]\nb = xs.empty?\n", 1, 12, "Remove the '?'", "xs = [1]\nb = xs.empty\n"},
+		{"warning", "a = 0\nif a = 1 { 2 }\n", 1, 5, "Replace with '=='", "a = 0\nif a == 1 { 2 }\n"},
+		{"include after the header", "## A tool.\nx = json.parse(\"1\")\n", 1, 4, "Add 'include json'",
+			"## A tool.\ninclude json\nx = json.parse(\"1\")\n"},
+		{"include after the includes", "include math\nx = json.parse(\"1\")\n", 1, 4, "Add 'include json'",
+			"include math\ninclude json\nx = json.parse(\"1\")\n"},
+		{"after an emoji", "s = \"😀\"; t = s.downcase\n", 0, 16, "Replace with 'lower'", "s = \"😀\"; t = s.lower\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := actionsFor(t, c.text, c.line, c.char, c.line, c.char)
+			if len(got) != 1 {
+				t.Fatalf("actions = %+v, want one", got)
+			}
+			a := got[0]
+			if a.Title != c.title || a.Kind != "quickfix" || !a.IsPreferred || len(a.Diagnostics) != 1 {
+				t.Errorf("action = %+v", a)
+			}
+			if out := apply(t, c.text, a); out != c.want {
+				t.Errorf("applied:\n%q\nwant\n%q", out, c.want)
+			}
+		})
+	}
+}
+
+func TestCodeActionsOnlyWhereAsked(t *testing.T) {
+	text := "x = 1\ndef f(a) { a }\n"
+	if got := actionsFor(t, text, 0, 0, 0, 5); len(got) != 0 {
+		t.Errorf("a range off the diagnostic got %+v", got)
+	}
+	if got := actionsFor(t, text, 0, 0, 1, 1); len(got) != 1 {
+		t.Errorf("a range across the diagnostic got %+v", got)
+	}
+	if got := actionsFor(t, text, 1, 0, 1, 0, "refactor"); len(got) != 0 {
+		t.Errorf("a refactor-only request got quick fixes: %+v", got)
+	}
+	if got := actionsFor(t, text, 1, 0, 1, 0, "quickfix"); len(got) != 1 {
+		t.Errorf("a quickfix request got %+v", got)
+	}
+	// A message that asks a person to restructure offers nothing.
+	if got := actionsFor(t, "if true do\n  1\nend\n", 0, 8, 0, 8); len(got) != 0 {
+		t.Errorf("do/end offered %+v", got)
+	}
+}
+
+func TestAStaleFixIsDropped(t *testing.T) {
+	d := newDocument(uri, "x = 1\n", 1)
+	fix := &mzs.Fix{Title: "t", Edits: []mzs.Edit{{Line: 1, Col: 1, Old: "def", New: "fn"}}}
+	if _, ok := d.textEdits(fix); ok {
+		t.Error("an edit whose old text is not there was converted")
+	}
+	fix.Edits[0] = mzs.Edit{Line: 9, Col: 1, Old: "", New: "x"}
+	if _, ok := d.textEdits(fix); ok {
+		t.Error("an edit past the end was converted")
+	}
+	fix.Edits[0] = mzs.Edit{Line: 1, Col: 6, Old: "", New: "!"}
+	if got, ok := d.textEdits(fix); !ok || got[0].Range.Start.Character != 5 {
+		t.Errorf("an insertion at the end of a line = %+v, %v", got, ok)
+	}
+}
+
+func TestIncrementalChanges(t *testing.T) {
+	change := func(version int, changes ...any) any {
+		return msg("textDocument/didChange", nil, map[string]any{
+			"textDocument":   map[string]any{"uri": uri, "version": version},
+			"contentChanges": changes,
+		})
+	}
+	span := func(sl, sc, el, ec int, text string) any {
+		return map[string]any{
+			"range": map[string]any{
+				"start": map[string]any{"line": sl, "character": sc},
+				"end":   map[string]any{"line": el, "character": ec},
+			},
+			"text": text,
+		}
+	}
+	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(uri, "s = \"😀\"; x = nope\ny = 2\n"),
+		// The emoji is two UTF-16 units: `nope` starts at character 14.
+		change(2, span(0, 14, 0, 18, "1")),
+		// Changes apply in order, each to the text the last one left.
+		change(3, span(1, 4, 1, 5, "3"), span(1, 0, 1, 0, "# c\n")),
+		at("textDocument/hover", uri, 2, 2, 0),
+		msg("exit", nil, nil),
+	)
+	var last publishDiagnosticsParams
+	for _, m := range s.out {
+		var method string
+		if raw, ok := m["method"]; ok && json.Unmarshal(raw, &method) == nil && method == "textDocument/publishDiagnostics" {
+			into(t, m["params"], &last)
+		}
+	}
+	if len(last.Diagnostics) != 0 || last.Version != 3 {
+		t.Errorf("after the edits: %+v", last)
+	}
+	var h hover
+	into(t, s.reply(2)["result"], &h)
+	if !strings.Contains(h.Contents.Value, "y") {
+		t.Errorf("hover on the moved line = %q", h.Contents.Value)
+	}
+
+	d := newDocument(uri, "a\r\nbc\r\n", 1)
+	d.applyChange(contentChange{Range: &rng{Start: position{1, 1}, End: position{1, 9}}, Text: "X"})
+	if d.text != "a\r\nbX\r\n" {
+		t.Errorf("CRLF edit = %q", d.text)
+	}
+	d.applyChange(contentChange{Text: "whole"})
+	if d.text != "whole" {
+		t.Errorf("a change without a range = %q", d.text)
+	}
+	d.applyChange(contentChange{Range: &rng{Start: position{7, 0}, End: position{9, 0}}, Text: "!"})
+	if d.text != "whole!" {
+		t.Errorf("a change past the end = %q", d.text)
+	}
+}
+
+func sigAt(t *testing.T, text string, line, char int) *signatureHelp {
+	t.Helper()
+	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(uri, text),
+		at("textDocument/signatureHelp", uri, 2, line, char),
+		msg("exit", nil, nil),
+	)
+	raw := s.reply(2)["result"]
+	if string(raw) == "null" {
+		return nil
+	}
+	var h signatureHelp
+	into(t, raw, &h)
+	return &h
+}
+
+func labels(ps []parameterInformation) []string {
+	out := make([]string, len(ps))
+	for i, p := range ps {
+		out[i] = p.Label
+	}
+	return out
+}
+
+func TestSignatureHelp(t *testing.T) {
+	cases := []struct {
+		name, text string
+		line, char int
+		label      string
+		params     []string
+		active     int
+		doc        string
+	}{
+		{"own fn, second argument", "## Sums a cart.\nfn total(items, cur = \"USD\") { items }\ntotal(1, ", 2, 9,
+			"fn total(items, cur = \"USD\")", []string{"items", "cur = \"USD\""}, 1, "Sums a cart."},
+		{"named argument", "fn f(a, b = 2, c = 3) { a }\nf(1, c = ", 1, 9,
+			"fn f(a, b = 2, c = 3)", []string{"a", "b = 2", "c = 3"}, 2, ""},
+		{"closed calls are skipped", "fn f(a, b) { a }\nfn g(x, y) { x }\nf(g(1, 2), ", 2, 11,
+			"fn f(a, b)", []string{"a", "b"}, 1, ""},
+		{"commas inside an array are not the call's", "fn f(a, b) { a }\nf([1, 2, ", 1, 9,
+			"fn f(a, b)", []string{"a", "b"}, 0, ""},
+		{"UFCS passes the receiver first", "fn add(a, b) { a + b }\nx = 1\nx.add(", 2, 6,
+			"fn add(a, b)", []string{"a", "b"}, 1, ""},
+		{"declared below the call", "f(1, \nfn f(a, b) { a }\n", 0, 5,
+			"fn f(a, b)", []string{"a", "b"}, 1, ""},
+		{"record", "record P(x, y)\np = P(1, ", 1, 9, "record P(x, y)", []string{"x", "y"}, 1, ""},
+		{"builtin", "range(0, ", 0, 9, "range(a: int, b: int = nil, step: int = 1) -> array",
+			[]string{"a: int", "b: int = nil", "step: int = 1"}, 1, ""},
+		{"rest parameter", "println(1, 2, 3, ", 0, 17, "println(*args) -> nil", []string{"*args"}, 0, ""},
+		{"method", "s = \"a\"\ns.replace(\"a\", ", 1, 15, ".replace(pat: string | regex, repl: string | fn) -> string",
+			[]string{"pat: string | regex", "repl: string | fn"}, 1, ""},
+		{"module member", "include math\nmath.sqrt(", 1, 10, "math.sqrt(…) -> float", []string{}, 0, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := sigAt(t, c.text, c.line, c.char)
+			if h == nil || len(h.Signatures) != 1 {
+				t.Fatalf("signature help = %+v", h)
+			}
+			sig := h.Signatures[0]
+			if sig.Label != c.label {
+				t.Errorf("label = %q, want %q", sig.Label, c.label)
+			}
+			if got := labels(sig.Parameters); !reflect.DeepEqual(got, c.params) {
+				t.Errorf("parameters = %q, want %q", got, c.params)
+			}
+			for _, p := range sig.Parameters {
+				if !strings.Contains(sig.Label, p.Label) {
+					t.Errorf("parameter %q is not in the label", p.Label)
+				}
+			}
+			if h.ActiveParameter != c.active {
+				t.Errorf("active parameter = %d, want %d", h.ActiveParameter, c.active)
+			}
+			if c.doc != "" && (sig.Documentation == nil || sig.Documentation.Value != c.doc) {
+				t.Errorf("documentation = %+v, want %q", sig.Documentation, c.doc)
+			}
+		})
+	}
+}
+
+func TestNoSignatureHelpOutsideACall(t *testing.T) {
+	for _, c := range []struct {
+		name, text string
+		line, char int
+	}{
+		{"top level", "x = 1\n", 0, 5},
+		{"closed call", "print(1)\n", 0, 8},
+		{"closure body", "xs = [1]\nprint(xs.map { x -> ", 1, 20},
+		{"parameter list", "fn f(a, ", 0, 8},
+		{"unknown function", "nothing(1, ", 0, 11},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if h := sigAt(t, c.text, c.line, c.char); h != nil {
+				t.Errorf("signature help = %+v", h)
+			}
+		})
+	}
+}
+
+func TestSignatureHelpForAnIncludedModule(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "lib.mzs"),
+		[]byte("## Total of a cart.\n## Raises.\nexport fn total(items, cur = \"USD\") { items.len }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	main := pathToURI(filepath.Join(dir, "main.mzs"))
+	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(main, "include lib from \"./lib.mzs\"\nlib.total([], "),
+		at("textDocument/signatureHelp", main, 2, 1, 14),
+		msg("exit", nil, nil),
+	)
+	var h signatureHelp
+	into(t, s.reply(2)["result"], &h)
+	if len(h.Signatures) != 1 || h.Signatures[0].Label != "fn total(items, cur = \"USD\")" || h.ActiveParameter != 1 {
+		t.Fatalf("signature help = %+v", h)
+	}
+	if doc := h.Signatures[0].Documentation; doc == nil || doc.Value != "Total of a cart." {
+		t.Errorf("documentation = %+v, want the summary line", doc)
+	}
+}

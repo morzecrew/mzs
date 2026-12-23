@@ -192,6 +192,44 @@ type Warning struct {
 	Msg  string
 	Line int
 	Col  int
+	// Fix is the mechanical correction the message names, or nil (§17).
+	Fix *Fix
+}
+
+// Fix is a fix-it as edits to the source: what a diagnostic's "use 'fn'" or "did you
+// mean 'lower'?" says to change, in a form a tool can apply (§17). A diagnostic carries
+// one only when the change is mechanical; "use braces: if c { … }" asks a person.
+//
+// The edits do not overlap and are listed in source order. An editor applies them all
+// at once; a tool applying them one by one goes from the last to the first, so the
+// positions of the ones still to come stay true.
+type Fix struct {
+	Title string // what applying it does: "Replace with 'lower'"
+	Edits []Edit
+}
+
+// Edit replaces Old, which starts at Line:Col, with New. Lines count from 1 and columns
+// in runes from 1, as every position in a diagnostic does, and Old never spans a line
+// break. An empty Old is an insertion.
+//
+// Old is the text exactly as the compiler read it. A tool holding a copy of the source
+// that has changed since compares it first and drops a fix that no longer applies,
+// rather than rewriting text that is not there any more.
+type Edit struct {
+	Line, Col int
+	Old, New  string
+}
+
+// renameFix is the fix-it of a "did you mean" diagnostic: the name the reader wrote, at
+// the position the diagnostic points to, replaced with the suggestion.
+func renameFix(line, col int, name, to string) *Fix {
+	if name == "" || to == "" || name == to || line < 1 {
+		return nil
+	}
+	return &Fix{
+		Title: "Replace with '" + to + "'",
+		Edits: []Edit{{Line: line, Col: col, Old: name, New: to}},
+	}
 }
 
 func (w Warning) String() string {
@@ -206,13 +244,16 @@ func (w Warning) String() string {
 // error, a `raise`, or a limit. Every Error carries a position — a node without one is
 // a bug (§17).
 type Error struct {
-	Kind    string
-	Msg     string
-	File    string
-	Line    int
-	Col     int
-	Stack   []Frame
-	Data    Value
+	Kind  string
+	Msg   string
+	File  string
+	Line  int
+	Col   int
+	Stack []Frame
+	Data  Value
+	// Fix is the mechanical correction the message names, or nil. Only compile errors
+	// carry one (§17): a runtime error points at an expression, not at text to change.
+	Fix     *Fix
 	wrapped error
 }
 
@@ -793,19 +834,26 @@ var errNilChain = errors.New("mzs: nil chain")
 // undefinedNameMessage is the §17 diagnostic for a name that resolved to nothing. A
 // name that is a module the program never included is the common case now that nothing
 // is ambient (§12.8), and saying so beats a suggestion list that cannot help.
-func undefinedNameMessage(in *Interp, name string, visible []string) string {
+func undefinedNameMessage(in *Interp, name string, visible []string) (string, nameFix) {
 	if _, ok := lookupIncludable(in, name); ok {
-		return fmt.Sprintf("undefined variable '%s' (add `include %s` at the top of the file)", name, name)
+		return fmt.Sprintf("undefined variable '%s' (add `include %s` at the top of the file)", name, name), nameFix{include: name}
 	}
 	if _, ok := moduleGateOf(name); ok {
 		// A module that exists but is gated off: the fix is a host option, not a line
 		// at the top of the file.
-		return unknownModuleMessage(in, name)
+		return unknownModuleMessage(in, name), nameFix{}
 	}
 	if gap := capabilityGap(in, name); gap != "" {
-		return fmt.Sprintf("undefined variable '%s': %s", name, gap)
+		return fmt.Sprintf("undefined variable '%s': %s", name, gap), nameFix{}
 	}
-	return undefinedVariableError(name, visible).Msg
+	return undefinedVariableError(name, visible).Msg, nameFix{rename: suggest(name, append(BuiltinNames(), visible...))}
+}
+
+// nameFix is what the message of undefinedNameMessage tells the reader to do, for the
+// compiler to turn into a fix-it: write another name, or include a module.
+type nameFix struct {
+	rename  string
+	include string
 }
 
 // ctrlOf reports whether err is a control signal, and which.

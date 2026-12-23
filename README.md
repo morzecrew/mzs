@@ -20,7 +20,7 @@ mzs -e '"a,b,a".split(",").tally' --json        # {"a":2,"b":1}
 ```sh
 git clone https://github.com/morzecrew/mzs.git && cd mzs
 go install ./cmd/mzs           # → $(go env GOPATH)/bin/mzs
-mzs --version                  # mzs 0.3.0
+mzs --version                  # mzs 0.4.0
 ```
 
 Go 1.26 or newer, and nothing else. `CGO_ENABLED=0 go build -o bin/mzs ./cmd/mzs` gives one
@@ -40,7 +40,7 @@ prebuilt executable for Linux, macOS or Windows from the
 | `mzs` | the REPL — arrow keys, history, Tab completion, coloured as you type |
 | `mzs fmt -w src/` | one spelling of a program, with nothing to configure |
 | `mzs test` | run the `*_test.mzs` files, each in its own isolated run |
-| `mzs lsp` | the language server: the compiler's diagnostics, in your editor |
+| `mzs lsp` | the language server: the compiler's diagnostics and their quick fixes, in your editor |
 | `mzs doc lib.mzs` | the file's declarations and their `##` doc comments, as Markdown |
 
 → [every flag](docs/cli/README.md) · [pipes and line mode](docs/cli/input.md) ·

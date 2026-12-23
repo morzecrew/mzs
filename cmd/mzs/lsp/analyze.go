@@ -62,27 +62,43 @@ var errNoFS = errors.New("mzs lsp: the language server does not read files")
 // diagnostics: the errors of §17 and the warnings of §11.5, each pointing where the
 // compiler pointed.
 func diagnose(d *document) []diagnostic {
+	found := analyze(d)
+	out := make([]diagnostic, len(found))
+	for i, f := range found {
+		out[i] = f.diag
+	}
+	return out
+}
+
+// finding is one diagnostic with the fix-it the compiler attached to it, if any.
+type finding struct {
+	diag diagnostic
+	fix  *mzs.Fix
+}
+
+// analyze is diagnose keeping each diagnostic's fix-it, for the code actions.
+func analyze(d *document) []finding {
 	in := mzs.New(checkOptions())
 	prog, err := in.Compile(d.name(), d.text)
-	out := []diagnostic{}
+	out := []finding{}
 	for _, e := range flatten(err) {
-		out = append(out, diagnostic{
+		out = append(out, finding{diagnostic{
 			Range:    d.spanAt(e.Line, e.Col),
 			Severity: severityError,
 			Source:   "mzs",
 			Code:     e.Kind,
 			Message:  e.Msg,
-		})
+		}, e.Fix})
 	}
 	if prog != nil {
 		for _, w := range prog.Warnings() {
-			out = append(out, diagnostic{
+			out = append(out, finding{diagnostic{
 				Range:    d.spanAt(w.Line, w.Col),
 				Severity: severityWarning,
 				Source:   "mzs",
 				Code:     w.Code,
 				Message:  w.Msg,
-			})
+			}, w.Fix})
 		}
 	}
 	return out

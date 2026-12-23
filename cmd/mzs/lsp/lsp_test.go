@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -133,8 +134,14 @@ func TestInitializeAdvertisesWhatIsImplemented(t *testing.T) {
 	if !c.HoverProvider || !c.DefinitionProvider || !c.DocumentFormattingProvider || !c.DocumentSymbolProvider {
 		t.Errorf("a capability is missing: %+v", c)
 	}
-	if c.TextDocumentSync.Change != 1 {
-		t.Errorf("sync kind = %d, want 1 (full)", c.TextDocumentSync.Change)
+	if c.TextDocumentSync.Change != 2 {
+		t.Errorf("sync kind = %d, want 2 (incremental)", c.TextDocumentSync.Change)
+	}
+	if !reflect.DeepEqual(c.CodeActionProvider.CodeActionKinds, []string{"quickfix"}) {
+		t.Errorf("code actions = %+v", c.CodeActionProvider)
+	}
+	if !reflect.DeepEqual(c.SignatureHelpProvider.TriggerCharacters, []string{"(", ","}) {
+		t.Errorf("signature help = %+v", c.SignatureHelpProvider)
 	}
 	if res.ServerInfo.Name != "mzs" {
 		t.Errorf("server name = %q", res.ServerInfo.Name)

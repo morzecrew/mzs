@@ -89,14 +89,20 @@ func (s *server) handle(req *request) error {
 			Capabilities: serverCapabilities{
 				TextDocumentSync: textDocumentSyncOptions{
 					OpenClose: true,
-					Change:    1, // the whole text on every change
-					Save:      true,
+					Change:    2, // only the edited spans
+
+					Save: true,
 				},
 				HoverProvider:              true,
 				DefinitionProvider:         true,
 				DocumentFormattingProvider: true,
 				DocumentSymbolProvider:     true,
 				CompletionProvider:         completionOptions{TriggerCharacters: []string{"."}},
+				CodeActionProvider:         codeActionOptions{CodeActionKinds: []string{"quickfix"}},
+				SignatureHelpProvider: signatureHelpOptions{
+					TriggerCharacters:   []string{"(", ","},
+					RetriggerCharacters: []string{")"},
+				},
 			},
 			ServerInfo: serverInfo{Name: "mzs", Version: s.version},
 		})
@@ -127,9 +133,10 @@ func (s *server) handle(req *request) error {
 			d = newDocument(p.TextDocument.URI, "", p.TextDocument.Version)
 			s.put(d)
 		}
-		if n := len(p.Changes); n > 0 {
-			// Full sync: the last change carries the whole document.
-			d.setText(p.Changes[n-1].Text)
+		// Incremental sync: each change is a span of the text as the changes before it
+		// left it, so they apply in order (RFC 0019 §5).
+		for _, c := range p.Changes {
+			d.applyChange(c)
 		}
 		d.version = p.TextDocument.Version
 		return s.publish(d)
@@ -222,6 +229,32 @@ func (s *server) handle(req *request) error {
 			return s.conn.reply(req.ID, []documentSymbol{})
 		}
 		return s.conn.reply(req.ID, symbolsOf(d))
+
+	case "textDocument/codeAction":
+		var p codeActionParams
+		if err := unmarshal(req.Params, &p); err != nil {
+			return s.badParams(req, err)
+		}
+		d := s.get(p.TextDocument.URI)
+		if d == nil {
+			return s.conn.reply(req.ID, []codeAction{})
+		}
+		return s.conn.reply(req.ID, codeActions(d, p))
+
+	case "textDocument/signatureHelp":
+		var p textDocumentPositionParams
+		if err := unmarshal(req.Params, &p); err != nil {
+			return s.badParams(req, err)
+		}
+		d := s.get(p.TextDocument.URI)
+		if d == nil {
+			return s.conn.reply(req.ID, nil)
+		}
+		h, ok := signatureAt(d, p.Position)
+		if !ok {
+			return s.conn.reply(req.ID, nil)
+		}
+		return s.conn.reply(req.ID, h)
 
 	case "textDocument/formatting":
 		var p textDocumentParams

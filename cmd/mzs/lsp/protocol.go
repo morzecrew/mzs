@@ -39,11 +39,10 @@ type didOpenParams struct {
 }
 
 type contentChange struct {
-	// Range is absent for a full-document change, which is the only kind this server
-	// asks for: `TextDocumentSyncKind.Full`. Whole-file compilation is what produces the
-	// diagnostics anyway, so an incremental update would be bookkeeping with nothing
-	// downstream to spend it on.
-	Text string `json:"text"`
+	// Range is the span Text replaces. It is absent when Text is the whole document,
+	// which a client may still send under incremental sync.
+	Range *rng   `json:"range,omitempty"`
+	Text  string `json:"text"`
 }
 
 type didChangeParams struct {
@@ -155,12 +154,66 @@ type serverCapabilities struct {
 	DocumentFormattingProvider bool                    `json:"documentFormattingProvider"`
 	CompletionProvider         completionOptions       `json:"completionProvider"`
 	DocumentSymbolProvider     bool                    `json:"documentSymbolProvider"`
+	CodeActionProvider         codeActionOptions       `json:"codeActionProvider"`
+	SignatureHelpProvider      signatureHelpOptions    `json:"signatureHelpProvider"`
 }
 
 type textDocumentSyncOptions struct {
 	OpenClose bool `json:"openClose"`
-	Change    int  `json:"change"` // 1 = full text on every change
+	Change    int  `json:"change"` // 2 = only the edited spans on each change
 	Save      bool `json:"save"`
+}
+
+type codeActionOptions struct {
+	CodeActionKinds []string `json:"codeActionKinds"`
+}
+
+type signatureHelpOptions struct {
+	TriggerCharacters   []string `json:"triggerCharacters"`
+	RetriggerCharacters []string `json:"retriggerCharacters,omitempty"`
+}
+
+// codeActionParams is a request for the actions available over a range. The client
+// sends the diagnostics it shows there; the server answers from its own compile of the
+// text instead, which is what the fix-its belong to.
+type codeActionParams struct {
+	TextDocument textDocumentIdentifier `json:"textDocument"`
+	Range        rng                    `json:"range"`
+	Context      codeActionContext      `json:"context"`
+}
+
+type codeActionContext struct {
+	// Only is the kinds the client asked for, or nothing for every kind.
+	Only []string `json:"only,omitempty"`
+}
+
+type codeAction struct {
+	Title       string        `json:"title"`
+	Kind        string        `json:"kind"`
+	Diagnostics []diagnostic  `json:"diagnostics"`
+	IsPreferred bool          `json:"isPreferred"`
+	Edit        workspaceEdit `json:"edit"`
+}
+
+type workspaceEdit struct {
+	Changes map[string][]textEdit `json:"changes"`
+}
+
+type signatureHelp struct {
+	Signatures      []signatureInformation `json:"signatures"`
+	ActiveSignature int                    `json:"activeSignature"`
+	ActiveParameter int                    `json:"activeParameter"`
+}
+
+type signatureInformation struct {
+	Label         string                 `json:"label"`
+	Documentation *markupContent         `json:"documentation,omitempty"`
+	Parameters    []parameterInformation `json:"parameters"`
+}
+
+// parameterInformation names a parameter by the text it has in the signature's label.
+type parameterInformation struct {
+	Label string `json:"label"`
 }
 
 type completionOptions struct {

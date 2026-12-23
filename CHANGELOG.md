@@ -28,6 +28,34 @@ everything since.
 
 Nothing yet.
 
+## 0.4.0 — 2026-12-23
+
+### Added
+
+- **Quick fixes in the editor** (RFC 0019, part 5). `mzs lsp` answers
+  `textDocument/codeAction`. A diagnostic whose message names one mechanical change offers
+  it as a one-click fix:
+  - `'def' is not an mzs keyword; use 'fn'` → "Replace with 'fn'";
+  - `did you mean 'lower'?` → "Replace with 'lower'";
+  - `unless c` → `if !(c)`;
+  - a module used without its `include` → the `include` line added;
+  - `=` where `==` was meant → `==`.
+
+  SPEC §17 lists every diagnostic that carries one.
+- **Fix-its for embedders: `Error.Fix` and `Warning.Fix`.** A compile diagnostic like
+  those above carries its fix-it as a title and edits. Each edit names a line, a rune
+  column, the exact text it replaces and the new text, so a tool holding a changed copy
+  of the source can tell that a fix no longer applies. A runtime error carries none
+  (SPEC §17, docs/embedding/errors.md).
+- **Signature help in the editor.** While a call is typed, `mzs lsp` shows its parameters
+  with the one being typed marked. A `name =` argument marks that parameter.
+  - It covers builtins, methods, module members, and the `fn`s and `record`s of the
+    file and of an `include … from` module.
+  - A script `fn` shows the first line of its doc comment, even while the file around
+    the call does not parse.
+- **Incremental sync.** The editor sends only the edited spans of a document, not the
+  whole text on every keystroke.
+
 ## 0.3.0 — 2026-12-23
 
 ### Added
