@@ -43,10 +43,12 @@ type Edit struct {
 }
 ```
 
-Apply the edits last first, so the positions of the ones still to come stay true. `Old`
-is there to compare against: a host holding a copy of the source that has changed since
-the compile drops a fix whose `Old` is not where it says, rather than rewriting text that
-moved. Positions count the source as the lexer reads it, without a leading byte-order
+Apply the edits last first, so the positions of the ones still to come stay true. A fix
+belongs to the exact text that was compiled: apply it to that text, and if the buffer may
+have changed since, compare it with what you compiled (or its revision) first, and
+compile again when it differs. `Old` is a last check, not a substitute: a host that finds
+`Old` missing where it says drops the fix, but an insertion has an empty `Old`, and a
+replaced word can also stand at the same place in changed code. Positions count the source as the lexer reads it, without a leading byte-order
 mark: on line 1 of a buffer that starts with U+FEFF, column 1 is the character after the
 mark, so an insertion there goes after it. Only a mechanical change gets a `Fix`. A message that asks a person to restructure
 code (`use braces: if c { … }`) has none, and neither does a runtime error, which points

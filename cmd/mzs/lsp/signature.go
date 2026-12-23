@@ -18,7 +18,7 @@ func signatureAt(d *document, p position) (signatureHelp, bool) {
 	if !ok {
 		return signatureHelp{}, false
 	}
-	sig, ok := signatureFor(d, c)
+	sig, ok := signatureFor(d, c, d.offset(p))
 	if !ok {
 		return signatureHelp{}, false
 	}
@@ -135,16 +135,16 @@ type signature struct {
 // signatureFor looks the call up the way the program resolves it (§4.3, §8.7):
 //   - `m.f(` where m is a module: the module's member. A stdlib module name counts as
 //     one when nothing in the file is called f — the include may simply not be written
-//     yet — or when the file includes it and never binds the name as a value. With a
-//     `fn sqrt` in the file, `math = 9` or a parameter called math make `math.sqrt(`
-//     the script's (UFCS). Without a tree there is no scope to consult, so a name bound
-//     as a value anywhere counts as a value everywhere; it only decides between two
-//     signatures the program could mean.
+//     yet — or when the file includes it and the name is not bound as a value where the
+//     cursor is. With a `fn sqrt` in the file, `math = 9` before the call, or a
+//     parameter called math of the function the call is in, make `math.sqrt(` the
+//     script's (UFCS). A call being typed has no tree, so the scopes are read from the
+//     braces up to the cursor (boundAsValue).
 //   - `x.f(`: a function the file declares under that name, then the method, then a
 //     builtin, the last two reached by UFCS (D18).
 //   - `f(`: a function the file declares, then a builtin, then a method called with its
 //     receiver first (`join(xs, ",")`).
-func signatureFor(d *document, c call) (signature, bool) {
+func signatureFor(d *document, c call, at int) (signature, bool) {
 	a := apidoc.Load()
 	var script *doccomment.Item
 	for _, it := range fileSignatures(d) {
@@ -164,7 +164,7 @@ func signatureFor(d *document, c call) (signature, bool) {
 			}
 			return signature{}, false
 		}
-		if a.IsModule(c.recv) && (script == nil || includesModule(d, c.recv) && !boundAsValue(d, c.recv)) {
+		if a.IsModule(c.recv) && (script == nil || includesModule(d, c.recv) && !boundAsValue(d.text[:at], c.recv)) {
 			if e, ok := a.Member(c.recv, c.name); ok {
 				return signature{info: stdlibSignature(c.recv+"."+c.name, e)}, true
 			}
@@ -176,7 +176,7 @@ func signatureFor(d *document, c call) (signature, bool) {
 	}
 	e, kinds := a.Method(c.name)
 	if c.method && len(kinds) > 0 {
-		return signature{info: stdlibSignature("."+c.name, e)}, true
+		return signature{info: dotMethodSignature(c.name, e)}, true
 	}
 	if b, ok := a.Builtin(c.name); ok {
 		return signature{info: stdlibSignature(c.name, b), ufcs: true}, true
@@ -208,29 +208,57 @@ func includesModule(d *document, name string) bool {
 	return false
 }
 
-// boundAsValue reports whether the file binds name as a value somewhere: assigns it,
-// takes it as a parameter of a `fn` or a closure, or loops over it with `for`.
-func boundAsValue(d *document, name string) bool {
-	toks, _, _, _ := lexer.Scan(d.name(), d.text)
+// boundAsValue reports whether name is bound as a value where src, the text up to the
+// cursor, ends: by an assignment, as a parameter of a `fn` or a closure, or as a `for`
+// variable, in a scope still open there. Scopes are the braces: a fn's parameters live in
+// its body, a closure's in its braces, a loop variable in the loop's body, and an
+// assignment in the braces it is written in (the file, at the top). A parameter of an
+// unrelated function does not make `math.sqrt(` at the top level the script's.
+func boundAsValue(src, name string) bool {
+	toks, _, _, _ := lexer.Scan("", src)
 	is := func(i int) bool {
 		return i >= 0 && i < len(toks) && toks[i].Kind == token.IDENT && toks[i].Value == name
 	}
-	for i := range toks {
+	type scope struct {
+		bound bool
+		paren int // the bracket depth the scope opened at: `f(math = 1)` is an argument
+	}
+	stack := []scope{{}}
+	paren := 0
+	pending, pendingSet := false, false // the next `{` is a fn's or a loop's body
+	for i := 0; i < len(toks); i++ {
 		switch toks[i].Kind {
+		case token.LPAREN, token.LBRACKET:
+			paren++
+		case token.RPAREN, token.RBRACKET:
+			paren--
+		case token.LBRACE:
+			bound := false
+			if pendingSet {
+				bound, pending, pendingSet = pending, false, false
+			} else {
+				// A closure's parameters run up to its `->`: `{ math -> … }`, `{ (a, math) -> … }`.
+				j := i + 1
+				for j < len(toks) && (toks[j].Kind == token.COMMA || toks[j].Kind == token.IDENT ||
+					toks[j].Kind == token.LPAREN || toks[j].Kind == token.RPAREN) {
+					if is(j) {
+						bound = true
+					}
+					j++
+				}
+				if j >= len(toks) || toks[j].Kind != token.ARROW {
+					bound = false
+				}
+			}
+			stack = append(stack, scope{bound: bound, paren: paren})
+		case token.RBRACE:
+			if len(stack) > 1 {
+				stack = stack[:len(stack)-1]
+			}
 		case token.IDENT:
-			if !is(i) {
-				continue
-			}
-			if i+1 < len(toks) && toks[i+1].Kind == token.ASSIGN {
-				return true // `math = 9`, and `f(math = 9)`, which is harmless here
-			}
-			// A closure's parameters run up to its `->`: `{ math -> … }`, `{ (a, math) -> … }`.
-			j := i + 1
-			for j < len(toks) && (toks[j].Kind == token.COMMA || toks[j].Kind == token.IDENT || toks[j].Kind == token.RPAREN) {
-				j++
-			}
-			if j < len(toks) && toks[j].Kind == token.ARROW {
-				return true
+			top := &stack[len(stack)-1]
+			if is(i) && i+1 < len(toks) && toks[i+1].Kind == token.ASSIGN && paren == top.paren {
+				top.bound = true
 			}
 		case token.KW_FN:
 			// The parameter list: a name right after `(`, a `,` or a `*`, at its own depth.
@@ -241,29 +269,80 @@ func boundAsValue(d *document, name string) bool {
 			if j >= len(toks) || toks[j].Kind != token.LPAREN {
 				continue
 			}
-			for depth := 0; j < len(toks); j++ {
+			bound := false
+			depth := 0
+			for ; j < len(toks); j++ {
 				switch toks[j].Kind {
 				case token.LPAREN, token.LBRACKET, token.LBRACE:
 					depth++
 				case token.RPAREN, token.RBRACKET, token.RBRACE:
 					depth--
 				}
+				if depth == 1 && is(j) && (toks[j-1].Kind == token.LPAREN || toks[j-1].Kind == token.COMMA || toks[j-1].Kind == token.STAR) {
+					bound = true
+				}
 				if depth == 0 {
 					break
 				}
-				if depth == 1 && is(j) && (toks[j-1].Kind == token.LPAREN || toks[j-1].Kind == token.COMMA || toks[j-1].Kind == token.STAR) {
-					return true
-				}
 			}
+			i = j
+			pending, pendingSet = bound, true
 		case token.KW_FOR:
+			bound := false
 			for j := i + 1; j < len(toks) && toks[j].Kind != token.KW_IN && toks[j].Kind != token.LBRACE; j++ {
 				if is(j) {
-					return true
+					bound = true
 				}
 			}
+			pending, pendingSet = bound, true
+		}
+	}
+	for _, sc := range stack {
+		if sc.bound {
+			return true
 		}
 	}
 	return false
+}
+
+// spelled splits a table signature that spells its own name — `timeout(t, d: number)
+// -> any`, `json(x) -> string`, `call(*args)` — into the receiver it names first (empty
+// when the list starts with a `*rest`, which is the arguments), the parameters after
+// it, and what follows the list.
+func spelled(name, sig string) (recv, rest, tail string, ok bool) {
+	if !strings.HasPrefix(sig, name+"(") {
+		return "", "", "", false
+	}
+	open := len(name)
+	j := closing(sig, open)
+	if j < 0 {
+		return "", "", "", false
+	}
+	list, tail := sig[open+1:j], strings.TrimSpace(sig[j+1:])
+	first, after, _ := strings.Cut(list, ",")
+	if strings.HasPrefix(strings.TrimSpace(first), "*") {
+		return "", strings.TrimSpace(list), tail, true
+	}
+	return strings.TrimSpace(first), strings.TrimSpace(after), tail, true
+}
+
+// dotMethodSignature is the signature of `x.name(`: the table's parameter list, less a
+// receiver the entry spells out, since `x` is that argument.
+func dotMethodSignature(name string, e apidoc.Entry) signatureInformation {
+	sig := strings.Trim(e.Sig, "`")
+	_, rest, tail, ok := spelled(name, sig)
+	if !ok {
+		return stdlibSignature("."+name, e)
+	}
+	label := "." + name + "(" + rest + ")"
+	if tail != "" {
+		label += " " + tail
+	}
+	info := signatureInformation{Label: label, Parameters: params(label, len(name)+1)}
+	if e.Sem != "" {
+		info.Documentation = &markupContent{Kind: "markdown", Value: e.Sem}
+	}
+	return info
 }
 
 // prefixMethodSignature is a method's signature for the call that spells it as a
@@ -271,6 +350,22 @@ func boundAsValue(d *document, name string) bool {
 // first parameter, named by the kind it belongs to.
 func prefixMethodSignature(name, kind string, e apidoc.Entry) signatureInformation {
 	sig := strings.Trim(e.Sig, "`")
+	if recv, rest, tail, ok := spelled(name, sig); ok {
+		// The entry spells the call already: `timeout(t, d: number)` names its receiver
+		// first, `call(*args)` leaves it out, and it goes in front.
+		if recv == "" {
+			recv = kind
+		}
+		list := recv
+		if rest != "" {
+			list += ", " + rest
+		}
+		sig = "(" + list + ")"
+		if tail != "" {
+			sig += " " + tail
+		}
+		return signatureWith(name+sig, len(name), e)
+	}
 	// The table writes a method as `(params) {block} -> result`, where the block is the
 	// trailing closure of `xs.map { … }`. Called as a function the closure is one more
 	// argument, `map(xs, { (x) -> … })`, so it becomes a parameter, optional when the
@@ -308,6 +403,14 @@ func prefixMethodSignature(name, kind string, e apidoc.Entry) signatureInformati
 		label += " " + rest
 	}
 	info := signatureInformation{Label: label, Parameters: params(label, len(name))}
+	if e.Sem != "" {
+		info.Documentation = &markupContent{Kind: "markdown", Value: e.Sem}
+	}
+	return info
+}
+
+func signatureWith(label string, open int, e apidoc.Entry) signatureInformation {
+	info := signatureInformation{Label: label, Parameters: params(label, open)}
 	if e.Sem != "" {
 		info.Documentation = &markupContent{Kind: "markdown", Value: e.Sem}
 	}

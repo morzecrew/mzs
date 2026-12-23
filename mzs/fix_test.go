@@ -219,3 +219,29 @@ func TestRenameFixRefusesNothing(t *testing.T) {
 		}
 	}
 }
+
+// Warnings hands out copies: a caller editing a fix leaves the Program's own intact.
+func TestWarningsAreCopies(t *testing.T) {
+	in := New(DefaultOptions())
+	prog, err := in.Compile("w", "a = 0\nif a = 1 { 2 }")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := prog.Warnings()
+	var at int = -1
+	for i, w := range ws {
+		if w.Fix != nil && len(w.Fix.Edits) > 0 {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		t.Fatalf("warnings = %+v, want one with a fix", ws)
+	}
+	want := ws[at].Fix.Edits[0].New
+	ws[at].Fix.Edits[0].New = "changed"
+	ws[at].Fix.Title = "changed"
+	if got := prog.Warnings()[at].Fix.Edits[0].New; got != want {
+		t.Errorf("edit = %q after a caller changed its copy, want %q", got, want)
+	}
+}

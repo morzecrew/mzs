@@ -293,6 +293,17 @@ func TestSignatureHelp(t *testing.T) {
 		// A parameter shadows the included module inside its function.
 		{"a parameter named like the module", "include math\nfn sqrt(x, scale) { x * scale }\nfn calc(math) { math.sqrt(", 2, 26,
 			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},
+		// …and only there: an unrelated function's parameter leaves the top level alone.
+		{"a parameter in another function", "include math\nfn sqrt(x, scale) { x * scale }\nfn calc(math) { math }\nmath.sqrt(", 3, 10,
+			"math.sqrt(…) -> float", []string{}, 0, ""},
+		{"a closure parameter that has closed", "include math\nfn sqrt(x, scale) { x * scale }\nf = { (math) -> math }\nmath.sqrt(", 3, 10,
+			"math.sqrt(…) -> float", []string{}, 0, ""},
+		// An entry that spells its own call names its receiver first.
+		{"a task method spelt as a function", "timeout(t, ", 0, 11, "timeout(t, d: number) -> any",
+			[]string{"t", "d: number"}, 1, ""},
+		{"a task method after a dot", "t.timeout(", 0, 10, ".timeout(d: number) -> any",
+			[]string{"d: number"}, 0, ""},
+		{"a fn's call after a dot", "f.call(", 0, 7, ".call(*args)", []string{"*args"}, 0, ""},
 		{"an included module beside a same-named fn", "include math\nfn sqrt(x, scale) { x * scale }\nmath.sqrt(", 2, 10,
 			"math.sqrt(…) -> float", []string{}, 0, ""},
 		// The program's own function answers `x.f(` before the stdlib method does (§8.7).
