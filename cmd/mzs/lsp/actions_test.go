@@ -71,8 +71,9 @@ func TestCodeActionsApplyTheFixIts(t *testing.T) {
 		{"misspelt function", "printn(1)\n", 0, 0, "Replace with 'print'", "print(1)\n"},
 		{"predicate question mark", "xs = [1]\nb = xs.empty?\n", 1, 12, "Remove the '?'", "xs = [1]\nb = xs.empty\n"},
 		{"warning", "a = 0\nif a = 1 { 2 }\n", 1, 5, "Replace with '=='", "a = 0\nif a == 1 { 2 }\n"},
-		{"include after the header", "## A tool.\nx = json.parse(\"1\")\n", 1, 4, "Add 'include json'",
-			"## A tool.\ninclude json\nx = json.parse(\"1\")\n"},
+		{"include above a doc comment", "## A tool.\nx = json.parse(\"1\")\n", 1, 4, "Add 'include json'",
+			"include json\n## A tool.\nx = json.parse(\"1\")\n"},
+		{"after a byte-order mark", "\ufeffdef f(x) { x }\n", 0, 2, "Replace with 'fn'", "\ufefffn f(x) { x }\n"},
 		{"include after the includes", "include math\nx = json.parse(\"1\")\n", 1, 4, "Add 'include json'",
 			"include math\ninclude json\nx = json.parse(\"1\")\n"},
 		{"after an emoji", "s = \"😀\"; t = s.downcase\n", 0, 16, "Replace with 'lower'", "s = \"😀\"; t = s.lower\n"},
@@ -177,6 +178,18 @@ func TestIncrementalChanges(t *testing.T) {
 	if d.text != "a\r\nbX\r\n" {
 		t.Errorf("CRLF edit = %q", d.text)
 	}
+	// A lone CR ends a line too (§3.1).
+	d = newDocument(uri, "x = 1\ry = 2", 1)
+	d.applyChange(contentChange{Range: &rng{Start: position{1, 4}, End: position{1, 5}}, Text: "3"})
+	if d.text != "x = 1\ry = 3" {
+		t.Errorf("CR edit = %q", d.text)
+	}
+	// A position inside a surrogate pair rounds down to the character's start.
+	d = newDocument(uri, "😀x", 1)
+	d.applyChange(contentChange{Range: &rng{Start: position{0, 1}, End: position{0, 1}}, Text: "Z"})
+	if d.text != "Z😀x" {
+		t.Errorf("mid-surrogate insert = %q", d.text)
+	}
 	d.applyChange(contentChange{Text: "whole"})
 	if d.text != "whole" {
 		t.Errorf("a change without a range = %q", d.text)
@@ -240,6 +253,19 @@ func TestSignatureHelp(t *testing.T) {
 		{"method", "s = \"a\"\ns.replace(\"a\", ", 1, 15, ".replace(pat: string | regex, repl: string | fn) -> string",
 			[]string{"pat: string | regex", "repl: string | fn"}, 1, ""},
 		{"module member", "include math\nmath.sqrt(", 1, 10, "math.sqrt(…) -> float", []string{}, 0, ""},
+		{"module member before its include", "math.sqrt(", 0, 10, "math.sqrt(…) -> float", []string{}, 0, ""},
+		// A name that is not an included module is a value, and `.sqrt` is UFCS.
+		{"a rebound module name", "fn sqrt(x, scale) { x * scale }\nmath = 9\nmath.sqrt(", 2, 10,
+			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},
+		// The program's own function answers `x.f(` before the stdlib method does (§8.7).
+		{"own fn shadows a method", "fn replace(s, replacement) { replacement }\ns = \"a\"\ns.replace(", 2, 10,
+			"fn replace(s, replacement)", []string{"s", "replacement"}, 1, ""},
+		{"builtin by UFCS", "n = 0\nn.range(", 1, 8, "range(a: int, b: int = nil, step: int = 1) -> array",
+			[]string{"a: int", "b: int = nil", "step: int = 1"}, 1, ""},
+		{"method spelt as a function", "join([\"a\"], ", 0, 12, "join(array, sep: string = \"\") -> string",
+			[]string{"array", "sep: string = \"\""}, 1, ""},
+		{"a regex default", "fn f(pat = /,/, limit = 1) { limit }\nf(/x/, ", 1, 7,
+			"fn f(pat = /,/, limit = 1)", []string{"pat = /,/", "limit = 1"}, 1, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

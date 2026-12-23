@@ -80,8 +80,19 @@ func TestFixItsRepairTheProgram(t *testing.T) {
 		{"undefined module name", "x = math", "Add 'include math'", "include math\nx = math"},
 		{"include after includes", "include math\nx = json.parse(\"1\")", "Add 'include json'",
 			"include math\ninclude json\nx = json.parse(\"1\")"},
-		{"include below a header", "#!/usr/bin/env mzs\n## Tool.\nx = json.parse(\"1\")", "Add 'include json'",
-			"#!/usr/bin/env mzs\n## Tool.\ninclude json\nx = json.parse(\"1\")"},
+		{"include below a header", "#!/usr/bin/env mzs\n# A tool.\n\nx = json.parse(\"1\")", "Add 'include json'",
+			"#!/usr/bin/env mzs\n# A tool.\n\ninclude json\nx = json.parse(\"1\")"},
+		// A `##` run directly above is the statement's documentation: the include goes
+		// above it, so the comment stays attached.
+		{"include above a doc comment", "## Parsed.\nx = json.parse(\"1\")", "Add 'include json'",
+			"include json\n## Parsed.\nx = json.parse(\"1\")"},
+		// A statement starts at its first token, not at its modifier.
+		{"include before a modified statement", "println(\n  1\n) if math.pi > 3", "Add 'include math'",
+			"include math\nprintln(\n  1\n) if math.pi > 3"},
+		{"elsif on the next line", "a = 1\nif a > 2 { 1 }\nelsif a > 0 { 2 }", "Replace with 'else if'",
+			"a = 1\nif a > 2 { 1 }\nelse if a > 0 { 2 }"},
+		{"unless around a braced condition", "unless if true { false } else { true } { 1 }", "Replace with 'if !(…)'",
+			"if !(if true { false } else { true }) { 1 }"},
 		{"after an emoji", "s = \"😀\"; t = s.downcase", "Replace with 'lower'", "s = \"😀\"; t = s.lower"},
 	}
 	for _, c := range cases {
@@ -105,6 +116,24 @@ func TestFixItsRepairTheProgram(t *testing.T) {
 	}
 }
 
+// A heredoc include path ends lines below its opener, and the include a fix adds goes
+// after all of it. The host here loads no modules, so the include of lib is an error of
+// its own; the fix rides on the error about json.
+func TestIncludeFixAfterAHeredocPath(t *testing.T) {
+	src := "include lib from <<~PATH\n  ./lib.mzs\n  PATH\nx = json.parse(\"1\")"
+	errs, _ := diagnostics(t, src)
+	for _, e := range errs {
+		if e.Fix != nil {
+			want := "include lib from <<~PATH\n  ./lib.mzs\n  PATH\ninclude json\nx = json.parse(\"1\")"
+			if got := applyFix(t, src, e.Fix); got != want {
+				t.Fatalf("fixed = %q, want %q", got, want)
+			}
+			return
+		}
+	}
+	t.Fatalf("no fix in %v", errs)
+}
+
 func TestWarningFixIt(t *testing.T) {
 	src := "a = 0\nif a = 1 { 2 }"
 	_, warns := diagnostics(t, src)
@@ -117,6 +146,15 @@ func TestWarningFixIt(t *testing.T) {
 	}
 	if _, warns := diagnostics(t, got); len(warns) != 0 {
 		t.Errorf("still warns: %+v", warns)
+	}
+
+	// StrictWarnings turns the warning into the compile error, and the fix goes with it.
+	opts := DefaultOptions()
+	opts.StrictWarnings = true
+	_, err := New(opts).Compile("t.mzs", src)
+	var me *Error
+	if !errors.As(err, &me) || me.Fix == nil || applyFix(t, src, me.Fix) != got {
+		t.Errorf("strict: %v, fix %+v", err, me)
 	}
 }
 
@@ -136,6 +174,10 @@ func TestNoFixWhereAPersonDecides(t *testing.T) {
 		"a = 1\nb = a def",
 		"a = 1\nb = a loop",
 		"a = 1\nwhile a > 2 { a = 0 } elsif a > 0 { 2 }",
+		// Nothing starts with `&&`, and an `elsif` with no `if` before it continues nothing.
+		"x = 1\nand true",
+		"elsif true { 1 }",
+		"a = 1\nif a > 2 { 1 }\nb = 2\nelsif a > 0 { 2 }",
 	} {
 		errs, _ := diagnostics(t, src)
 		if len(errs) == 0 {

@@ -60,14 +60,14 @@ func (in *Interp) Compile(name, src string) (p *Program, err error) {
 	}
 	file.File = name
 
-	warns, cerr := in.compilePass(name, file)
+	warns, cerr := in.compilePass(name, src, file)
 	if cerr != nil {
 		return nil, cerr
 	}
 	warns = in.keepWarnings(name, src, warns)
 	if in.opts.StrictWarnings && len(warns) > 0 {
 		w := warns[0]
-		return nil, (&Error{Kind: ErrKindSyntax, Msg: w.Msg}).At(name, w.Line, w.Col)
+		return nil, (&Error{Kind: ErrKindSyntax, Msg: w.Msg, Fix: w.Fix}).At(name, w.Line, w.Col)
 	}
 	p = newProgram(name, src, file, warns)
 	in.progs.Add(key, p)
@@ -78,8 +78,8 @@ func (in *Interp) Compile(name, src string) (p *Program, err error) {
 // every identifier, folds constants, rejects `==` against a regex literal and records
 // the frame size of each scope. It runs before the *Program is published, which is why
 // mutating the tree here is safe; nothing mutates it afterwards.
-func (in *Interp) compilePass(name string, file *ast.Program) ([]Warning, error) {
-	c := &compiler{in: in, file: name, top: file.Stmts}
+func (in *Interp) compilePass(name, src string, file *ast.Program) ([]Warning, error) {
+	c := &compiler{in: in, file: name, top: file.Stmts, src: src}
 	c.collectFields(file)
 	if in.opts.CompileIncludes {
 		c.collectImports(file)
@@ -162,6 +162,7 @@ type compiler struct {
 	// top is the program's statements, which is where a fix-it adding an `include`
 	// finds the place to put it (includeFix).
 	top  []ast.Stmt
+	src  string   // the source text, for the same fix-it to see comments
 	pool []string // method and function names, built only to make a suggestion
 
 	// fields is every name any `record` in this unit declares (§7.8). A receiver's shape
@@ -458,25 +459,39 @@ func (c *compiler) fixLast(before int, fix *Fix) {
 // a header comment or a `#!` line stays first.
 func (c *compiler) includeFix(name string) *Fix {
 	line := "include " + name
-	var last ast.Stmt
+	// The line goes ahead of the first statement that is not an include. A statement's
+	// first line is where its first token is, which is not always where its node says it
+	// starts: `f(\n  x\n) if c` starts at the `f`, not at the modifier.
+	at := 0
 	for _, s := range c.top {
-		if _, ok := s.(*ast.IncludeDecl); !ok {
-			break
+		if _, ok := s.(*ast.IncludeDecl); ok {
+			continue
 		}
-		last = s
+		ast.Walk(s, func(n ast.Node) bool {
+			if p := n.Pos(); p.IsValid() && (at == 0 || p.Line < at) {
+				at = p.Line
+			}
+			return true
+		})
+		break
 	}
-	if last != nil {
-		if end := last.End(); end.IsValid() {
-			return &Fix{Title: "Add '" + line + "'", Edits: []Edit{{Line: end.Line, Col: end.Col, New: "\n" + line}}}
-		}
+	if at == 0 {
+		return nil
 	}
-	at := 1
-	if len(c.top) > 0 {
-		if p := c.top[0].Pos(); p.IsValid() {
-			at = p.Line
-		}
+	// A `##` comment directly above is that statement's documentation (§3.2), so the
+	// include goes above it, not between the two.
+	lines := sourceLines(c.src)
+	for at > 1 && at-2 < len(lines) && strings.HasPrefix(strings.TrimLeft(lines[at-2], " \t"), "##") {
+		at--
 	}
 	return &Fix{Title: "Add '" + line + "'", Edits: []Edit{{Line: at, Col: 1, New: line + "\n"}}}
+}
+
+// sourceLines splits src into lines the way the lexer counts them (§3.1): `\n`, `\r\n`
+// and a lone `\r` each end one.
+func sourceLines(src string) []string {
+	src = strings.TrimPrefix(src, "\ufeff")
+	return strings.Split(strings.ReplaceAll(strings.ReplaceAll(src, "\r\n", "\n"), "\r", "\n"), "\n")
 }
 
 // declare records a binding in the current scope and grows its frame.

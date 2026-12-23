@@ -213,10 +213,12 @@ Language Server Protocol on stdin and stdout.
 | signature help | while a call is typed, its parameters with the one being typed marked, and the first line of the doc comment of a `fn` written in mzs |
 
 Quick fixes are offered where the change is mechanical:
-- the Ruby spellings with one answer (`def`, `and`/`or`/`not`, `elsif`, `loop`, `...`, `::`,
-  a `?` on a name), and `unless c`/`until c`, which become `if !(c)`/`while !(c)`;
+- the Ruby spellings with one answer, where the edit leaves code that parses (`def`,
+  `and`/`or`/`not`, `elsif` after an `if`, `loop`, `...`, `::`, a `?` on a name), and
+  `unless c`/`until c`, which become `if !(c)`/`while !(c)`;
 - every "did you mean" of a compile error;
-- a module used without its `include`, which adds the line below the file's includes;
+- a module used without its `include`, which adds the line above the first statement
+  after the includes (and above that statement's `##` doc comment);
 - `=` where `==` was meant.
 
 A message that asks you to restructure code, such as `do … end`, has no quick fix.

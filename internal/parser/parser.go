@@ -92,9 +92,10 @@ type parser struct {
 	errs  []*Error
 	depth int
 
-	// elseAt is the index of the token just after an `if` that ended without an
-	// `else`: where an `else` could have gone. A Ruby `elsif` there is fixed by
-	// writing `else if`; anywhere else that edit would not parse.
+	// elseAt is one more than the index of the token just after an `if` that ended
+	// without an `else`: where an `else` could have gone (0 when there is none). A Ruby
+	// `elsif` there is fixed by writing `else if`; anywhere else that edit would not
+	// parse.
 	elseAt int
 
 	// header counts the control-flow headers we are inside at bracket depth zero
@@ -422,7 +423,7 @@ func (p *parser) parseStmtList(stops ...token.Kind) []ast.Stmt {
 			// A Ruby word left dangling after a statement (`a and b`, `a rescue b`) is
 			// one of the §5.6 rows, and its fix-it is more useful than "unexpected".
 			if msg, ok := p.rubyWordHere(); ok {
-				p.errorFixAt(p.cur().Pos, p.danglingFix(), "%s", msg)
+				p.errorFixAt(p.cur().Pos, p.rubyFixHere(true), "%s", msg)
 			} else {
 				p.errorAt(p.cur().Pos, "unexpected %s after statement", describe(p.cur()))
 			}
@@ -2100,7 +2101,7 @@ func (p *parser) parseIf() *ast.IfExpr {
 	node.Then = p.parseBody("if body")
 	node.Stop = node.Then.Stop
 	if p.kind() != token.KW_ELSE {
-		p.elseAt = p.pos
+		p.elseAt = p.pos + 1
 		return node
 	}
 	p.advance()
@@ -2819,20 +2820,46 @@ func rubyFix(t token.Token) *Fix {
 	return replaceFix(t.Pos, t.Value, to)
 }
 
-// danglingFix is rubyFix for the word under the cursor, left after a complete
-// statement. Only some words become valid code there: an infix `and`/`or` joins what
-// came before (`a && b`), and `elsif` right after an `if` without an `else` continues it
-// (`} else if c {`). `a not b` as `a ! b`, or a trailing `def` as `fn`, would still not
-// parse, so those keep the message without an edit.
-func (p *parser) danglingFix() *Fix {
+// rubyFixHere is rubyFix for the Ruby word under the cursor, offered only where the
+// edit makes code that parses. dangling says the word follows a complete statement on
+// its line; otherwise it starts an expression.
+//   - `and`/`or` are infix: after a statement they join it (`a && b`), but nothing can
+//     start with `&&`.
+//   - `not`, `def` and `loop` start something: `!x`, `fn f`, `while true {`. After a
+//     statement, `a ! b` or a trailing `fn` would still not parse.
+//   - `elsif` continues an `if` that ended without an `else`, on its line or the next
+//     (`} else if c {`), and nothing else.
+func (p *parser) rubyFixHere(dangling bool) *Fix {
 	t := p.cur()
-	switch {
-	case t.Value == "and" || t.Value == "or":
-	case t.Value == "elsif" && p.elseAt == p.pos && p.pos > 0:
-	default:
-		return nil
+	switch t.Value {
+	case "and", "or":
+		if !dangling {
+			return nil
+		}
+	case "not", "def", "loop":
+		if dangling {
+			return nil
+		}
+	case "elsif":
+		if !p.continuesIf() {
+			return nil
+		}
 	}
 	return rubyFix(t)
+}
+
+// continuesIf reports whether the cursor stands where an `else` of the last `if` could:
+// right after it, or after nothing but line breaks.
+func (p *parser) continuesIf() bool {
+	if p.elseAt == 0 || p.elseAt-1 > p.pos {
+		return false
+	}
+	for _, t := range p.toks[p.elseAt-1 : p.pos] {
+		if t.Kind != token.NEWLINE {
+			return false
+		}
+	}
+	return true
 }
 
 // reportNegatedKeyword reports `unless c` or `until c` with the fix-it that wraps the
@@ -2842,13 +2869,20 @@ func (p *parser) danglingFix() *Fix {
 // condition's own errors, where the keyword is.
 func (p *parser) reportNegatedKeyword(kw token.Token, to string, cond ast.Expr, errsBefore int, msg string) {
 	var fix *Fix
-	if len(p.errs) == errsBefore && cond != nil && cond.Pos().IsValid() && cond.End().IsValid() {
+	// The condition ends where its last token does. A node's End is not that for every
+	// expression: a braced one (`if … { } else { }`, a closure) ends at its `}`, not after
+	// it, and the `)` must go after.
+	var end token.Pos
+	if p.pos > 0 {
+		end = p.toks[p.pos-1].End
+	}
+	if len(p.errs) == errsBefore && cond != nil && cond.Pos().IsValid() && end.IsValid() && cond.Pos().Offset < end.Offset {
 		fix = &Fix{
 			Title: "Replace with '" + to + " !(…)'",
 			Edits: []Edit{
 				{At: kw.Pos, Old: kw.Value, New: to},
 				{At: cond.Pos(), New: "!("},
-				{At: cond.End(), New: ")"},
+				{At: end, New: ")"},
 			},
 		}
 	}
@@ -2872,7 +2906,7 @@ func (p *parser) parseRubyWord() (ast.Expr, bool) {
 	case "unless", "until":
 		// Reported below, once the condition's extent is known: the fix wraps it.
 	default:
-		p.errorFixAt(t.Pos, rubyFix(t), "%s", msg)
+		p.errorFixAt(t.Pos, p.rubyFixHere(false), "%s", msg)
 	}
 	switch t.Value {
 	case "not":

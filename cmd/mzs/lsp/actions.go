@@ -69,7 +69,7 @@ func (d *document) textEdits(f *mzs.Fix) ([]textEdit, bool) {
 	out := make([]textEdit, 0, len(f.Edits))
 	for _, e := range f.Edits {
 		n := len([]rune(e.Old))
-		rs := []rune(d.lineText(e.Line - 1))
+		rs := []rune(d.sourceLine(e.Line - 1))
 		if e.Line < 1 || e.Line > len(d.lines) || e.Col < 1 || e.Col-1+n > len(rs) || string(rs[e.Col-1:e.Col-1+n]) != e.Old {
 			return nil, false
 		}

@@ -325,10 +325,15 @@ and `cmd/mzs/lsp`, with SPEC §15.3 and §17, `docs/cli/tools.md` and
   * `Old` makes a stale fix detectable. The server checks every edit against the
     document before offering it, and a host can do the same.
 * **Only mechanical changes.** Each of these gets a fix:
-  - a §5.6 row with one answer;
+  - a §5.6 row with one answer, where that answer parses in place: `not`, `def` and
+    `loop` where they start an expression, `and`/`or` after an operand, `elsif` right
+    after an `if` with no `else`, `...`, `::`, a trailing `?`. `:name` has one answer
+    too but carries no fix in this part;
   - every compile-time "did you mean";
-  - a missing `include`, added after the leading includes or before the first statement,
-    so a `#!` line and a header comment stay first;
+  - a missing `include`, added above the first statement after the includes and above
+    that statement's `##` documentation, so a `#!` line and a header comment stay first
+    and a doc comment stays attached. A statement starts at its first token, which for
+    `f(…) if c` is the `f`, not the modifier;
   - `assign-in-condition`.
 
   `do … end`, `then`, `rescue`, `import`/`require`/`use` and the `to_*` conversions need

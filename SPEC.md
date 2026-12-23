@@ -5174,12 +5174,15 @@ Rules:
   fix-it, `Error.Fix` or `Warning.Fix`: a title and edits, each replacing text on one line
   that it quotes exactly (`Old`), so a tool holding a changed copy can tell it no longer
   applies. These carry one:
-  - the §5.6 rows with a single answer: `def` → `fn`, `and`/`or`/`not` → `&&`/`||`/`!`,
-    `elsif` → `else if`, `loop` → `while true`, `...` → `..<`, `::` → `.`, a `?` ending a
-    name removed, and `unless c`/`until c` → `if !(c)`/`while !(c)`;
+  - these §5.6 rows, where the edit leaves code that parses: `def` → `fn`, `not` → `!`
+    and `loop` → `while true` where the word starts an expression; `and`/`or` →
+    `&&`/`||` where it follows an operand; `elsif` → `else if` right after an `if` with
+    no `else`, on its line or the next; `...` → `..<`; `::` → `.`; a `?` ending a name
+    removed; and `unless c`/`until c` → `if !(c)`/`while !(c)`;
   - every "did you mean" of a compile error, which replaces the name with the suggestion;
-  - a module used without its `include` (§12.8), which adds the line after the file's
-    leading includes, or ahead of its first statement so a header comment stays first;
+  - a module used without its `include` (§12.8), which adds the line ahead of the first
+    statement that is not an include, and ahead of that statement's `##` documentation
+    (§3.2), so a `#!` line and a header comment stay first;
   - the `assign-in-condition` warning, which writes `==`.
 
   A message that asks a person to restructure code (`do … end`, `rescue`, `import`, the

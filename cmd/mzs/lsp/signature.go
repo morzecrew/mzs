@@ -125,17 +125,31 @@ func namedArg(toks []token.Token) string {
 }
 
 // signature is one answer: the signature to show, and whether a `.` call passes its
-// receiver as the first parameter — true for a script function reached by UFCS, false
-// for a method, whose signature already leaves the receiver out.
+// receiver as the first parameter — true for a script function or a builtin reached by
+// UFCS, false for a method, whose signature already leaves the receiver out.
 type signature struct {
 	info signatureInformation
 	ufcs bool
 }
 
-// signatureFor looks the call up where a reader would mean it: a member of the module
-// the receiver names, then a method, then what this file declares, then a builtin.
+// signatureFor looks the call up the way the program resolves it (§4.3, §8.7):
+//   - `m.f(` where m is a module: the module's member. A stdlib module name counts as
+//     one when the file includes it, or when nothing in the file is called f — the
+//     include may simply not be written yet. `math = 9` and a `fn sqrt` make
+//     `math.sqrt(` the script's.
+//   - `x.f(`: a function the file declares under that name, then the method, then a
+//     builtin, the last two reached by UFCS (D18).
+//   - `f(`: a function the file declares, then a builtin, then a method called with its
+//     receiver first (`join(xs, ",")`).
 func signatureFor(d *document, c call) (signature, bool) {
 	a := apidoc.Load()
+	var script *doccomment.Item
+	for _, it := range fileSignatures(d) {
+		if it.Name == c.name {
+			script = &it
+			break
+		}
+	}
 	if c.recv != "" {
 		if items, _, ok := includedItems(d, c.recv); ok {
 			for _, it := range items {
@@ -145,29 +159,59 @@ func signatureFor(d *document, c call) (signature, bool) {
 			}
 			return signature{}, false
 		}
-		if a.IsModule(c.recv) {
+		if a.IsModule(c.recv) && (includesModule(d, c.recv) || script == nil) {
 			if e, ok := a.Member(c.recv, c.name); ok {
 				return signature{info: stdlibSignature(c.recv+"."+c.name, e)}, true
 			}
 			return signature{}, false
 		}
 	}
-	if c.method {
-		if e, kinds := a.Method(c.name); len(kinds) > 0 {
-			return signature{info: stdlibSignature("."+c.name, e)}, true
-		}
+	if script != nil {
+		return signature{info: scriptSignature(script.Sig, script.Doc), ufcs: true}, true
 	}
-	for _, it := range fileSignatures(d) {
-		if it.Name == c.name {
-			return signature{info: scriptSignature(it.Sig, it.Doc), ufcs: true}, true
-		}
+	e, kinds := a.Method(c.name)
+	if c.method && len(kinds) > 0 {
+		return signature{info: stdlibSignature("."+c.name, e)}, true
 	}
-	if !c.method {
-		if e, ok := a.Builtin(c.name); ok {
-			return signature{info: stdlibSignature(c.name, e)}, true
-		}
+	if b, ok := a.Builtin(c.name); ok {
+		return signature{info: stdlibSignature(c.name, b), ufcs: true}, true
+	}
+	if !c.method && len(kinds) > 0 {
+		return signature{info: prefixMethodSignature(c.name, kinds[0], e)}, true
 	}
 	return signature{}, false
+}
+
+// includesModule reports whether the file has `include name` for a built-in module.
+func includesModule(d *document, name string) bool {
+	toks, _, _, _ := lexer.Scan(d.name(), d.text)
+	for i := 0; i+1 < len(toks); i++ {
+		if toks[i].Kind == token.KW_INCLUDE && toks[i+1].Kind == token.IDENT && toks[i+1].Value == name &&
+			(i+2 >= len(toks) || toks[i+2].Kind != token.IDENT || toks[i+2].Value != "from") {
+			return true
+		}
+	}
+	return false
+}
+
+// prefixMethodSignature is a method's signature for the call that spells it as a
+// function, `join(xs, ",")`: the receiver is the first argument, so it is shown as the
+// first parameter, named by the kind it belongs to.
+func prefixMethodSignature(name, kind string, e apidoc.Entry) signatureInformation {
+	sig := strings.Trim(e.Sig, "`")
+	label := name + "(" + kind + ") " + sig
+	if strings.HasPrefix(sig, "(") {
+		sep := ", "
+		if strings.HasPrefix(sig, "()") {
+			sep = ""
+		}
+		label = name + "(" + kind + sep + sig[1:]
+	}
+	info := signatureInformation{Label: strings.TrimSpace(label), Parameters: params(label, len(name))}
+	if e.Sem != "" {
+		info.Documentation = &markupContent{Kind: "markdown", Value: e.Sem}
+	}
+	return info
 }
 
 // scriptSignature is the signature of a `fn` or a `record` written in mzs, with the
@@ -205,14 +249,16 @@ func stdlibSignature(head string, e apidoc.Entry) signatureInformation {
 }
 
 // params splits the parameter list that opens at label[open] into the parameters'
-// labels. Commas inside a default — `sep = ", "`, `xs = [1, 2]` — are not separators.
+// labels. Commas inside a default — `sep = ", "`, `xs = [1, 2]`, `pat = /,/` — are not
+// separators. A `/` opens a regex where an operand is expected (after `=`, `(`, `,`, `[`,
+// `{` or `:`) and is division anywhere else.
 func params(label string, open int) []parameterInformation {
 	out := []parameterInformation{}
 	if open < 0 || open >= len(label) || label[open] != '(' {
 		return out
 	}
 	depth, start := 0, open+1
-	var quote byte
+	var quote, prev byte
 	for i := open; i < len(label); i++ {
 		ch := label[i]
 		switch {
@@ -223,6 +269,8 @@ func params(label string, open int) []parameterInformation {
 				quote = 0
 			}
 		case ch == '"' || ch == '\'':
+			quote = ch
+		case ch == '/' && strings.IndexByte("=(,[{:", prev) >= 0:
 			quote = ch
 		case ch == '(' || ch == '[' || ch == '{':
 			depth++
@@ -239,6 +287,9 @@ func params(label string, open int) []parameterInformation {
 				out = append(out, parameterInformation{Label: p})
 			}
 			start = i + 1
+		}
+		if ch != ' ' && ch != '\t' {
+			prev = ch
 		}
 	}
 	return out
