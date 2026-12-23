@@ -1,4 +1,6 @@
-//go:build unix
+//go:build unix && !aix && !solaris
+
+// syscall.Mkfifo is missing on AIX and Solaris (illumos builds as solaris too).
 
 package lsp
 

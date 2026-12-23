@@ -1707,6 +1707,14 @@ func (p *parser) dictFollowsAt(i int) bool {
 	return p.literalKeyAt(i)
 }
 
+// DictFollows reports whether toks, the tokens after a `{`, open a dict rather than a
+// block or a closure: the rule the parser itself applies (§3.11, §3.12). The stream may
+// stop early, as an editor's text does at the cursor; a missing token reads as EOF.
+func DictFollows(toks []token.Token) bool {
+	p := &parser{toks: toks}
+	return p.dictFollowsAt(0)
+}
+
 // endsDictKey reports whether k separates a dict key from its value.
 func endsDictKey(k token.Kind) bool { return k == token.COLON || k == token.ARROW }
 

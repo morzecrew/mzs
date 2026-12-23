@@ -327,6 +327,12 @@ func TestSignatureHelp(t *testing.T) {
 		// With no top-level fn of the name, only the field-write rule keeps the builtin.
 		{"a field write named like a builtin", "record R(range)\nfn g(r) { r.range = 1; range(", 1, 29,
 			"range(a: int, b: int = nil, step: int = 1) -> array", []string{"a: int", "b: int = nil", "step: int = 1"}, 0, ""},
+		{"inside a dict argument with an arrow key", "fn f(a, b) { a }\nf({1 -> ", 1, 8,
+			"fn f(a, b)", []string{"a", "b"}, 0, ""},
+		{"inside a dict argument with a computed key", "fn f(a, b) { a }\nf({(k): ", 1, 8,
+			"fn f(a, b)", []string{"a", "b"}, 0, ""},
+		{"inside a dict argument with a spread", "fn f(a, b) { a }\nf(1, {**defaults, k: ", 1, 21,
+			"fn f(a, b)", []string{"a", "b"}, 1, ""},
 		{"inside a dict argument with a negative key", "fn f(a, b) { a }\nf({-1: ", 1, 7,
 			"fn f(a, b)", []string{"a", "b"}, 0, ""},
 		// Closure parameters written with `*` or a default bind too.
@@ -403,7 +409,11 @@ func TestNoSignatureHelpOutsideACall(t *testing.T) {
 	}{
 		{"top level", "x = 1\n", 0, 5},
 		{"closed call", "print(1)\n", 0, 8},
-		{"closure body", "xs = [1]\nprint(xs.map { x -> ", 1, 20},
+		{"closure body", "xs = [1]\nprint(xs.map { (x) -> ", 1, 22},
+		// A closure or a block argument is not a dict: the call around it is not the one
+		// being typed.
+		{"closure argument", "fn f(a, b) { a }\nf({ (x) -> ", 1, 11},
+		{"block argument", "fn f(a, b) { a }\nf({ x", 1, 5},
 		{"parameter list", "fn f(a, ", 0, 8},
 		{"record fields", "record P(x, y)\n", 0, 12},
 		{"unknown function", "nothing(1, ", 0, 11},

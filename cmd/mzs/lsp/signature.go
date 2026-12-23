@@ -6,6 +6,7 @@ import (
 	"mzs/internal/apidoc"
 	"mzs/internal/doccomment"
 	"mzs/internal/lexer"
+	"mzs/internal/parser"
 	"mzs/internal/token"
 )
 
@@ -119,24 +120,14 @@ func enclosingCall(src string) (call, bool) {
 	return call{}, false
 }
 
-// dictLiteral reports whether the tokens after an unclosed `{` start a dict entry, a
-// name, string or (possibly negative) integer followed by `:`. Anything else may be a block or a closure.
+// dictLiteral reports whether the tokens after an unclosed `{` start a dict, which the
+// parser decides: `{k: `, `{"k": `, `{-1: `, `{1 -> `, `{(k): `, `{**d, `. A block or a
+// closure — `{ x`, `{ (x) -> ` — is not one.
 func dictLiteral(toks []token.Token) bool {
 	for len(toks) > 0 && toks[0].Kind == token.NEWLINE {
 		toks = toks[1:]
 	}
-	if len(toks) > 1 && toks[0].Kind == token.MINUS && toks[1].Kind == token.INT {
-		toks = toks[1:] // a negative integer key, `{-1: …}`
-	}
-	key := 1 // the tokens the key spans
-	if len(toks) > 0 && toks[0].Kind == token.STR_BEGIN {
-		for key < len(toks) && toks[key-1].Kind != token.STR_END {
-			key++
-		}
-	} else if len(toks) == 0 || toks[0].Kind != token.IDENT && toks[0].Kind != token.INT {
-		return false
-	}
-	return key < len(toks) && toks[key-1].Kind != token.STR_BEGIN && toks[key].Kind == token.COLON
+	return parser.DictFollows(toks)
 }
 
 // namedArg reads `name =` at the start of the argument the cursor is in.
