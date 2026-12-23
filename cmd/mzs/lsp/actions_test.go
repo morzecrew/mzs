@@ -287,6 +287,11 @@ func TestSignatureHelp(t *testing.T) {
 		// A name that is not an included module is a value, and `.sqrt` is UFCS.
 		{"a rebound module name", "fn sqrt(x, scale) { x * scale }\nmath = 9\nmath.sqrt(", 2, 10,
 			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},
+		// A parameter shadows the included module inside its function.
+		{"a parameter named like the module", "include math\nfn sqrt(x, scale) { x * scale }\nfn calc(math) { math.sqrt(", 2, 26,
+			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},
+		{"an included module beside a same-named fn", "include math\nfn sqrt(x, scale) { x * scale }\nmath.sqrt(", 2, 10,
+			"math.sqrt(…) -> float", []string{}, 0, ""},
 		// The program's own function answers `x.f(` before the stdlib method does (§8.7).
 		{"own fn shadows a method", "fn replace(s, replacement) { replacement }\ns = \"a\"\ns.replace(", 2, 10,
 			"fn replace(s, replacement)", []string{"s", "replacement"}, 1, ""},

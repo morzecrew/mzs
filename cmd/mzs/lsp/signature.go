@@ -134,9 +134,12 @@ type signature struct {
 
 // signatureFor looks the call up the way the program resolves it (§4.3, §8.7):
 //   - `m.f(` where m is a module: the module's member. A stdlib module name counts as
-//     one when the file includes it, or when nothing in the file is called f — the
-//     include may simply not be written yet. `math = 9` and a `fn sqrt` make
-//     `math.sqrt(` the script's.
+//     one when nothing in the file is called f — the include may simply not be written
+//     yet — or when the file includes it and never binds the name as a value. With a
+//     `fn sqrt` in the file, `math = 9` or a parameter called math make `math.sqrt(`
+//     the script's (UFCS). Without a tree there is no scope to consult, so a name bound
+//     as a value anywhere counts as a value everywhere; it only decides between two
+//     signatures the program could mean.
 //   - `x.f(`: a function the file declares under that name, then the method, then a
 //     builtin, the last two reached by UFCS (D18).
 //   - `f(`: a function the file declares, then a builtin, then a method called with its
@@ -159,7 +162,7 @@ func signatureFor(d *document, c call) (signature, bool) {
 			}
 			return signature{}, false
 		}
-		if a.IsModule(c.recv) && (includesModule(d, c.recv) || script == nil) {
+		if a.IsModule(c.recv) && (script == nil || includesModule(d, c.recv) && !boundAsValue(d, c.recv)) {
 			if e, ok := a.Member(c.recv, c.name); ok {
 				return signature{info: stdlibSignature(c.recv+"."+c.name, e)}, true
 			}
@@ -189,6 +192,64 @@ func includesModule(d *document, name string) bool {
 		if toks[i].Kind == token.KW_INCLUDE && toks[i+1].Kind == token.IDENT && toks[i+1].Value == name &&
 			(i+2 >= len(toks) || toks[i+2].Kind != token.IDENT || toks[i+2].Value != "from") {
 			return true
+		}
+	}
+	return false
+}
+
+// boundAsValue reports whether the file binds name as a value somewhere: assigns it,
+// takes it as a parameter of a `fn` or a closure, or loops over it with `for`.
+func boundAsValue(d *document, name string) bool {
+	toks, _, _, _ := lexer.Scan(d.name(), d.text)
+	is := func(i int) bool {
+		return i >= 0 && i < len(toks) && toks[i].Kind == token.IDENT && toks[i].Value == name
+	}
+	for i := range toks {
+		switch toks[i].Kind {
+		case token.IDENT:
+			if !is(i) {
+				continue
+			}
+			if i+1 < len(toks) && toks[i+1].Kind == token.ASSIGN {
+				return true // `math = 9`, and `f(math = 9)`, which is harmless here
+			}
+			// A closure's parameters run up to its `->`: `{ math -> … }`, `{ (a, math) -> … }`.
+			j := i + 1
+			for j < len(toks) && (toks[j].Kind == token.COMMA || toks[j].Kind == token.IDENT || toks[j].Kind == token.RPAREN) {
+				j++
+			}
+			if j < len(toks) && toks[j].Kind == token.ARROW {
+				return true
+			}
+		case token.KW_FN:
+			// The parameter list: a name right after `(`, a `,` or a `*`, at its own depth.
+			j := i + 1
+			if j < len(toks) && toks[j].Kind == token.IDENT {
+				j++
+			}
+			if j >= len(toks) || toks[j].Kind != token.LPAREN {
+				continue
+			}
+			for depth := 0; j < len(toks); j++ {
+				switch toks[j].Kind {
+				case token.LPAREN, token.LBRACKET, token.LBRACE:
+					depth++
+				case token.RPAREN, token.RBRACKET, token.RBRACE:
+					depth--
+				}
+				if depth == 0 {
+					break
+				}
+				if depth == 1 && is(j) && (toks[j-1].Kind == token.LPAREN || toks[j-1].Kind == token.COMMA || toks[j-1].Kind == token.STAR) {
+					return true
+				}
+			}
+		case token.KW_FOR:
+			for j := i + 1; j < len(toks) && toks[j].Kind != token.KW_IN && toks[j].Kind != token.LBRACE; j++ {
+				if is(j) {
+					return true
+				}
+			}
 		}
 	}
 	return false
