@@ -832,13 +832,21 @@ func isFileIn(dir, rel string) bool {
 	return err == nil && !info.IsDir()
 }
 
-// readIn reads rel inside dir through os.Root.
+// readIn reads rel inside dir through os.Root. Only a regular file is read: a FIFO or
+// a device could block the serial dispatcher, and every request behind it, on open.
 func readIn(dir, rel string) ([]byte, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
+	info, err := root.Stat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: not a regular file", rel)
+	}
 	return root.ReadFile(rel)
 }
 

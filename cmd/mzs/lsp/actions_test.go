@@ -307,6 +307,23 @@ func TestSignatureHelp(t *testing.T) {
 			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},
 		{"a loop variable after a nested loop in the iterable", "include math\nfn sqrt(x, scale) { scale }\nfor math in xs.map({ for i in [1] { i } }) { math.sqrt(", 2, 55,
 			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},
+		// A field write binds nothing; an assignment to a top-level fn's name writes it.
+		{"a field write named like a fn", "record R(f)\nfn f(a, b) { a }\nfn g(r) { r.f = 1; f(1, ", 2, 24,
+			"fn f(a, b)", []string{"a", "b"}, 1, ""},
+		{"an assignment's initializer calling a top-level fn", "fn f(a, b) { a }\nfn g() { f = f(1, ", 1, 18,
+			"fn f(a, b)", []string{"a", "b"}, 1, ""},
+		{"a call after assigning a top-level fn's name", "fn f(a, b) { a }\nfn g() { f = 1\nf(2, ", 2, 5,
+			"fn f(a, b)", []string{"a", "b"}, 1, ""},
+		// A dict pattern in a loop binds its values, not its keys.
+		{"a dict-pattern loop variable", "include math\nfn sqrt(x, scale) { scale }\nfor {math} in [{math: 9}] { math.sqrt(", 2, 38,
+			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},
+		{"a dict-pattern key", "include math\nfn sqrt(x, scale) { scale }\nfor {math: m} in [{math: 9}] { math.sqrt(", 2, 41,
+			"math.sqrt(…) -> float", []string{}, 0, ""},
+		// Inside a dict literal argument the call around it is still the one being typed.
+		{"inside a dict argument", "fn f(a, b) { a }\nf({a: ", 1, 6,
+			"fn f(a, b)", []string{"a", "b"}, 0, ""},
+		{"inside a dict argument with a string key", "fn f(a, b) { a }\nf(1, {\"k\": 2, \"j\": ", 1, 19,
+			"fn f(a, b)", []string{"a", "b"}, 1, ""},
 		// Closure parameters written with `*` or a default bind too.
 		{"a rest closure parameter", "include math\nfn sqrt(x, scale) { scale }\nf = { (*math) -> math.sqrt(", 2, 27,
 			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},

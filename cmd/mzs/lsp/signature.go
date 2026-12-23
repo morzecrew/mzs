@@ -59,7 +59,8 @@ type call struct {
 // A `[` it is inside is an array argument: its commas are not the call's, so the count
 // starts over at it. A `(` with no name in front groups an expression and does the same.
 // A `{` ends the search: the cursor is in a block or a closure body, and a call around
-// the block is not what is being typed.
+// the block is not what is being typed. A `{` whose first entry is `key:` is a dict
+// literal, and the search goes on past it.
 func enclosingCall(src string) (call, bool) {
 	toks, _, _, _ := lexer.Scan("", src)
 	if n := len(toks); n > 0 && toks[n-1].Kind == token.EOF {
@@ -100,6 +101,11 @@ func enclosingCall(src string) (call, bool) {
 				depth--
 				continue
 			}
+			if dictLiteral(toks[i+1:]) {
+				// An argument being typed inside a dict, like inside `[`: the call is around it.
+				commas, lastComma = 0, -1
+				continue
+			}
 			return call{}, false
 		case token.COMMA:
 			if depth == 0 {
@@ -111,6 +117,23 @@ func enclosingCall(src string) (call, bool) {
 		}
 	}
 	return call{}, false
+}
+
+// dictLiteral reports whether the tokens after an unclosed `{` start a dict entry, a
+// name, string or integer followed by `:`. Anything else may be a block or a closure.
+func dictLiteral(toks []token.Token) bool {
+	for len(toks) > 0 && toks[0].Kind == token.NEWLINE {
+		toks = toks[1:]
+	}
+	key := 1 // the tokens the key spans
+	if len(toks) > 0 && toks[0].Kind == token.STR_BEGIN {
+		for key < len(toks) && toks[key-1].Kind != token.STR_END {
+			key++
+		}
+	} else if len(toks) == 0 || toks[0].Kind != token.IDENT && toks[0].Kind != token.INT {
+		return false
+	}
+	return key < len(toks) && toks[key-1].Kind != token.STR_BEGIN && toks[key].Kind == token.COLON
 }
 
 // namedArg reads `name =` at the start of the argument the cursor is in.
@@ -171,7 +194,7 @@ func signatureFor(d *document, c call, at int) (signature, bool) {
 			return signature{}, false
 		}
 	}
-	if !c.method && boundLocally(d.text[:at], c.name) {
+	if !c.method && boundLocally(d.text[:at], c.name, script != nil) {
 		// `f(` where f is a parameter, a loop variable or a local: the call runs that
 		// value, whose parameters are not known here.
 		return signature{}, false
@@ -220,21 +243,22 @@ func includesModule(d *document, name string) bool {
 // assignment in the braces it is written in (the file, at the top). A parameter of an
 // unrelated function does not make `math.sqrt(` at the top level the script's.
 func boundAsValue(src, name string) bool {
-	file, local := bindings(src, name)
+	file, local := bindings(src, name, false)
 	return file || local
 }
 
 // boundLocally is boundAsValue less the file's own scope: a parameter, a loop variable
 // or an assignment inside braces. A bare `f(` inside `fn g(f) { … }` calls the
 // parameter, not the top-level `fn f`.
-func boundLocally(src, name string) bool {
-	_, local := bindings(src, name)
+func boundLocally(src, name string, hoisted bool) bool {
+	_, local := bindings(src, name, hoisted)
 	return local
 }
 
 // bindings reads the value bindings of name open where src ends, in the file's scope
-// and in the brace scopes inside it.
-func bindings(src, name string) (file, local bool) {
+// and in the brace scopes inside it. hoisted says a top-level `fn name` exists, so an
+// assignment to name anywhere writes that binding instead of making a new one.
+func bindings(src, name string, hoisted bool) (file, local bool) {
 	toks, _, _, _ := lexer.Scan("", src)
 	is := func(i int) bool {
 		return i >= 0 && i < len(toks) && toks[i].Kind == token.IDENT && toks[i].Value == name
@@ -286,6 +310,14 @@ func bindings(src, name string) (file, local bool) {
 		paren int // the bracket depth the scope opened at: `f(math = 1)` is an argument
 	}
 	stack := []scope{{}}
+	boundOutside := func() bool {
+		for _, sc := range stack {
+			if sc.bound {
+				return true
+			}
+		}
+		return false
+	}
 	paren := 0
 	// bodies maps the `{` that opens a fn's or a loop's body to whether it binds name.
 	// A fn inside a loop's iterable records its own body without losing the loop's.
@@ -323,8 +355,11 @@ func bindings(src, name string) (file, local bool) {
 				stack = stack[:len(stack)-1]
 			}
 		case token.IDENT:
+			// `name = …` binds name, but `r.name = …` writes a field, and an assignment to a
+			// name already bound outside — a hoisted top-level fn included — writes that one.
 			top := &stack[len(stack)-1]
-			if is(i) && i+1 < len(toks) && toks[i+1].Kind == token.ASSIGN && paren == top.paren {
+			if is(i) && i+1 < len(toks) && toks[i+1].Kind == token.ASSIGN && paren == top.paren &&
+				(i == 0 || toks[i-1].Kind != token.DOT) && !hoisted && !boundOutside() {
 				top.bound = true
 			}
 		case token.KW_FN:
@@ -348,9 +383,11 @@ func bindings(src, name string) (file, local bool) {
 			// The variables run up to `in`; the iterable comes after it, evaluated outside
 			// the loop's scope, and the body is the first `{` at its own depth — unless
 			// the iterable starts with one, a dict literal.
+			// A dict pattern binds its values, not its keys: `{math}` binds math, `{math: m}`
+			// binds m.
 			bound, j := false, i+1
-			for ; j < len(toks) && toks[j].Kind != token.KW_IN && toks[j].Kind != token.LBRACE; j++ {
-				if is(j) {
+			for ; j < len(toks) && toks[j].Kind != token.KW_IN; j++ {
+				if is(j) && !(j+1 < len(toks) && toks[j+1].Kind == token.COLON) {
 					bound = true
 				}
 			}
