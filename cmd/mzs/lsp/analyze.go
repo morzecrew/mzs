@@ -129,7 +129,7 @@ func flatten(err error) []*mzs.Error {
 // caret under its first letter, and it is what the terminal renderer already does.
 func (d *document) spanAt(line, col int) rng {
 	start := d.lspPosition(line, col)
-	text := d.lineText(line - 1)
+	text := d.sourceLine(line - 1) // compiler columns, which do not count a BOM
 	n := 0
 	for _, r := range runeSuffix(text, col-1) {
 		if !token.IsIdentPart(r) {

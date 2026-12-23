@@ -74,6 +74,9 @@ func TestCodeActionsApplyTheFixIts(t *testing.T) {
 		{"include above a doc comment", "## A tool.\nx = json.parse(\"1\")\n", 1, 4, "Add 'include json'",
 			"include json\n## A tool.\nx = json.parse(\"1\")\n"},
 		{"after a byte-order mark", "\ufeffdef f(x) { x }\n", 0, 2, "Replace with 'fn'", "\ufefffn f(x) { x }\n"},
+		// The underline covers the whole word after a BOM, so the cursor on its last letter
+		// still finds the fix.
+		{"last letter after a byte-order mark", "\ufeffdef f(x) { x }\n", 0, 3, "Replace with 'fn'", "\ufefffn f(x) { x }\n"},
 		{"include after the includes", "include math\nx = json.parse(\"1\")\n", 1, 4, "Add 'include json'",
 			"include math\ninclude json\nx = json.parse(\"1\")\n"},
 		{"after an emoji", "s = \"😀\"; t = s.downcase\n", 0, 16, "Replace with 'lower'", "s = \"😀\"; t = s.lower\n"},
