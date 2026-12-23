@@ -324,6 +324,11 @@ func TestSignatureHelp(t *testing.T) {
 			"fn f(a, b)", []string{"a", "b"}, 0, ""},
 		{"inside a dict argument with a string key", "fn f(a, b) { a }\nf(1, {\"k\": 2, \"j\": ", 1, 19,
 			"fn f(a, b)", []string{"a", "b"}, 1, ""},
+		// With no top-level fn of the name, only the field-write rule keeps the builtin.
+		{"a field write named like a builtin", "record R(range)\nfn g(r) { r.range = 1; range(", 1, 29,
+			"range(a: int, b: int = nil, step: int = 1) -> array", []string{"a: int", "b: int = nil", "step: int = 1"}, 0, ""},
+		{"inside a dict argument with a negative key", "fn f(a, b) { a }\nf({-1: ", 1, 7,
+			"fn f(a, b)", []string{"a", "b"}, 0, ""},
 		// Closure parameters written with `*` or a default bind too.
 		{"a rest closure parameter", "include math\nfn sqrt(x, scale) { scale }\nf = { (*math) -> math.sqrt(", 2, 27,
 			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},

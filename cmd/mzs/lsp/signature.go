@@ -120,10 +120,13 @@ func enclosingCall(src string) (call, bool) {
 }
 
 // dictLiteral reports whether the tokens after an unclosed `{` start a dict entry, a
-// name, string or integer followed by `:`. Anything else may be a block or a closure.
+// name, string or (possibly negative) integer followed by `:`. Anything else may be a block or a closure.
 func dictLiteral(toks []token.Token) bool {
 	for len(toks) > 0 && toks[0].Kind == token.NEWLINE {
 		toks = toks[1:]
+	}
+	if len(toks) > 1 && toks[0].Kind == token.MINUS && toks[1].Kind == token.INT {
+		toks = toks[1:] // a negative integer key, `{-1: …}`
 	}
 	key := 1 // the tokens the key spans
 	if len(toks) > 0 && toks[0].Kind == token.STR_BEGIN {
