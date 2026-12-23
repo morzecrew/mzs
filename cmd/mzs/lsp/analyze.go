@@ -833,21 +833,28 @@ func isFileIn(dir, rel string) bool {
 }
 
 // readIn reads rel inside dir through os.Root. Only a regular file is read: a FIFO or
-// a device could block the serial dispatcher, and every request behind it, on open.
+// a device could block the serial dispatcher, and every request behind it. The file is
+// opened once, without waiting, and checked through the handle it is read from, so it
+// cannot be swapped for something else between the check and the read.
 func readIn(dir, rel string) ([]byte, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
-	info, err := root.Stat(rel)
+	f, err := root.OpenFile(rel, os.O_RDONLY|openNonblock, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s: not a regular file", rel)
 	}
-	return root.ReadFile(rel)
+	return io.ReadAll(f)
 }
 
 // libDirs is the CLI's library search path: $MZSPATH when it is set, `~/.mzs/lib` when

@@ -440,3 +440,32 @@ func TestSignatureHelpForAnIncludedModule(t *testing.T) {
 		t.Errorf("documentation = %+v, want the summary line", doc)
 	}
 }
+
+// Ends are exclusive: ranges with text must share a character, while a collapsed range
+// (a cursor, or a zero-width diagnostic) touches at either end.
+func TestOverlaps(t *testing.T) {
+	r := func(l1, c1, l2, c2 int) rng {
+		return rng{Start: position{Line: l1, Character: c1}, End: position{Line: l2, Character: c2}}
+	}
+	diag := r(0, 4, 0, 8)
+	for _, c := range []struct {
+		name string
+		sel  rng
+		want bool
+	}{
+		{"selection ending where the diagnostic starts", r(0, 0, 0, 4), false},
+		{"selection starting where the diagnostic ends", r(0, 8, 0, 10), false},
+		{"selection sharing one character", r(0, 0, 0, 5), true},
+		{"selection inside", r(0, 5, 0, 6), true},
+		{"cursor at the start", r(0, 4, 0, 4), true},
+		{"cursor at the end", r(0, 8, 0, 8), true},
+		{"cursor before", r(0, 3, 0, 3), false},
+	} {
+		if got := overlaps(c.sel, diag); got != c.want {
+			t.Errorf("%s: overlaps = %v, want %v", c.name, got, c.want)
+		}
+	}
+	if !overlaps(r(0, 0, 0, 9), r(0, 4, 0, 4)) {
+		t.Error("a selection around a zero-width diagnostic does not reach it")
+	}
+}

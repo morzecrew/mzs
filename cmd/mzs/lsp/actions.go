@@ -65,9 +65,14 @@ func wantsQuickFix(only []string) bool {
 
 // overlaps reports whether two ranges share a position. A collapsed range — the cursor
 // — touches a diagnostic it stands at either end of, which is where it is after typing
-// the word the diagnostic underlines.
+// the word the diagnostic underlines; a collapsed diagnostic is touched the same way.
+// Two ranges with text share a character only: ends are exclusive, so a selection that
+// stops where a diagnostic starts does not reach it.
 func overlaps(a, b rng) bool {
-	return !before(a.End, b.Start) && !before(b.End, a.Start)
+	if a.Start == a.End || b.Start == b.End {
+		return !before(a.End, b.Start) && !before(b.End, a.Start)
+	}
+	return before(a.Start, b.End) && before(b.Start, a.End)
 }
 
 func before(p, q position) bool {
