@@ -92,6 +92,11 @@ type parser struct {
 	errs  []*Error
 	depth int
 
+	// elseAt is the index of the token just after an `if` that ended without an
+	// `else`: where an `else` could have gone. A Ruby `elsif` there is fixed by
+	// writing `else if`; anywhere else that edit would not parse.
+	elseAt int
+
 	// header counts the control-flow headers we are inside at bracket depth zero
 	// (§3.11). While it is non-zero a `{` closes the header instead of opening a
 	// closure.
@@ -417,7 +422,7 @@ func (p *parser) parseStmtList(stops ...token.Kind) []ast.Stmt {
 			// A Ruby word left dangling after a statement (`a and b`, `a rescue b`) is
 			// one of the §5.6 rows, and its fix-it is more useful than "unexpected".
 			if msg, ok := p.rubyWordHere(); ok {
-				p.errorFixAt(p.cur().Pos, rubyFix(p.cur()), "%s", msg)
+				p.errorFixAt(p.cur().Pos, p.danglingFix(), "%s", msg)
 			} else {
 				p.errorAt(p.cur().Pos, "unexpected %s after statement", describe(p.cur()))
 			}
@@ -2095,6 +2100,7 @@ func (p *parser) parseIf() *ast.IfExpr {
 	node.Then = p.parseBody("if body")
 	node.Stop = node.Then.Stop
 	if p.kind() != token.KW_ELSE {
+		p.elseAt = p.pos
 		return node
 	}
 	p.advance()
@@ -2811,6 +2817,22 @@ func rubyFix(t token.Token) *Fix {
 		return nil
 	}
 	return replaceFix(t.Pos, t.Value, to)
+}
+
+// danglingFix is rubyFix for the word under the cursor, left after a complete
+// statement. Only some words become valid code there: an infix `and`/`or` joins what
+// came before (`a && b`), and `elsif` right after an `if` without an `else` continues it
+// (`} else if c {`). `a not b` as `a ! b`, or a trailing `def` as `fn`, would still not
+// parse, so those keep the message without an edit.
+func (p *parser) danglingFix() *Fix {
+	t := p.cur()
+	switch {
+	case t.Value == "and" || t.Value == "or":
+	case t.Value == "elsif" && p.elseAt == p.pos && p.pos > 0:
+	default:
+		return nil
+	}
+	return rubyFix(t)
 }
 
 // reportNegatedKeyword reports `unless c` or `until c` with the fix-it that wraps the

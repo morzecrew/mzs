@@ -130,6 +130,12 @@ func TestNoFixWhereAPersonDecides(t *testing.T) {
 		"n = \"1\".to_s",
 		"x = nothing_like_anything_zz",
 		"unless (1 + { 2 }",
+		// After a complete statement only an infix word becomes valid code: `a ! true`
+		// or a trailing `fn` would still not parse.
+		"a = 1\nb = a not true",
+		"a = 1\nb = a def",
+		"a = 1\nb = a loop",
+		"a = 1\nwhile a > 2 { a = 0 } elsif a > 0 { 2 }",
 	} {
 		errs, _ := diagnostics(t, src)
 		if len(errs) == 0 {
