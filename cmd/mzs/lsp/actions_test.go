@@ -298,6 +298,19 @@ func TestSignatureHelp(t *testing.T) {
 			"math.sqrt(…) -> float", []string{}, 0, ""},
 		{"a closure parameter that has closed", "include math\nfn sqrt(x, scale) { x * scale }\nf = { (math) -> math }\nmath.sqrt(", 3, 10,
 			"math.sqrt(…) -> float", []string{}, 0, ""},
+		// A loop variable lives in the body, past an iterable that has braces of its own.
+		{"a loop variable after a dict in the iterable", "include math\nfn sqrt(x, scale) { scale }\nfor math in [{a: 9}] { math.sqrt(", 2, 34,
+			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},
+		{"a loop variable after a closure in the iterable", "include math\nfn sqrt(x, scale) { scale }\nfor math in xs.map({ it }) { math.sqrt(", 2, 40,
+			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},
+		// Closure parameters written with `*` or a default bind too.
+		{"a rest closure parameter", "include math\nfn sqrt(x, scale) { scale }\nf = { (*math) -> math.sqrt(", 2, 27,
+			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},
+		{"a defaulted closure parameter", "include math\nfn sqrt(x, scale) { scale }\nf = { (math = 9) -> math.sqrt(", 2, 30,
+			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},
+		// A parameter named like a top-level fn is what a bare call inside runs.
+		{"a top-level fn after the shadowing function", "fn f(a, b) { a }\nfn g(f) { f }\nf(1, ", 2, 5,
+			"fn f(a, b)", []string{"a", "b"}, 1, ""},
 		// An entry that spells its own call names its receiver first.
 		{"a task method spelt as a function", "timeout(t, ", 0, 11, "timeout(t, d: number) -> any",
 			[]string{"t", "d: number"}, 1, ""},
@@ -365,6 +378,8 @@ func TestNoSignatureHelpOutsideACall(t *testing.T) {
 		{"parameter list", "fn f(a, ", 0, 8},
 		{"record fields", "record P(x, y)\n", 0, 12},
 		{"unknown function", "nothing(1, ", 0, 11},
+		// The call runs the parameter, whose parameters are unknown, not the top-level fn f.
+		{"a parameter named like a top-level fn", "fn f(a, b) { a }\nfn g(f) { f(1, ", 1, 15},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if h := sigAt(t, c.text, c.line, c.char); h != nil {

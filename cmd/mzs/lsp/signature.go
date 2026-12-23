@@ -171,6 +171,11 @@ func signatureFor(d *document, c call, at int) (signature, bool) {
 			return signature{}, false
 		}
 	}
+	if !c.method && boundLocally(d.text[:at], c.name) {
+		// `f(` where f is a parameter, a loop variable or a local: the call runs that
+		// value, whose parameters are not known here.
+		return signature{}, false
+	}
 	if script != nil {
 		return signature{info: scriptSignature(script.Sig, script.Doc), ufcs: true}, true
 	}
@@ -215,9 +220,57 @@ func includesModule(d *document, name string) bool {
 // assignment in the braces it is written in (the file, at the top). A parameter of an
 // unrelated function does not make `math.sqrt(` at the top level the script's.
 func boundAsValue(src, name string) bool {
+	file, local := bindings(src, name)
+	return file || local
+}
+
+// boundLocally is boundAsValue less the file's own scope: a parameter, a loop variable
+// or an assignment inside braces. A bare `f(` inside `fn g(f) { … }` calls the
+// parameter, not the top-level `fn f`.
+func boundLocally(src, name string) bool {
+	_, local := bindings(src, name)
+	return local
+}
+
+// bindings reads the value bindings of name open where src ends, in the file's scope
+// and in the brace scopes inside it.
+func bindings(src, name string) (file, local bool) {
 	toks, _, _, _ := lexer.Scan("", src)
 	is := func(i int) bool {
 		return i >= 0 && i < len(toks) && toks[i].Kind == token.IDENT && toks[i].Value == name
+	}
+	// closeOf is the index of the bracket closing the one at i, or len(toks).
+	closeOf := func(i int) int {
+		depth := 0
+		for j := i; j < len(toks); j++ {
+			switch toks[j].Kind {
+			case token.LPAREN, token.LBRACKET, token.LBRACE:
+				depth++
+			case token.RPAREN, token.RBRACKET, token.RBRACE:
+				depth--
+				if depth == 0 {
+					return j
+				}
+			}
+		}
+		return len(toks)
+	}
+	// params reports whether name is one of the parameters in the list opening at
+	// toks[open]: a name right after `(`, a `,` or a `*`, at the list's own depth.
+	params := func(open, end int) bool {
+		depth := 0
+		for j := open; j <= end && j < len(toks); j++ {
+			switch toks[j].Kind {
+			case token.LPAREN, token.LBRACKET, token.LBRACE:
+				depth++
+			case token.RPAREN, token.RBRACKET, token.RBRACE:
+				depth--
+			}
+			if depth == 1 && is(j) && (toks[j-1].Kind == token.LPAREN || toks[j-1].Kind == token.COMMA || toks[j-1].Kind == token.STAR) {
+				return true
+			}
+		}
+		return false
 	}
 	type scope struct {
 		bound bool
@@ -225,7 +278,7 @@ func boundAsValue(src, name string) bool {
 	}
 	stack := []scope{{}}
 	paren := 0
-	pending, pendingSet := false, false // the next `{` is a fn's or a loop's body
+	bodyAt, bodyBound := -1, false // the `{` that opens a fn's or a loop's body
 	for i := 0; i < len(toks); i++ {
 		switch toks[i].Kind {
 		case token.LPAREN, token.LBRACKET:
@@ -234,13 +287,16 @@ func boundAsValue(src, name string) bool {
 			paren--
 		case token.LBRACE:
 			bound := false
-			if pendingSet {
-				bound, pending, pendingSet = pending, false, false
+			if i == bodyAt {
+				bound, bodyAt = bodyBound, -1
+			} else if j := i + 1; j < len(toks) && toks[j].Kind == token.LPAREN {
+				// A closure's parameter list: `{ (a, *math, b = 1) -> … }`.
+				if k := closeOf(j); k+1 < len(toks) && toks[k+1].Kind == token.ARROW {
+					bound = params(j, k)
+				}
 			} else {
-				// A closure's parameters run up to its `->`: `{ math -> … }`, `{ (a, math) -> … }`.
-				j := i + 1
-				for j < len(toks) && (toks[j].Kind == token.COMMA || toks[j].Kind == token.IDENT ||
-					toks[j].Kind == token.LPAREN || toks[j].Kind == token.RPAREN) {
+				// Bare closure parameters run up to its `->`: `{ math -> … }`, `{ a, math -> … }`.
+				for j < len(toks) && (toks[j].Kind == token.COMMA || toks[j].Kind == token.IDENT) {
 					if is(j) {
 						bound = true
 					}
@@ -261,7 +317,7 @@ func boundAsValue(src, name string) bool {
 				top.bound = true
 			}
 		case token.KW_FN:
-			// The parameter list: a name right after `(`, a `,` or a `*`, at its own depth.
+			// The body is the first `{` after the parameter list.
 			j := i + 1
 			if j < len(toks) && toks[j].Kind == token.IDENT {
 				j++
@@ -269,40 +325,56 @@ func boundAsValue(src, name string) bool {
 			if j >= len(toks) || toks[j].Kind != token.LPAREN {
 				continue
 			}
-			bound := false
-			depth := 0
-			for ; j < len(toks); j++ {
-				switch toks[j].Kind {
-				case token.LPAREN, token.LBRACKET, token.LBRACE:
-					depth++
-				case token.RPAREN, token.RBRACKET, token.RBRACE:
-					depth--
-				}
-				if depth == 1 && is(j) && (toks[j-1].Kind == token.LPAREN || toks[j-1].Kind == token.COMMA || toks[j-1].Kind == token.STAR) {
-					bound = true
-				}
-				if depth == 0 {
+			k := closeOf(j)
+			bound := params(j, k)
+			for b := k + 1; b < len(toks); b++ {
+				if toks[b].Kind == token.LBRACE {
+					bodyAt, bodyBound = b, bound
 					break
 				}
 			}
-			i = j
-			pending, pendingSet = bound, true
 		case token.KW_FOR:
-			bound := false
-			for j := i + 1; j < len(toks) && toks[j].Kind != token.KW_IN && toks[j].Kind != token.LBRACE; j++ {
+			// The variables run up to `in`; the iterable comes after it, evaluated outside
+			// the loop's scope, and the body is the first `{` at its own depth — unless
+			// the iterable starts with one, a dict literal.
+			bound, j := false, i+1
+			for ; j < len(toks) && toks[j].Kind != token.KW_IN && toks[j].Kind != token.LBRACE; j++ {
 				if is(j) {
 					bound = true
 				}
 			}
-			pending, pendingSet = bound, true
+			if j >= len(toks) || toks[j].Kind != token.KW_IN {
+				continue
+			}
+			j++
+			if j < len(toks) && toks[j].Kind == token.LBRACE {
+				j = closeOf(j) + 1
+			}
+			for depth := 0; j < len(toks); j++ {
+				switch toks[j].Kind {
+				case token.LPAREN, token.LBRACKET:
+					depth++
+				case token.RPAREN, token.RBRACKET:
+					depth--
+				case token.LBRACE:
+					if depth == 0 {
+						bodyAt, bodyBound = j, bound
+						j = len(toks)
+					}
+				}
+			}
 		}
 	}
-	for _, sc := range stack {
+	for n, sc := range stack {
 		if sc.bound {
-			return true
+			if n == 0 {
+				file = true
+			} else {
+				local = true
+			}
 		}
 	}
-	return false
+	return file, local
 }
 
 // spelled splits a table signature that spells its own name — `timeout(t, d: number)
