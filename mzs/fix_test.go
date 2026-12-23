@@ -61,6 +61,7 @@ func TestFixItsRepairTheProgram(t *testing.T) {
 	}{
 		{"def", "def f(x) { x }\nf(1)", "Replace with 'fn'", "fn f(x) { x }\nf(1)"},
 		{"and", "a = 1\nb = a and 2", "Replace with '&&'", "a = 1\nb = a && 2"},
+		{"and after a next value", "for x in [1] { next x and true }", "Replace with '&&'", "for x in [1] { next x && true }"},
 		{"or after a return value", "fn f(a) { return a or 2 }\nf(1)", "Replace with '||'", "fn f(a) { return a || 2 }\nf(1)"},
 		{"or", "a = nil\nb = a or 2", "Replace with '||'", "a = nil\nb = a || 2"},
 		{"not", "a = true\nb = not a", "Replace with '!'", "a = true\nb = ! a"},

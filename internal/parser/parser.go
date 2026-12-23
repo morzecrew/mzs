@@ -2841,13 +2841,15 @@ func rubyFix(t token.Token) *Fix {
 // `&&` there would still not parse.
 func endsInValue(s ast.Stmt) bool {
 	switch s := s.(type) {
-	case nil, *ast.IncludeDecl, *ast.FnDecl, *ast.RecordDecl, *ast.NextStmt:
+	case nil, *ast.IncludeDecl, *ast.FnDecl, *ast.RecordDecl:
 		return false
 	case *ast.ExportDecl:
 		return s.Decl != nil && endsInValue(s.Decl)
 	case *ast.ReturnStmt:
 		return s.X != nil
 	case *ast.BreakStmt:
+		return s.X != nil
+	case *ast.NextStmt:
 		return s.X != nil
 	}
 	return true
