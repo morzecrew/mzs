@@ -46,7 +46,9 @@ type Edit struct {
 Apply the edits last first, so the positions of the ones still to come stay true. `Old`
 is there to compare against: a host holding a copy of the source that has changed since
 the compile drops a fix whose `Old` is not where it says, rather than rewriting text that
-moved. Only a mechanical change gets a `Fix`. A message that asks a person to restructure
+moved. Positions count the source as the lexer reads it, without a leading byte-order
+mark: on line 1 of a buffer that starts with U+FEFF, column 1 is the character after the
+mark, so an insertion there goes after it. Only a mechanical change gets a `Fix`. A message that asks a person to restructure
 code (`use braces: if c { … }`) has none, and neither does a runtime error, which points
 at an expression that ran rather than at text to change.
 

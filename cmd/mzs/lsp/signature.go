@@ -148,7 +148,9 @@ func signatureFor(d *document, c call) (signature, bool) {
 	a := apidoc.Load()
 	var script *doccomment.Item
 	for _, it := range fileSignatures(d) {
-		if it.Name == c.name {
+		// A documented value (`replace = 1`) is no candidate: it has no parameters to show,
+		// and a method call ignores a binding that is not a function.
+		if it.Name == c.name && it.Kind != doccomment.KindValue {
 			script = &it
 			break
 		}
@@ -180,7 +182,16 @@ func signatureFor(d *document, c call) (signature, bool) {
 		return signature{info: stdlibSignature(c.name, b), ufcs: true}, true
 	}
 	if !c.method && len(kinds) > 0 {
-		return signature{info: prefixMethodSignature(c.name, kinds[0], e)}, true
+		// Name the receiver after the kind whose entry is shown: Method picks the first
+		// documented one, which need not be the first kind.
+		kind := kinds[0]
+		for _, k := range kinds {
+			if !a.Methods[k][c.name].Empty() {
+				kind = k
+				break
+			}
+		}
+		return signature{info: prefixMethodSignature(c.name, kind, e)}, true
 	}
 	return signature{}, false
 }
@@ -260,19 +271,64 @@ func boundAsValue(d *document, name string) bool {
 // first parameter, named by the kind it belongs to.
 func prefixMethodSignature(name, kind string, e apidoc.Entry) signatureInformation {
 	sig := strings.Trim(e.Sig, "`")
-	label := name + "(" + kind + ") " + sig
+	// The table writes a method as `(params) {block} -> result`, where the block is the
+	// trailing closure of `xs.map { … }`. Called as a function the closure is one more
+	// argument, `map(xs, { (x) -> … })`, so it becomes a parameter, optional when the
+	// table brackets it: `sum(array, block: { (x) -> … } = nil)`.
+	list, rest := "", sig
 	if strings.HasPrefix(sig, "(") {
-		sep := ", "
-		if strings.HasPrefix(sig, "()") {
-			sep = ""
+		if j := closing(sig, 0); j > 0 {
+			list, rest = sig[1:j], strings.TrimSpace(sig[j+1:])
 		}
-		label = name + "(" + kind + sep + sig[1:]
 	}
-	info := signatureInformation{Label: strings.TrimSpace(label), Parameters: params(label, len(name))}
+	optional := strings.HasPrefix(rest, "[{")
+	if optional {
+		rest = rest[1:]
+	}
+	if strings.HasPrefix(rest, "{") {
+		if j := closing(rest, 0); j > 0 {
+			block := "block: " + rest[:j+1]
+			rest = strings.TrimSpace(rest[j+1:])
+			if optional {
+				block += " = nil"
+				rest = strings.TrimSpace(strings.TrimPrefix(rest, "]"))
+			}
+			if list != "" {
+				list += ", "
+			}
+			list += block
+		}
+	}
+	label := name + "(" + kind
+	if list != "" {
+		label += ", " + list
+	}
+	label += ")"
+	if rest != "" {
+		label += " " + rest
+	}
+	info := signatureInformation{Label: label, Parameters: params(label, len(name))}
 	if e.Sem != "" {
 		info.Documentation = &markupContent{Kind: "markdown", Value: e.Sem}
 	}
 	return info
+}
+
+// closing is the index of the bracket that closes the one at s[open], or -1.
+func closing(s string, open int) int {
+	depth := 0
+	for i := open; i < len(s); i++ {
+		switch s[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 // scriptSignature is the signature of a `fn` or a `record` written in mzs, with the

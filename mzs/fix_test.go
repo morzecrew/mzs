@@ -61,6 +61,7 @@ func TestFixItsRepairTheProgram(t *testing.T) {
 	}{
 		{"def", "def f(x) { x }\nf(1)", "Replace with 'fn'", "fn f(x) { x }\nf(1)"},
 		{"and", "a = 1\nb = a and 2", "Replace with '&&'", "a = 1\nb = a && 2"},
+		{"or after a return value", "fn f(a) { return a or 2 }\nf(1)", "Replace with '||'", "fn f(a) { return a || 2 }\nf(1)"},
 		{"or", "a = nil\nb = a or 2", "Replace with '||'", "a = nil\nb = a || 2"},
 		{"not", "a = true\nb = not a", "Replace with '!'", "a = true\nb = ! a"},
 		{"elsif", "a = 1\nif a > 2 { 1 } elsif a > 0 { 2 }", "Replace with 'else if'",
@@ -178,6 +179,13 @@ func TestNoFixWhereAPersonDecides(t *testing.T) {
 		"x = 1\nand true",
 		"elsif true { 1 }",
 		"a = 1\nif a > 2 { 1 }\nb = 2\nelsif a > 0 { 2 }",
+		// A statement that takes no operand after it: `include math && true` still fails.
+		"include math and true",
+		"fn f() { 1 } and true",
+		"record P(x) and true",
+		"export fn g() { 1 } and true",
+		"fn h() { return and true }",
+		"for x in [1] { next or true }",
 	} {
 		errs, _ := diagnostics(t, src)
 		if len(errs) == 0 {

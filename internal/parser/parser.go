@@ -406,7 +406,8 @@ func (p *parser) parseStmtList(stops ...token.Kind) []ast.Stmt {
 		}
 		before := p.pos
 		p.stmt = before
-		if s := p.parseStmt(); s != nil {
+		s := p.parseStmt()
+		if s != nil {
 			out = append(out, s)
 		}
 		if p.pos == before {
@@ -423,7 +424,11 @@ func (p *parser) parseStmtList(stops ...token.Kind) []ast.Stmt {
 			// A Ruby word left dangling after a statement (`a and b`, `a rescue b`) is
 			// one of the §5.6 rows, and its fix-it is more useful than "unexpected".
 			if msg, ok := p.rubyWordHere(); ok {
-				p.errorFixAt(p.cur().Pos, p.rubyFixHere(true), "%s", msg)
+				var fix *Fix
+				if endsInValue(s) {
+					fix = p.rubyFixHere(true)
+				}
+				p.errorFixAt(p.cur().Pos, fix, "%s", msg)
 			} else {
 				p.errorAt(p.cur().Pos, "unexpected %s after statement", describe(p.cur()))
 			}
@@ -2829,6 +2834,25 @@ func rubyFix(t token.Token) *Fix {
 //     statement, `a ! b` or a trailing `fn` would still not parse.
 //   - `elsif` continues an `if` that ended without an `else`, on its line or the next
 //     (`} else if c {`), and nothing else.
+//
+// endsInValue reports whether a statement ends in an expression an infix operator could
+// continue: `x = 1 and y` becomes `x = 1 && y`, but `include m and y`, `fn f() {} and y`,
+// `record P(x) and y`, a bare `return`, `break` or `next` take no operand after them, and
+// `&&` there would still not parse.
+func endsInValue(s ast.Stmt) bool {
+	switch s := s.(type) {
+	case nil, *ast.IncludeDecl, *ast.FnDecl, *ast.RecordDecl, *ast.NextStmt:
+		return false
+	case *ast.ExportDecl:
+		return s.Decl != nil && endsInValue(s.Decl)
+	case *ast.ReturnStmt:
+		return s.X != nil
+	case *ast.BreakStmt:
+		return s.X != nil
+	}
+	return true
+}
+
 func (p *parser) rubyFixHere(dangling bool) *Fix {
 	t := p.cur()
 	switch t.Value {

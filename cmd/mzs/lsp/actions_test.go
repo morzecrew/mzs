@@ -302,6 +302,16 @@ func TestSignatureHelp(t *testing.T) {
 			[]string{"a: int", "b: int = nil", "step: int = 1"}, 1, ""},
 		{"method spelt as a function", "join([\"a\"], ", 0, 12, "join(array, sep: string = \"\") -> string",
 			[]string{"array", "sep: string = \"\""}, 1, ""},
+		// Called as a function, a method's trailing closure is one more argument.
+		{"a method's closure spelt as an argument", "map([1], ", 0, 9, "map(array, block: { (x) -> … }) -> array",
+			[]string{"array", "block: { (x) -> … }"}, 1, ""},
+		{"an optional closure after a parameter", "reduce([1], 0, ", 0, 15,
+			"reduce(array, init: any = nil, block: { (acc, x) -> … }) -> any",
+			[]string{"array", "init: any = nil", "block: { (acc, x) -> … }"}, 2, ""},
+		// A documented value of the method's name is not callable: the method answers.
+		{"a documented value named like a method", "## Counter.\nreplace = 1\ns = \"a\"\ns.replace(\"a\", \"b\")", 3, 10,
+			".replace(pat: string | regex, repl: string | fn) -> string",
+			[]string{"pat: string | regex", "repl: string | fn"}, 0, ""},
 		{"a regex default", "fn f(pat = /,/, limit = 1) { limit }\nf(/x/, ", 1, 7,
 			"fn f(pat = /,/, limit = 1)", []string{"pat = /,/", "limit = 1"}, 1, ""},
 	}
