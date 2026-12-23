@@ -266,7 +266,16 @@ func bindings(src, name string) (file, local bool) {
 			case token.RPAREN, token.RBRACKET, token.RBRACE:
 				depth--
 			}
-			if depth == 1 && is(j) && (toks[j-1].Kind == token.LPAREN || toks[j-1].Kind == token.COMMA || toks[j-1].Kind == token.STAR) {
+			if depth != 1 || !is(j) {
+				continue
+			}
+			// A parameter starts right after `(` or `,`, or after a `*` that does; a `*`
+			// anywhere else is a multiplication inside a default: `(x = 2 * math)`.
+			prev := j - 1
+			if toks[prev].Kind == token.STAR {
+				prev--
+			}
+			if prev >= open && (toks[prev].Kind == token.LPAREN || toks[prev].Kind == token.COMMA) {
 				return true
 			}
 		}
@@ -278,7 +287,9 @@ func bindings(src, name string) (file, local bool) {
 	}
 	stack := []scope{{}}
 	paren := 0
-	bodyAt, bodyBound := -1, false // the `{` that opens a fn's or a loop's body
+	// bodies maps the `{` that opens a fn's or a loop's body to whether it binds name.
+	// A fn inside a loop's iterable records its own body without losing the loop's.
+	bodies := map[int]bool{}
 	for i := 0; i < len(toks); i++ {
 		switch toks[i].Kind {
 		case token.LPAREN, token.LBRACKET:
@@ -287,8 +298,8 @@ func bindings(src, name string) (file, local bool) {
 			paren--
 		case token.LBRACE:
 			bound := false
-			if i == bodyAt {
-				bound, bodyAt = bodyBound, -1
+			if b, ok := bodies[i]; ok {
+				bound = b
 			} else if j := i + 1; j < len(toks) && toks[j].Kind == token.LPAREN {
 				// A closure's parameter list: `{ (a, *math, b = 1) -> … }`.
 				if k := closeOf(j); k+1 < len(toks) && toks[k+1].Kind == token.ARROW {
@@ -329,7 +340,7 @@ func bindings(src, name string) (file, local bool) {
 			bound := params(j, k)
 			for b := k + 1; b < len(toks); b++ {
 				if toks[b].Kind == token.LBRACE {
-					bodyAt, bodyBound = b, bound
+					bodies[b] = bound
 					break
 				}
 			}
@@ -358,7 +369,7 @@ func bindings(src, name string) (file, local bool) {
 					depth--
 				case token.LBRACE:
 					if depth == 0 {
-						bodyAt, bodyBound = j, bound
+						bodies[j] = bound
 						j = len(toks)
 					}
 				}

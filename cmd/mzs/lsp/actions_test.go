@@ -303,9 +303,14 @@ func TestSignatureHelp(t *testing.T) {
 			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},
 		{"a loop variable after a closure in the iterable", "include math\nfn sqrt(x, scale) { scale }\nfor math in xs.map({ it }) { math.sqrt(", 2, 40,
 			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},
+		{"a loop variable after an anonymous fn in the iterable", "include math\nfn sqrt(x, scale) { scale }\nfor math in xs.map(fn (x) { x }) { math.sqrt(", 2, 46,
+			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},
 		// Closure parameters written with `*` or a default bind too.
 		{"a rest closure parameter", "include math\nfn sqrt(x, scale) { scale }\nf = { (*math) -> math.sqrt(", 2, 27,
 			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},
+		// A `*` inside a default is a multiplication, not a rest parameter.
+		{"a multiplication in a closure default", "include math\nfn sqrt(x, scale) { scale }\nf = { (x = 2 * math.sqrt(4)) -> math.sqrt(", 2, 42,
+			"math.sqrt(…) -> float", []string{}, 0, ""},
 		{"a defaulted closure parameter", "include math\nfn sqrt(x, scale) { scale }\nf = { (math = 9) -> math.sqrt(", 2, 30,
 			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},
 		// A parameter named like a top-level fn is what a bare call inside runs.
