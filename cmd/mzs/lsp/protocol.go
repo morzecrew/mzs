@@ -127,8 +127,20 @@ type textEdit struct {
 // which bounds what an include may reach. workspaceFolders supersedes rootUri, and both
 // may be absent — an editor with a single loose file open has no workspace.
 type initializeParams struct {
-	RootURI          string            `json:"rootUri"`
-	WorkspaceFolders []workspaceFolder `json:"workspaceFolders"`
+	RootURI          string             `json:"rootUri"`
+	WorkspaceFolders []workspaceFolder  `json:"workspaceFolders"`
+	Capabilities     clientCapabilities `json:"capabilities"`
+}
+
+// clientCapabilities is the part of what the client can do that changes an answer: a
+// client that applies versioned edits gets quick fixes it will refuse to apply to a
+// document that has changed since.
+type clientCapabilities struct {
+	Workspace struct {
+		WorkspaceEdit struct {
+			DocumentChanges bool `json:"documentChanges"`
+		} `json:"workspaceEdit"`
+	} `json:"workspace"`
 }
 
 type workspaceFolder struct {
@@ -195,8 +207,17 @@ type codeAction struct {
 	Edit        workspaceEdit `json:"edit"`
 }
 
+// workspaceEdit is one of two shapes. documentChanges names the document's version, so
+// a client applies the edits only to the text they were computed for; changes is the
+// plain form, for a client that cannot check a version.
 type workspaceEdit struct {
-	Changes map[string][]textEdit `json:"changes"`
+	Changes         map[string][]textEdit `json:"changes,omitempty"`
+	DocumentChanges []textDocumentEdit    `json:"documentChanges,omitempty"`
+}
+
+type textDocumentEdit struct {
+	TextDocument versionedTextDocumentIdentifier `json:"textDocument"`
+	Edits        []textEdit                      `json:"edits"`
 }
 
 type signatureHelp struct {

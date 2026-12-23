@@ -4833,7 +4833,7 @@ else" (I1) cannot buy a client for that.
 | `textDocument/completion` | members after a `.` — a script module's exports, with their doc comments, after its include name — and names, modules and keywords elsewhere |
 | `textDocument/formatting` | the whole document through §15.1 |
 | `textDocument/documentSymbol` | the outline: what the file declares, in source order |
-| `textDocument/codeAction` | a `quickfix` for each diagnostic in the range that carries a fix-it (§17), its edits checked against the text first |
+| `textDocument/codeAction` | a `quickfix` for each diagnostic in the range that carries a fix-it (§17), its edits checked against the text first. A client that applies versioned edits gets them as `documentChanges` naming the document's version, so it refuses a fix the text has since moved past |
 | `textDocument/signatureHelp` | the parameters of the call the cursor is inside, with the active one marked by position or by `name =`: a builtin's, a method's or a module member's from the §12 table, and a `fn` or `record` of the file or of an `include … from` module with the first line of its doc comment (§3.2). A `.` call of a script function passes the receiver as the first parameter (§4.3) |
 
 Changes are synchronised incrementally: after opening a file the client sends the edited

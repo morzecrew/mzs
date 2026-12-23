@@ -29,6 +29,9 @@ type server struct {
 	// roots are the workspace folders the client named in `initialize`, as paths. They
 	// bound a `../` include the way the CLI's script root does (resolveInclude).
 	roots []string
+	// versionedEdits says the client applies a workspace edit that names a document
+	// version, and refuses one whose version is stale.
+	versionedEdits bool
 
 	// shutdown records the client's `shutdown` request. The protocol says a server must
 	// refuse work after it and wait for `exit`, which is the difference between "we are
@@ -84,6 +87,7 @@ func (s *server) handle(req *request) error {
 		// server that bounds includes by each document's own directory.
 		if unmarshal(req.Params, &p) == nil {
 			s.setRoots(p)
+			s.versionedEdits = p.Capabilities.Workspace.WorkspaceEdit.DocumentChanges
 		}
 		return s.conn.reply(req.ID, initializeResult{
 			Capabilities: serverCapabilities{
@@ -239,7 +243,7 @@ func (s *server) handle(req *request) error {
 		if d == nil {
 			return s.conn.reply(req.ID, []codeAction{})
 		}
-		return s.conn.reply(req.ID, codeActions(d, p))
+		return s.conn.reply(req.ID, codeActions(d, p, s.versionedEdits))
 
 	case "textDocument/signatureHelp":
 		var p textDocumentPositionParams

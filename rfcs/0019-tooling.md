@@ -346,6 +346,9 @@ and `cmd/mzs/lsp`, with SPEC §15.3 and §17, `docs/cli/tools.md` and
 * **Code actions recompile.** `textDocument/codeAction` compiles the document again and
   answers from that compile, not from the diagnostics the client sends back. A fix
   belongs to the text the server holds, and a compile is cheap next to a keystroke.
+  The edit names the version of that text (`documentChanges`) when the client says it
+  can check one, so a fix offered before a keystroke is refused after it rather than
+  applied to a span that moved. A client without that capability gets plain `changes`.
 * **Signature help reads tokens, not a tree.**
   * A call being typed does not parse. The server walks the tokens before the cursor
     back to the innermost unclosed `name(`, counting that call's commas.

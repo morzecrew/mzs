@@ -95,6 +95,36 @@ func TestCodeActionsApplyTheFixIts(t *testing.T) {
 	}
 }
 
+// A client that checks versions gets the edit with the version it was computed for, so
+// it can refuse to apply it after the text has moved on. Any other client gets the
+// plain form.
+func TestCodeActionsNameTheVersion(t *testing.T) {
+	s := run(t,
+		msg("initialize", 1, map[string]any{"capabilities": map[string]any{
+			"workspace": map[string]any{"workspaceEdit": map[string]any{"documentChanges": true}},
+		}}),
+		msg("textDocument/didOpen", nil, map[string]any{
+			"textDocument": map[string]any{"uri": uri, "version": 7, "text": "def f(x) { x }\n"},
+		}),
+		actionsAt(2, uri, 0, 1, 0, 1),
+		msg("exit", nil, nil),
+	)
+	var got []codeAction
+	into(t, s.reply(2)["result"], &got)
+	if len(got) != 1 || got[0].Edit.Changes != nil || len(got[0].Edit.DocumentChanges) != 1 {
+		t.Fatalf("actions = %+v", got)
+	}
+	dc := got[0].Edit.DocumentChanges[0]
+	if dc.TextDocument.URI != uri || dc.TextDocument.Version != 7 || len(dc.Edits) != 1 || dc.Edits[0].NewText != "fn" {
+		t.Errorf("document change = %+v", dc)
+	}
+
+	plain := actionsFor(t, "def f(x) { x }\n", 0, 1, 0, 1)
+	if len(plain) != 1 || plain[0].Edit.DocumentChanges != nil || len(plain[0].Edit.Changes[uri]) != 1 {
+		t.Errorf("without the capability: %+v", plain)
+	}
+}
+
 func TestCodeActionsOnlyWhereAsked(t *testing.T) {
 	text := "x = 1\ndef f(a) { a }\n"
 	if got := actionsFor(t, text, 0, 0, 0, 5); len(got) != 0 {

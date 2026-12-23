@@ -11,7 +11,10 @@ import (
 // "Replace with 'fn'", one keystroke away. Only mechanical fixes are offered, because
 // only those carry edits; a message that asks a person to restructure code offers
 // nothing rather than a guess.
-func codeActions(d *document, p codeActionParams) []codeAction {
+//
+// With versioned, the edit names the document version it was computed for, so the
+// client refuses it if the text has moved on between this answer and the click.
+func codeActions(d *document, p codeActionParams, versioned bool) []codeAction {
 	if !wantsQuickFix(p.Context.Only) {
 		return []codeAction{}
 	}
@@ -29,10 +32,20 @@ func codeActions(d *document, p codeActionParams) []codeAction {
 			Kind:        "quickfix",
 			Diagnostics: []diagnostic{f.diag},
 			IsPreferred: true,
-			Edit:        workspaceEdit{Changes: map[string][]textEdit{d.uri: edits}},
+			Edit:        d.workspaceEdit(edits, versioned),
 		})
 	}
 	return out
+}
+
+func (d *document) workspaceEdit(edits []textEdit, versioned bool) workspaceEdit {
+	if versioned {
+		return workspaceEdit{DocumentChanges: []textDocumentEdit{{
+			TextDocument: versionedTextDocumentIdentifier{URI: d.uri, Version: d.version},
+			Edits:        edits,
+		}}}
+	}
+	return workspaceEdit{Changes: map[string][]textEdit{d.uri: edits}}
 }
 
 // wantsQuickFix reports whether a client's `only` filter admits quick fixes. A filter
