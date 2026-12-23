@@ -28,7 +28,7 @@ everything since.
 
 Nothing yet.
 
-## 0.3.0 — 2026-12-02
+## 0.3.0 — 2026-12-23
 
 ### Added
 
