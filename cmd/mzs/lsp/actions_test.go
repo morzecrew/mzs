@@ -305,6 +305,8 @@ func TestSignatureHelp(t *testing.T) {
 			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},
 		{"a loop variable after an anonymous fn in the iterable", "include math\nfn sqrt(x, scale) { scale }\nfor math in xs.map(fn (x) { x }) { math.sqrt(", 2, 46,
 			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},
+		{"a loop variable after a nested loop in the iterable", "include math\nfn sqrt(x, scale) { scale }\nfor math in xs.map({ for i in [1] { i } }) { math.sqrt(", 2, 55,
+			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},
 		// Closure parameters written with `*` or a default bind too.
 		{"a rest closure parameter", "include math\nfn sqrt(x, scale) { scale }\nf = { (*math) -> math.sqrt(", 2, 27,
 			"fn sqrt(x, scale)", []string{"x", "scale"}, 1, ""},
