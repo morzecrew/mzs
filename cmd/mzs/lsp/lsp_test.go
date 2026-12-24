@@ -1182,6 +1182,15 @@ func TestAnIncompleteChangeLosesTheDocument(t *testing.T) {
 				"end":   map[string]any{"line": 0, "character": 0},
 			}, "text": "y"},
 		}},
+		"a character that is not a number": {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
+			map[string]any{"range": map[string]any{
+				"start": map[string]any{"line": 0, "character": "0"},
+				"end":   map[string]any{"line": 0, "character": 1},
+			}, "text": "y"},
+		}},
+		"a whole text that is not a string": {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
+			map[string]any{"text": 7},
+		}},
 		"a position with no character": {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
 			map[string]any{"range": map[string]any{
 				"start": map[string]any{"line": 0},
@@ -1237,6 +1246,27 @@ func TestAnIncompleteChangeLosesTheDocument(t *testing.T) {
 	}
 	if r := hoverRange(t, s, 3); r == nil || r.End.Character != 1 {
 		t.Errorf("hover on the edit after the whole text = %+v, want the span of `w`", r)
+	}
+	// So does an earlier entry that does not even decode: a character sent as a string,
+	// or a change that is not an object.
+	s = run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(uri, "x = 1\n"),
+		msg("textDocument/didChange", nil, map[string]any{
+			"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
+				map[string]any{"range": map[string]any{
+					"start": map[string]any{"line": 0, "character": "0"},
+					"end":   map[string]any{"line": 0, "character": 1},
+				}, "text": "y"},
+				42,
+				map[string]any{"text": "zz = 1\n"},
+			},
+		}),
+		at("textDocument/hover", uri, 2, 0, 0),
+		msg("exit", nil, nil),
+	)
+	if r := hoverRange(t, s, 2); r == nil || r.End.Character != 2 {
+		t.Errorf("hover after undecodable entries then the whole text = %+v, want the span of `zz`", r)
 	}
 	// An empty list is a change with no edits, which the protocol allows.
 	s = run(t,

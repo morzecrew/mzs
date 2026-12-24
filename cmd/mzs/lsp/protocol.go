@@ -45,11 +45,6 @@ type contentChange struct {
 	Text  string `json:"text"`
 }
 
-type didChangeParams struct {
-	TextDocument versionedTextDocumentIdentifier `json:"textDocument"`
-	Changes      []contentChange                 `json:"contentChanges"`
-}
-
 type didCloseParams struct {
 	TextDocument textDocumentIdentifier `json:"textDocument"`
 }

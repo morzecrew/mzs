@@ -132,38 +132,26 @@ func (s *server) handle(req *request) error {
 		return s.publish(d)
 
 	case "textDocument/didChange":
-		var p didChangeParams
-		err := unmarshal(req.Params, &p)
-		if err == nil {
-			err = checkChange(req.Params)
-		}
+		uri, version, changes, err := readChange(req.Params)
 		if err != nil {
 			s.lose(req.Params)
 			return s.badParams(req, err)
 		}
-		d := s.get(p.TextDocument.URI)
+		d := s.get(uri)
 		if d == nil {
 			// Never opened: the server has no text for ranged changes to apply to, only
 			// for one that carries the whole text.
-			d = newDocument(p.TextDocument.URI, "", p.TextDocument.Version)
+			d = newDocument(uri, "", version)
 			d.lost = true
 			s.put(d)
 		}
 		// Incremental sync: each change is a span of the text as the changes before it
-		// left it, so they apply in order (RFC 0019 §5), from the last that sends the
-		// whole text, which replaces whatever the ones before it did (and is the first
-		// that checkChange looked at).
-		changes := p.Changes
-		for i := len(changes) - 1; i > 0; i-- {
-			if changes[i].Range == nil {
-				changes = changes[i:]
-				break
-			}
-		}
+		// left it, so they apply in order (RFC 0019 §5). readChange starts them at the
+		// last one that sends the whole text, which replaces whatever came before.
 		for _, c := range changes {
 			d.applyChange(c)
 		}
-		d.version, d.unversioned = p.TextDocument.Version, false
+		d.version, d.unversioned = version, false
 		return s.publish(d)
 
 	case "textDocument/didSave":
@@ -393,61 +381,86 @@ func (s *server) current(uri string) *document {
 	return nil
 }
 
-// checkChange rejects a didChange that decodes but lacks what the protocol requires:
-// the document's URI and version, the list of changes, the text of each change, and
-// for any range both ends, line and character, unsigned and in order.
-// Read with Go's zero values, such a message would apply no edit, or an empty one, to
+// readChange reads a didChange: the document, its version, and the changes to apply,
+// from the last that sends the whole text. It rejects one that lacks what the protocol
+// requires: the document's URI and version, the list of changes, and, from that last
+// whole-text change on, the text of each change and for any range both ends, line and
+// character, unsigned and in order. Read with Go's zero values, such a message would apply no edit, or an empty one, to
 // the wrong document or under a made-up version, leaving the server's text behind the
 // editor's without a sign. Without a URI, lose cannot tell which document it was, so
 // every open one is marked.
-func checkChange(raw json.RawMessage) error {
+func readChange(raw json.RawMessage) (uri string, version int, changes []contentChange, err error) {
 	var p struct {
 		TextDocument struct {
 			URI     string `json:"uri"`
 			Version *int   `json:"version"`
 		} `json:"textDocument"`
-		Changes *[]struct {
+		Changes *[]json.RawMessage `json:"contentChanges"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return "", 0, nil, err
+	}
+	if p.TextDocument.URI == "" {
+		return "", 0, nil, errors.New("didChange without a document URI")
+	}
+	if p.TextDocument.Version == nil {
+		return "", 0, nil, errors.New("didChange without a document version")
+	}
+	if p.Changes == nil {
+		return "", 0, nil, errors.New("didChange without contentChanges")
+	}
+	all := *p.Changes
+	// A whole-text change makes the ones before it moot, so only it and those after it
+	// must be sound: a batch that ends by sending the whole text brings the document
+	// back whatever came before, even entries that do not decode at all.
+	from := 0
+	for i, c := range all {
+		if wholeText(c) {
+			from = i
+		}
+	}
+	for i := from; i < len(all); i++ {
+		var w struct {
 			Range *struct {
 				Start *wirePosition `json:"start"`
 				End   *wirePosition `json:"end"`
 			} `json:"range"`
 			Text *string `json:"text"`
-		} `json:"contentChanges"`
-	}
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return err
-	}
-	if p.TextDocument.URI == "" {
-		return errors.New("didChange without a document URI")
-	}
-	if p.TextDocument.Version == nil {
-		return errors.New("didChange without a document version")
-	}
-	if p.Changes == nil {
-		return errors.New("didChange without contentChanges")
-	}
-	changes := *p.Changes
-	// A whole-text change makes the ones before it moot, so only it and those after it
-	// must be sound: a batch that ends by sending the whole text brings the document
-	// back whatever came before.
-	from := 0
-	for i, c := range changes {
-		if c.Range == nil && c.Text != nil {
-			from = i
 		}
-	}
-	for i := from; i < len(changes); i++ {
-		c := changes[i]
-		if c.Text == nil {
-			return fmt.Errorf("didChange: change %d has no text", i)
+		if err := json.Unmarshal(all[i], &w); err != nil {
+			return "", 0, nil, fmt.Errorf("didChange: change %d: %v", i, err)
+		}
+		if w.Text == nil {
+			return "", 0, nil, fmt.Errorf("didChange: change %d has no text", i)
 		}
 		// No range is the whole text; a range must say where it starts and ends, in
 		// unsigned numbers, and must not end before it starts.
-		if r := c.Range; r != nil && (!r.Start.valid() || !r.End.valid() || r.End.before(r.Start)) {
-			return fmt.Errorf("didChange: change %d has an invalid range", i)
+		c := contentChange{Text: *w.Text}
+		if r := w.Range; r != nil {
+			if !r.Start.valid() || !r.End.valid() || r.End.before(r.Start) {
+				return "", 0, nil, fmt.Errorf("didChange: change %d has an invalid range", i)
+			}
+			c.Range = &rng{
+				Start: position{Line: *r.Start.Line, Character: *r.Start.Character},
+				End:   position{Line: *r.End.Line, Character: *r.End.Character},
+			}
 		}
+		changes = append(changes, c)
 	}
-	return nil
+	return p.TextDocument.URI, *p.TextDocument.Version, changes, nil
+}
+
+// wholeText reports whether a change sends the whole text: it has text, as a string,
+// and no range.
+func wholeText(raw json.RawMessage) bool {
+	var w struct {
+		Range json.RawMessage `json:"range"`
+		Text  *string         `json:"text"`
+	}
+	if json.Unmarshal(raw, &w) != nil || w.Text == nil {
+		return false
+	}
+	return len(w.Range) == 0 || string(w.Range) == "null"
 }
 
 // wirePosition is a position as sent, so that a missing line or character is told
