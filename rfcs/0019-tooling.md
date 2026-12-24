@@ -410,8 +410,8 @@ and `cmd/mzs/lsp`, with SPEC §15.3 and §17, `docs/cli/tools.md` and
   - A parameter passed with `**`, whose keys are values, or one whose function a call the
     server cannot tie may reach while passing that name (or while the file exports).
   - An exported name, and a parameter of an exported function, is used by files this one
-    does not list; while a file exports anything, so is a parameter of any function used
-    as a value.
+    does not list; while a file exports anything or includes a script, so is a parameter
+    of any function used as a value, which the other file may call by name.
 * **`$name` is never a local.** In code and in strings it is the host global (D7), so it is
   not renamed with a local of the same spelling.
 

@@ -57,7 +57,8 @@ Nothing yet.
   - a `.name` that may be a method or field as well as the binding, which in a file that
     includes another script or exports names is every `.name` that is also a method and every `?.name`;
   - a parameter passed by name, or with `**`, in a call that may reach its function
-    without naming it;
+    without naming it, which in a file that exports names or includes another script is
+    any parameter of a function used as a value;
   - a name in a function body that a builtin, a host function or a stdlib method
     (`first(xs)`, `(1).band(2)`) answers until a later binding exists, or a rename to such
     a name;

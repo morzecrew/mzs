@@ -91,6 +91,14 @@ func TestReferencesReachMethodCallsAndNamedArguments(t *testing.T) {
 	}
 }
 
+func TestReferencesReachTheNamedArgumentsOfAReusedParameter(t *testing.T) {
+	// The parameter b takes over the binding the default's `b = 1` created.
+	text := "fn f(a = (b = 1), b = 0) { b }\nprint(f(b = 5))\n"
+	if got, want := refsFor(t, text, "b", 1, true), []string{"0:10-11", "0:18-19", "0:27-28", "1:8-9"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("b: %v, want %v", got, want)
+	}
+}
+
 func TestReferencesJoinAFunctionsAssignmentToTheLaterBinding(t *testing.T) {
 	// f's `x = 1` runs after the file's `x = 0` exists, and writes it (§8.2).
 	text := "fn f() { x = 1 }\nx = 0\nf()\nprint(x)\n"
@@ -164,6 +172,9 @@ func TestRenameRewritesEveryOccurrence(t *testing.T) {
 		{"a parameter of a function used as a value, to a name another tied call passes",
 			"fn f(a) { a }\nfn g(x) { x }\nh = f\nprint(h(1))\nfn k() { g(c = 1) }\n", "a", 0, "c",
 			"fn f(c) { c }\nfn g(x) { x }\nh = f\nprint(h(1))\nfn k() { g(c = 1) }\n"},
+		{"a parameter a later path include rebinds, with its named argument",
+			"fn f(lib) { include lib from \"./empty.mzs\"; 1 }\nprint(f(lib = 0))\n", "lib", 0, "dep",
+			"fn f(dep) { include dep from \"./empty.mzs\"; 1 }\nprint(f(dep = 0))\n"},
 		{"a function's assignment and the later binding it writes",
 			"fn f() { x = 1 }\nx = 0\nf()\nprint(x)\n", "x", 1, "y",
 			"fn f() { y = 1 }\ny = 0\nf()\nprint(y)\n"},
@@ -249,6 +260,9 @@ func TestRenameRefusesWhatWouldChangeTheProgram(t *testing.T) {
 		{"a nil-safe call an included script's record field may answer", "include lib from \"./lib.mzs\"\nfn foo(p) { 99 }\np = lib.Page(7)\nprint(p?.foo())\n", "foo", 0, "bar", "rename cannot tell which"},
 		{"a parameter that takes over a binding, named by the default's line", "fn f(a = (b = 1),\n  b = 0) { b }\nprint(f(b = 5))\n", "b", 1, "c", "default on line 1 assigns"},
 		{"a name an include rebinds", "json = 1\ninclude json\nprint(json.parse(\"[1]\"))\n", "json", 0, "js", "built-in module"},
+		{"a field that takes over a binding an earlier default assigns", "record R(a = (b = 1), b = 0)\nprint(R(b = 2))\n", "b", 1, "c", "earlier parameter's default"},
+		{"a parameter of a callback an included script may call by name", "include lib from \"./lib.mzs\"\nfn show(item) { item * 2 }\nprint(lib.each(show))\n", "item", 0, "thing", "includes another script"},
+		{"a built-in include a later path include rebinds", "include json\nprint(json.parse(\"1\"))\ninclude json from \"./empty.mzs\"\n", "json", 0, "math", "built-in module"},
 		{"a parameter that takes over a binding an earlier default assigns", "fn f(a = (b = 1), b = 0) { b }\nprint(f(b = 5))\n", "b", 1, "c", "earlier parameter's default"},
 		{"a parameter that takes over a binding, from the default's assignment", "fn f(a = (b = 1), b = 0) { b }\nprint(f(b = 5))\n", "b", 0, "c", "earlier parameter's default"},
 		{"a named argument that names no parameter yet", "fn f(a, b = 1) { [a, b] }\nprint(f(0, c = 5))\n", "b", 0, "c", "would name this one"},

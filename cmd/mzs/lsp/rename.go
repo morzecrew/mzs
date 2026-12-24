@@ -298,6 +298,13 @@ func (n *names) namedArgs() {
 			params[b.Pos] = b
 		}
 	}
+	for _, u := range n.uses {
+		// A parameter that takes over a binding an earlier default assigned is a write
+		// to it (reusedParam); its named arguments still reach that binding.
+		if _, ok := params[u.Pos]; !ok && u.Write && u.B != nil {
+			params[u.Pos] = u.B
+		}
+	}
 	visit := func(at token.Pos, named bool, args []ast.NamedArg) {
 		var ps []ast.Param
 		ok := false
@@ -549,6 +556,9 @@ func (n *names) paramRefusal(b *resolve.Binding, exported map[string]bool) *rena
 	if len(exported) > 0 {
 		return refuse("this file exports names, and a function used as a value may be called from a file that includes this one, passing '%s' by name", b.Name)
 	}
+	if n.includesScript() {
+		return refuse("this file includes another script, and a function used as a value may be passed to it and called there, passing '%s' by name", b.Name)
+	}
 	return nil
 }
 
@@ -592,6 +602,8 @@ func (n *names) reusedParam(b *resolve.Binding) int {
 			ps = f.Params
 		case *ast.FuncLit:
 			ps = f.Params
+		case *ast.RecordDecl:
+			ps = f.Fields
 		}
 		for _, p := range ps {
 			at[p.NamePos] = true

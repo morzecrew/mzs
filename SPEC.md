@@ -4857,7 +4857,8 @@ a name it cannot follow to every use: a built-in module's name, a record field, 
 field as well as a binding in scope (in a file that includes another script or exports names, where
 records the server does not see may have any field, every `.name` that is a method and a binding, and every `?.name` that is
 a binding: `?.` dispatches at run time, reading the receiver's own field first), a parameter passed with `**`, a parameter an earlier parameter's default assigns before it is declared, and a parameter of a
-function some call may reach indirectly while passing that name. It is refused too when it
+function some call may reach indirectly while passing that name (in a file that exports
+names or includes another script, any function used as a value). It is refused too when it
 would join two names the run time keeps apart, or part two it joins, when a parameter would
 take a name some call that may reach its function already passes by name (the argument
 names none of that function's parameters now, or reaches another function through a call

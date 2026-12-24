@@ -263,8 +263,8 @@ cannot follow everywhere:
   also a method, and every `?.name`, which reads the receiver's own field first;
 - a parameter passed by name, or with `**`, in a call that may reach its function without
   naming it: through a value, or after a later assignment gives the function's name to
-  another function. While the file exports anything, a function used as a value counts as
-  reachable that way from a file that includes it.
+  another function. While the file exports anything or includes another script, a
+  function used as a value counts as reachable that way from the other file.
 
 A `$name` is the host global, inside a string too, and is never renamed with a local.
 
