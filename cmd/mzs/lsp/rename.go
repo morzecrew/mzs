@@ -18,12 +18,13 @@ import (
 // rules. What is added here is what the compiler does not decide because it is the run
 // time's to decide, and a rename has to respect anyway:
 //
-//   - A function body's `x = 1` creates a local when nothing outside has an x yet where
-//     the body is written, but the body runs later, and by then a binding the enclosing
-//     code made after it may exist; the assignment then writes that one (§8.2). The two
-//     bindings are one name for references and rename.
+//   - A name inside a function body is looked up when the body runs, not where it is
+//     written (§8.2). By then the code around the function may have made a binding of
+//     that name the compile pass did not see yet: a body's `x = 1` then writes it, its
+//     `x` and `defined(x)` read it, and its `len(xs)` calls it when it holds a function
+//     (§8.7). Such an occurrence is joined to those later bindings.
 //   - A named argument names a parameter of the callee (§8.7), which is known only where
-//     the callee is a `fn` or a `record` the file binds.
+//     the callee is a `fn` or `record` the file declares and never writes again.
 //
 // Every rename is checked by compiling the renamed text and comparing what each name
 // reaches with what it reached before. A new name that a builtin, a method or another
@@ -33,17 +34,31 @@ import (
 // which an editor shows as the message it carries.
 const codeRequestFailed = -32803
 
+// free marks a stand-in node for an occurrence that reaches no binding at compile time:
+// a builtin, a method, a name only bound later. It is joined to a binding when a later
+// one may answer it at run time.
+const free resolve.Kind = -1
+
 // names is what the compile pass recorded for a document, with the tree it read.
 type names struct {
-	d     *document
-	res   *resolve.Result
-	tree  *ast.Program
-	uses  []resolve.Use // in source order
-	group map[*resolve.Binding]*resolve.Binding
-	// named lists each named argument by the parameter it reaches, when its call's
-	// callee is a `fn` or `record` the file binds; indirect holds the others.
-	named    map[*resolve.Binding][]token.Pos
-	indirect []*ast.NamedArg
+	d    *document
+	res  *resolve.Result
+	tree *ast.Program
+	uses []resolve.Use // in source order
+	// node is, for each use, the binding it reaches or its free stand-in; rep maps a node
+	// to its group's representative.
+	node []*resolve.Binding
+	rep  map[*resolve.Binding]*resolve.Binding
+	held map[*resolve.Binding]bool // the representatives of groups that hold a binding
+	// named lists each named argument by the parameter it reaches, where its call's
+	// callee is a `fn` or `record` of the file that nothing writes again; indirect holds
+	// the others. spreads and indirectSpreads are the `**d` arguments, whose keys a
+	// rename cannot change.
+	named           map[*resolve.Binding][]token.Pos
+	indirect        []*ast.NamedArg
+	spreads         map[*resolve.Binding][]token.Pos
+	indirectSpreads []token.Pos
+	direct          map[token.Pos]bool // the callee positions named arguments were tied at
 }
 
 // namesOf asks the compile pass about d. It is nil when the text does not parse.
@@ -57,7 +72,7 @@ func namesOf(d *document) *names {
 		return nil
 	}
 	n := &names{d: d, res: res, tree: tree, uses: sortedUses(res.Uses)}
-	n.group = groups(res.Bindings)
+	n.link()
 	n.namedArgs()
 	return n
 }
@@ -79,49 +94,78 @@ func posLess(a, b token.Pos) bool {
 	return a.Line < b.Line || a.Line == b.Line && a.Col < b.Col
 }
 
-// groups joins each binding a function body's assignment creates to the bindings of the
-// same name that code enclosing the function makes: the body runs later, and then its
-// assignment writes them instead (§8.2). A `fn` or `record` declared inside a body binds
-// the same way. The answer maps each binding to one representative of its group.
-func groups(bs []*resolve.Binding) map[*resolve.Binding]*resolve.Binding {
+func (n *names) link() {
+	n.node, n.rep = link(n.res.Bindings, n.uses)
+	n.held = map[*resolve.Binding]bool{}
+	for _, b := range n.res.Bindings {
+		n.held[n.rep[b]] = true
+	}
+}
+
+// link gives each use a node and joins the nodes the run time may make one name: an
+// occurrence inside a function body with every binding of its name that a scope
+// enclosing the function makes and that the compile pass could not have picked —
+// anywhere up the chain for an occurrence that reached nothing, or a local `=`, `fn` or
+// `record` that writes outward; below the binding it reached otherwise. A local made by
+// `:=`, a parameter, a loop, an arm or a `try` shadows, and is joined to nothing.
+func link(bs []*resolve.Binding, uses []resolve.Use) ([]*resolve.Binding, map[*resolve.Binding]*resolve.Binding) {
 	parent := map[*resolve.Binding]*resolve.Binding{}
-	var find func(b *resolve.Binding) *resolve.Binding
-	find = func(b *resolve.Binding) *resolve.Binding {
-		for parent[b] != nil && parent[b] != b {
+	find := func(b *resolve.Binding) *resolve.Binding {
+		for parent[b] != b {
+			parent[b] = parent[parent[b]]
 			b = parent[b]
 		}
 		return b
 	}
+	union := func(a, b *resolve.Binding) { parent[find(a)] = find(b) }
+	byScope := map[*resolve.Scope][]*resolve.Binding{}
 	for _, b := range bs {
 		parent[b] = b
+		byScope[b.Scope] = append(byScope[b.Scope], b)
 	}
-	for _, b := range bs {
-		if b.Kind != resolve.Assigned && b.Kind != resolve.Fn && b.Kind != resolve.Record {
-			continue
+	nodes := make([]*resolve.Binding, len(uses))
+	for i, u := range uses {
+		x := u.B
+		if x == nil {
+			x = &resolve.Binding{Name: u.Name, Pos: u.Pos, Kind: free, Scope: u.Scope}
+			parent[x] = x
 		}
-		fn := b.Scope
+		nodes[i] = x
+		fn := u.Scope
 		for fn != nil && !fn.Func {
 			fn = fn.Parent
 		}
 		if fn == nil {
 			continue
 		}
-		for _, o := range bs {
-			if o != b && o.Name == b.Name && encloses(o.Scope, fn) {
-				parent[find(o)] = find(b)
+		var stop *resolve.Scope
+		switch {
+		case u.B == nil:
+		case inScope(u.B.Scope, fn):
+			if k := u.B.Kind; k != resolve.Assigned && k != resolve.Fn && k != resolve.Record {
+				continue
+			}
+		default:
+			stop = u.B.Scope
+		}
+		for s := fn.Parent; s != nil && s != stop; s = s.Parent {
+			for _, o := range byScope[s] {
+				if o.Name == u.Name {
+					union(x, o)
+				}
 			}
 		}
 	}
-	out := make(map[*resolve.Binding]*resolve.Binding, len(bs))
-	for _, b := range bs {
-		out[b] = find(b)
+	rep := make(map[*resolve.Binding]*resolve.Binding, len(parent))
+	for b := range parent {
+		rep[b] = find(b)
 	}
-	return out
+	return nodes, rep
 }
 
-// encloses reports whether outer is a strict ancestor of inner.
-func encloses(outer, inner *resolve.Scope) bool {
-	for s := inner.Parent; s != nil; s = s.Parent {
+// inScope reports whether s is outer or a scope inside it.
+func inScope(s, outer *resolve.Scope) bool {
+	for ; s != nil; s = s.Parent {
 		if s == outer {
 			return true
 		}
@@ -129,65 +173,124 @@ func encloses(outer, inner *resolve.Scope) bool {
 	return false
 }
 
-// useAt is the occurrence the compile pass recorded at a position.
-func (n *names) useAt(p token.Pos) (resolve.Use, bool) {
+// groupOf is the representative of use i's group, or nil when the group holds only free
+// occurrences: a name nothing in the file binds.
+func (n *names) groupOf(i int) *resolve.Binding {
+	if r := n.rep[n.node[i]]; n.held[r] {
+		return r
+	}
+	return nil
+}
+
+// members is every binding in b's group, free stand-ins left out.
+func (n *names) members(b *resolve.Binding) map[*resolve.Binding]bool {
+	out := map[*resolve.Binding]bool{}
+	rep := n.rep[b]
+	for _, o := range n.res.Bindings {
+		if n.rep[o] == rep {
+			out[o] = true
+		}
+	}
+	return out
+}
+
+// inGroup reports whether use i belongs to b's group.
+func (n *names) inGroup(i int, b *resolve.Binding) bool { return n.rep[n.node[i]] == n.rep[b] }
+
+// useAt is the index of the occurrence the compile pass recorded at a position.
+func (n *names) useAt(p token.Pos) (int, bool) {
 	i := sort.Search(len(n.uses), func(i int) bool { return !posLess(n.uses[i].Pos, p) })
 	if i < len(n.uses) && n.uses[i].Pos == p {
-		return n.uses[i], true
+		return i, true
 	}
-	return resolve.Use{}, false
+	return 0, false
 }
 
-// callee is the binding a call's function reaches, when that is a `fn` or a `record`
-// declared in the file, with the declaration's parameters.
+// stable reports whether b's group is b alone, declared once and never written again, so
+// what a call of its name reaches is b's declaration.
+func (n *names) stable(b *resolve.Binding) bool {
+	if len(n.members(b)) != 1 {
+		return false
+	}
+	for i, u := range n.uses {
+		if u.Write && n.inGroup(i, b) {
+			return false
+		}
+	}
+	return true
+}
+
+// callee is the parameter list a call reaches, when its function is a `fn` or `record` of
+// the file that nothing writes again: by name, by a `.name` the compiler made a call of
+// it, or by a `.name` that is also a method when the binding is surely a function (§4.3).
 func (n *names) callee(at token.Pos) ([]ast.Param, bool) {
-	u, ok := n.useAt(at)
-	if !ok || u.B == nil || (u.Kind != resolve.Name && u.Kind != resolve.Method) {
+	i, ok := n.useAt(at)
+	if !ok {
 		return nil, false
 	}
-	switch u.B.Kind {
-	case resolve.Fn:
-		var ps []ast.Param
-		found := false
-		ast.Walk(n.tree, func(x ast.Node) bool {
-			if f, ok := x.(*ast.FnDecl); ok && f.NamePos == u.B.Pos {
-				ps, found = f.Params, true
-			}
-			return !found
-		})
-		return ps, found
-	case resolve.Record:
-		var ps []ast.Param
-		found := false
-		ast.Walk(n.tree, func(x ast.Node) bool {
-			if r, ok := x.(*ast.RecordDecl); ok && r.NamePos == u.B.Pos {
-				ps, found = r.Fields, true
-			}
-			return !found
-		})
-		return ps, found
+	u := n.uses[i]
+	if u.B == nil || !n.stable(u.B) {
+		return nil, false
 	}
-	return nil, false
+	switch u.Kind {
+	case resolve.Name, resolve.Method:
+	case resolve.MethodLocal:
+		if !n.surelyFunction(u.B) {
+			return nil, false
+		}
+	default:
+		return nil, false
+	}
+	var ps []ast.Param
+	found := false
+	ast.Walk(n.tree, func(x ast.Node) bool {
+		switch d := x.(type) {
+		case *ast.FnDecl:
+			if u.B.Kind == resolve.Fn && d.NamePos == u.B.Pos {
+				ps, found = d.Params, true
+			}
+		case *ast.RecordDecl:
+			if u.B.Kind == resolve.Record && d.NamePos == u.B.Pos {
+				ps, found = d.Fields, true
+			}
+		}
+		return !found
+	})
+	return ps, found
 }
 
-// namedArgs fills n.named and n.indirect.
+// namedArgs fills the named-argument tables.
 func (n *names) namedArgs() {
 	n.named = map[*resolve.Binding][]token.Pos{}
+	n.spreads = map[*resolve.Binding][]token.Pos{}
+	n.direct = map[token.Pos]bool{}
 	params := map[token.Pos]*resolve.Binding{}
 	for _, b := range n.res.Bindings {
 		if b.Kind == resolve.Param || b.Kind == resolve.Field {
 			params[b.Pos] = b
 		}
 	}
-	visit := func(at token.Pos, direct bool, args []ast.NamedArg) {
+	visit := func(at token.Pos, named bool, args []ast.NamedArg) {
 		var ps []ast.Param
 		ok := false
-		if direct {
+		if named {
 			ps, ok = n.callee(at)
+		}
+		if ok {
+			n.direct[at] = true
 		}
 		for i := range args {
 			a := &args[i]
 			if a.Spread {
+				if !ok {
+					n.indirectSpreads = append(n.indirectSpreads, a.NamePos)
+					continue
+				}
+				for _, p := range ps {
+					if b := params[p.NamePos]; b != nil {
+						n.spreads[b] = append(n.spreads[b], a.NamePos)
+					}
+				}
 				continue
 			}
 			matched := false
@@ -220,24 +323,45 @@ func (n *names) namedArgs() {
 	})
 }
 
-// target is the binding named at a position: a recorded occurrence, or a named argument
-// of a call to a `fn` or `record` the file declares.
-func (n *names) target(p position) (*resolve.Binding, token.Pos, string, bool) {
+// sourceCol is the compiler's column of a protocol position on its line: runes, counted
+// after the byte-order mark the compiler does not see (§3.1).
+func (n *names) sourceCol(p position) int {
 	line := n.d.lineText(p.Line)
-	col := len([]rune(utf16Prefix(line, p.Character))) + 1
-	at := func(start token.Pos, name string) bool {
-		w := len([]rune(name))
-		// A cursor just past the name belongs to it, as for hover.
-		return start.Line == p.Line+1 && col >= start.Col && col <= start.Col+w
+	prefix := utf16Prefix(line, p.Character)
+	skipped := len(line) - len(n.d.sourceLine(p.Line))
+	if len(prefix) <= skipped {
+		return 1
 	}
-	for _, u := range n.uses {
-		if u.B != nil && at(u.Pos, u.Name) {
+	return len([]rune(prefix[skipped:])) + 1
+}
+
+// covers reports whether the cursor at p stands on the name at start. A cursor just past
+// the name belongs to it, as for hover.
+func (n *names) covers(p position, start token.Pos, name string) bool {
+	col := n.sourceCol(p)
+	return start.Line == p.Line+1 && col >= start.Col && col <= start.Col+len([]rune(name))
+}
+
+// target is the binding named at a position: a recorded occurrence of one, a free
+// occurrence the run time may answer with one, or a named argument of a call to a `fn`
+// or `record` of the file.
+func (n *names) target(p position) (*resolve.Binding, token.Pos, string, bool) {
+	for i, u := range n.uses {
+		if !n.covers(p, u.Pos, u.Name) {
+			continue
+		}
+		if u.B != nil {
 			return u.B, u.Pos, u.Name, true
+		}
+		if r := n.groupOf(i); r != nil {
+			for b := range n.members(r) {
+				return b, u.Pos, u.Name, true
+			}
 		}
 	}
 	for b, ps := range n.named {
 		for _, q := range ps {
-			if at(q, b.Name) {
+			if n.covers(p, q, b.Name) {
 				return b, q, b.Name, true
 			}
 		}
@@ -248,27 +372,12 @@ func (n *names) target(p position) (*resolve.Binding, token.Pos, string, bool) {
 // freeAt reports a recorded occurrence at p that reaches no binding, for the message
 // that says why it cannot be renamed.
 func (n *names) freeAt(p position) (string, bool) {
-	line := n.d.lineText(p.Line)
-	col := len([]rune(utf16Prefix(line, p.Character))) + 1
 	for _, u := range n.uses {
-		w := len([]rune(u.Name))
-		if u.B == nil && u.Pos.Line == p.Line+1 && col >= u.Pos.Col && col <= u.Pos.Col+w {
+		if u.B == nil && n.covers(p, u.Pos, u.Name) {
 			return u.Name, true
 		}
 	}
 	return "", false
-}
-
-// members is every binding in b's group.
-func (n *names) members(b *resolve.Binding) map[*resolve.Binding]bool {
-	out := map[*resolve.Binding]bool{}
-	rep := n.group[b]
-	for o, r := range n.group {
-		if r == rep {
-			out[o] = true
-		}
-	}
-	return out
 }
 
 // occurrence is one place a group's name is spelled.
@@ -280,14 +389,13 @@ type occurrence struct {
 }
 
 func (n *names) occurrences(b *resolve.Binding) []occurrence {
-	group := n.members(b)
 	var out []occurrence
-	for _, u := range n.uses {
-		if u.B != nil && group[u.B] {
-			out = append(out, occurrence{pos: u.Pos, name: u.Name, short: u.Kind == resolve.Short, decl: u.Pos == u.B.Pos})
+	for i, u := range n.uses {
+		if n.inGroup(i, b) {
+			out = append(out, occurrence{pos: u.Pos, name: u.Name, short: u.Kind == resolve.Short, decl: u.B != nil && u.Pos == u.B.Pos})
 		}
 	}
-	for o := range group {
+	for o := range n.members(b) {
 		for _, q := range n.named[o] {
 			out = append(out, occurrence{pos: q, name: o.Name})
 		}
@@ -362,25 +470,46 @@ func (n *names) renamable(p position) (*resolve.Binding, occurrence, *renameErro
 			return nil, occurrence{}, refuse("'%s' is exported: the files that include this one would still use the old name", o.Name)
 		}
 		if o.Kind == resolve.Param {
-			if owner := n.paramOwner(o); owner != "" && exported[owner] {
-				return nil, occurrence{}, refuse("'%s' is a parameter of the exported '%s', which a file that includes this one may pass by name", o.Name, owner)
+			if e := n.paramRefusal(o, exported); e != nil {
+				return nil, occurrence{}, e
 			}
 		}
 	}
 	sure := n.surelyFunction(b)
-	for _, u := range n.uses {
-		if u.Kind == resolve.MethodLocal && u.B != nil && group[u.B] && !sure {
+	for i, u := range n.uses {
+		if u.Kind == resolve.MethodLocal && n.inGroup(i, b) && !sure {
 			return nil, occurrence{}, refuse("'.%s' on line %d may call '%s' or may be the method or field of that name, which depends on the value: rename cannot tell which", u.Name, u.Pos.Line, u.Name)
 		}
 	}
-	if b.Kind == resolve.Param && n.escapes(b) {
-		for _, a := range n.indirect {
-			if a.Name == b.Name {
-				return nil, occurrence{}, refuse("the call on line %d passes '%s' by name to a function the server cannot identify, which may be this one", a.NamePos.Line, a.Name)
-			}
+	return b, occurrence{pos: at, name: name}, nil
+}
+
+// paramRefusal says why parameter b cannot be renamed, if it cannot: a call passes it
+// through `**`, whose keys a rename cannot change, or its function may be called where
+// the server cannot see the call — by a value the server cannot follow, or from a file
+// that includes this one.
+func (n *names) paramRefusal(b *resolve.Binding, exported map[string]bool) *renameError {
+	if owner := n.paramOwner(b); owner != "" && exported[owner] {
+		return refuse("'%s' is a parameter of the exported '%s', which a file that includes this one may pass by name", b.Name, owner)
+	}
+	if ps := n.spreads[b]; len(ps) > 0 {
+		return refuse("the call on line %d passes named arguments with '**', whose keys rename cannot change", ps[0].Line)
+	}
+	if !n.escapes(b) {
+		return nil
+	}
+	for _, a := range n.indirect {
+		if a.Name == b.Name {
+			return refuse("the call on line %d passes '%s' by name to a function the server cannot identify, which may be this one", a.NamePos.Line, a.Name)
 		}
 	}
-	return b, occurrence{pos: at, name: name}, nil
+	if len(n.indirectSpreads) > 0 {
+		return refuse("the call on line %d passes named arguments with '**' to a function the server cannot identify, which may be this one", n.indirectSpreads[0].Line)
+	}
+	if len(exported) > 0 {
+		return refuse("this file exports names, and a function used as a value may be called from a file that includes this one, passing '%s' by name", b.Name)
+	}
+	return nil
 }
 
 // exported is every name the file's top level exports (§12.8).
@@ -417,14 +546,13 @@ func (n *names) paramOwner(b *resolve.Binding) string {
 // again, so a `.name` the run time tries it for always reaches it (§4.3) — unless a record
 // field has the name, which comes first on its shape.
 func (n *names) surelyFunction(b *resolve.Binding) bool {
-	group := n.members(b)
-	for o := range group {
+	for o := range n.members(b) {
 		if o.Kind != resolve.Fn {
 			return false
 		}
 	}
-	for _, u := range n.uses {
-		if u.B != nil && group[u.B] && u.Write {
+	for i, u := range n.uses {
+		if u.Write && n.inGroup(i, b) {
 			return false
 		}
 	}
@@ -443,8 +571,9 @@ func (n *names) surelyFunction(b *resolve.Binding) bool {
 }
 
 // escapes reports whether the function whose parameter b is may be called somewhere the
-// server cannot see: a closure, or a `fn` whose name is used other than as the function
-// of a call.
+// server cannot tie to it: a closure or an anonymous `fn`, a `fn` that is written again
+// or shares its name with a later binding, or one whose name is used other than as the
+// function of a call the server tied to it.
 func (n *names) escapes(b *resolve.Binding) bool {
 	var fnPos token.Pos
 	found := false
@@ -461,29 +590,17 @@ func (n *names) escapes(b *resolve.Binding) bool {
 	if !found || !fnPos.IsValid() {
 		return true
 	}
-	u, ok := n.useAt(fnPos)
-	if !ok || u.B == nil {
+	i, ok := n.useAt(fnPos)
+	if !ok || n.uses[i].B == nil || !n.stable(n.uses[i].B) {
 		return true
 	}
-	callees := map[token.Pos]bool{}
-	ast.Walk(n.tree, func(x ast.Node) bool {
-		switch c := x.(type) {
-		case *ast.CallExpr:
-			if id, ok := c.Fn.(*ast.Ident); ok {
-				callees[id.Start] = true
-			}
-		case *ast.MethodCall:
-			callees[c.NamePos] = true
-		}
-		return true
-	})
-	group := n.members(u.B)
-	for _, v := range n.uses {
-		if v.B != nil && group[v.B] && v.Pos != v.B.Pos && !callees[v.Pos] {
+	fb := n.uses[i].B
+	for j, u := range n.uses {
+		if n.inGroup(j, fb) && u.Pos != fb.Pos && !n.direct[u.Pos] {
 			return true
 		}
 	}
-	return len(group) > 1
+	return false
 }
 
 // prepareRename answers `textDocument/prepareRename`: the name a rename would change,
@@ -546,39 +663,21 @@ func validName(s string) *renameError {
 // check applies the edits to a copy of the text, compiles it, and compares what each
 // name reaches with the original, in source order: the edits change the length of names
 // but never their order. A name that now reaches a different binding, a builtin it did
-// not reach before, or none, is a rename that changes the program.
+// not reach before, or none, is a rename that changes the program; so are two names the
+// run time kept apart that it would now make one, or the reverse.
 func (n *names) check(b *resolve.Binding, newName string, edits []textEdit) *renameError {
 	text := applyEdits(n.d, edits)
 	res := resolveText(n.d.name(), text)
 	if res == nil || res.Errors > 0 {
 		return refuse("renaming '%s' to '%s' would not compile", b.Name, newName)
 	}
-	group := n.members(b)
 	after := sortedUses(res.Uses)
 	if len(after) != len(n.uses) {
 		return refuse("renaming '%s' to '%s' would change how the file reads", b.Name, newName)
 	}
-	newGroups := groups(res.Bindings)
-	fwd := map[*resolve.Binding]*resolve.Binding{}
-	back := map[*resolve.Binding]*resolve.Binding{}
-	reps := map[*resolve.Binding]*resolve.Binding{}
-	same := func(x, y *resolve.Binding) bool {
-		if x == nil || y == nil {
-			return x == nil && y == nil
-		}
-		if f, ok := fwd[x]; ok && f != y {
-			return false
-		}
-		if g, ok := back[y]; ok && g != x {
-			return false
-		}
-		fwd[x], back[y] = y, x
-		if r, ok := reps[n.group[x]]; ok && r != newGroups[y] {
-			return false
-		}
-		reps[n.group[x]] = newGroups[y]
-		return true
-	}
+	m := &names{d: n.d, res: res, uses: after}
+	m.link()
+	bind, group := bijection{}, bijection{}
 	kind := func(k resolve.UseKind) resolve.UseKind {
 		if k == resolve.Short {
 			return resolve.Name
@@ -588,14 +687,37 @@ func (n *names) check(b *resolve.Binding, newName string, edits []textEdit) *ren
 	for i, u := range n.uses {
 		v := after[i]
 		want := u.Name
-		if u.B != nil && group[u.B] {
+		if n.inGroup(i, b) {
 			want = newName
 		}
-		if v.Name != want || kind(u.Kind) != kind(v.Kind) || u.Write != v.Write || !same(u.B, v.B) {
+		if v.Name != want || kind(u.Kind) != kind(v.Kind) || u.Write != v.Write || !bind.pair(u.B, v.B) || !group.pair(n.groupOf(i), m.groupOf(i)) {
 			return refuse("renaming '%s' to '%s' would change what the '%s' on line %d refers to", b.Name, newName, v.Name, v.Pos.Line)
 		}
 	}
 	return nil
+}
+
+// bijection pairs bindings of the text before a rename with bindings after it, and
+// refuses a pair that breaks a one-to-one correspondence. nil pairs only with nil.
+type bijection struct {
+	fwd, back map[*resolve.Binding]*resolve.Binding
+}
+
+func (m *bijection) pair(x, y *resolve.Binding) bool {
+	if x == nil || y == nil {
+		return x == nil && y == nil
+	}
+	if m.fwd == nil {
+		m.fwd, m.back = map[*resolve.Binding]*resolve.Binding{}, map[*resolve.Binding]*resolve.Binding{}
+	}
+	if f, ok := m.fwd[x]; ok && f != y {
+		return false
+	}
+	if g, ok := m.back[y]; ok && g != x {
+		return false
+	}
+	m.fwd[x], m.back[y] = y, x
+	return true
 }
 
 // applyEdits is the text of d with non-overlapping edits applied.

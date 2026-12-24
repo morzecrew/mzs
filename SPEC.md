@@ -4842,14 +4842,18 @@ Changes are synchronised incrementally: after opening a file the client sends th
 spans, which the server applies in order.
 
 References and rename ask the compiler which binding each name reaches, so they follow §8.2
-exactly. Two things are added because the run time, not the compile pass, settles them: an
-assignment in a function body that creates a local only because the name is bound after the
-function is joined to that later binding, since the body runs later and writes it (§8.2); and
-a named argument names a parameter of its callee. A rename is refused for a name it cannot
-follow to every use: a built-in module's name, a record field, the implicit `it`, an exported
-name or a parameter of an exported `fn`, a `.name` that is a method or field as well as a
-binding in scope, and a parameter of a function some call may reach indirectly while passing
-that name. A file with errors is not renamed in.
+exactly. Two things are added because the run time, not the compile pass, settles them. A
+name in a function body is looked up when the body runs (§8.2), so a binding the enclosing
+code makes after the function answers it then: the body's `x = 1` writes it, its
+`defined(x)` finds it, its `len(xs)` calls it if it holds a function. Such a name is joined
+to that later binding. And a named argument names a parameter of its callee, where the
+callee is a `fn` or `record` of the file that nothing writes again. A rename is refused for
+a name it cannot follow to every use: a built-in module's name, a record field, the implicit
+`it`, an exported name or a parameter of an exported function, a `.name` that is a method or
+field as well as a binding in scope, a parameter passed with `**`, and a parameter of a
+function some call may reach indirectly while passing that name. It is refused too when it
+would join two names the run time keeps apart, or part two it joins. A file with errors is
+not renamed in.
 
 Two decisions worth stating. **Every capability is installed while checking** — `include
 time` is not an error in an editor, because which flags the program will be run with is not

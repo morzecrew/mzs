@@ -232,19 +232,22 @@ one leaves the other alone. What rename also changes:
 - a named argument where the call names a `fn` the file declares: `area(3, h = 5)` when
   `h` is renamed;
 - the key of a `{name}` pattern, which becomes `{name: new}` so it still reads the same key;
-- an assignment in a function body to a name the surrounding code binds after the function:
-  the body runs later and writes that binding (SPEC §8.2), so the two are renamed together.
+- a name in a function body that the surrounding code binds after the function: the body
+  runs later and then reaches that binding (SPEC §8.2) — its `x = 1` writes it, its
+  `defined(x)` finds it — so the two are renamed together.
 
 Rename refuses, with the reason, when the result would mean something else: the new name
-is a keyword, another binding or a builtin already answers it where an occurrence stands,
-or the file has errors. It also refuses a name it cannot follow everywhere:
+is a keyword, another binding or a builtin already answers it where an occurrence stands
+(in a function body, also one bound after the function), or the file has errors. It also refuses a name it cannot follow everywhere:
 - a built-in module's name;
 - a record field, which is read through values (`m.amount`);
 - the implicit `it`;
-- a name the file exports, or a parameter of an exported `fn`;
+- a name the file exports, or a parameter of an exported function;
+- a parameter some call passes with `**`, whose keys rename cannot change;
 - a `.name` that may be the method of that name or may call the binding, depending on the
   value;
-- a parameter of a function that some call may reach without naming it.
+- a parameter of a function that some call may reach without naming it, or whose name a
+  later assignment gives another function.
 
 A `$name` is the host global, inside a string too, and is never renamed with a local.
 

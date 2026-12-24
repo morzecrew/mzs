@@ -182,6 +182,15 @@ func TestRenameRewritesEveryOccurrence(t *testing.T) {
 		{"a record and its pattern",
 			"record Money(amount)\nmatch Money(1) { Money {amount} -> print(amount) }\n", "Money", 0, "Cash",
 			"record Cash(amount)\nmatch Cash(1) { Cash {amount} -> print(amount) }\n"},
+		{"a deferred defined() and the later binding it asks about",
+			"fn f() { defined(x) }\nx = 1\nprint(f())\n", "x", 1, "y",
+			"fn f() { defined(y) }\ny = 1\nprint(f())\n"},
+		{"from the deferred defined() itself",
+			"fn f() { defined(x) }\nx = 1\nprint(f())\n", "x", 0, "y",
+			"fn f() { defined(y) }\ny = 1\nprint(f())\n"},
+		{"a parameter passed by name through a method call that surely reaches the fn",
+			"fn count(xs, w) { w }\nprint([1].count(w = 1))\n", "w", 0, "v",
+			"fn count(xs, v) { v }\nprint([1].count(v = 1))\n"},
 		{"the same name is no change",
 			"x = 1\nprint(x)\n", "x", 0, "x",
 			"x = 1\nprint(x)\n"},
@@ -222,6 +231,14 @@ func TestRenameRefusesWhatWouldChangeTheProgram(t *testing.T) {
 		{"a method that may be the binding", "count = 0\nprint([1].count)\n", "count", 0, "n", "may call 'count'"},
 		{"a parameter passed by name to an unknown callee", "fn f(w) { w }\ng = f\nprint(g(w = 1))\n", "w", 0, "v", "passes 'w' by name"},
 		{"a method name becomes a binding", "n = 1\nprint(n, [1].count)\n", "n", 0, "count", "refers to"},
+		{"a named argument of a fn written again", "fn f(w) { w }\nfn g(w) { w + 1 }\nf = g\nprint(f(w = 1))\n", "w", 0, "v", "passes 'w' by name"},
+		{"a named argument of a method call that may not reach the fn", "count = fn(xs, w) { w }\nprint([1].count(w = 1))\n", "w", 0, "v", "passes 'w' by name"},
+		{"a parameter passed through **", "fn f(w) { w }\nprint(f(**{w: 1}))\n", "w", 0, "v", "'**'"},
+		{"** to an unknown callee", "fn f(w) { w }\ng = f\nprint(g(**{w: 1}))\n", "w", 0, "v", "'**'"},
+		{"a parameter of an exported fn value", "export f = fn(w) { w }\n", "w", 0, "v", "exports names"},
+		{"two names the run time kept apart would become one", "fn f() { x = 1 }\ny = 0\nf()\nprint(y)\n", "x", 0, "y", "refers to"},
+		{"a builtin a function body calls would become the binding", "fn f(xs) { len(xs) }\nsize = fn(xs) { 0 }\nprint(f([1]))\n", "size", 0, "len", "refers to"},
+		{"a deferred defined() would start to find the binding", "fn f() { defined(y) }\nx = 1\nprint(f())\n", "x", 0, "y", "refers to"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -303,5 +320,96 @@ func TestRenameNamesTheVersion(t *testing.T) {
 	into(t, s.reply(2)["result"], &edit)
 	if len(edit.DocumentChanges) != 1 || edit.DocumentChanges[0].TextDocument.Version != 1 || len(edit.DocumentChanges[0].Edits) != 2 {
 		t.Errorf("edit = %+v", edit)
+	}
+}
+
+func TestReferencesAfterAByteOrderMark(t *testing.T) {
+	text := "\ufeffx = 1\nprint(x)\n"
+	// Just past the first x: the mark is one UTF-16 unit, the name another.
+	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(uri, text),
+		msg("textDocument/references", 2, map[string]any{
+			"textDocument": map[string]any{"uri": uri},
+			"position":     map[string]any{"line": 0, "character": 2},
+			"context":      map[string]any{"includeDeclaration": true},
+		}),
+		msg("exit", nil, nil),
+	)
+	var locs []location
+	into(t, s.reply(2)["result"], &locs)
+	if len(locs) != 2 {
+		t.Fatalf("got %d references, want 2: %+v", len(locs), locs)
+	}
+	if got := locs[0].Range.Start; got.Line != 0 || got.Character != 1 {
+		t.Errorf("the declaration starts at %+v, want line 0 character 1", got)
+	}
+}
+
+// The three requests answer what they cannot do rather than guess: bad parameters are an
+// error, a file the server does not hold has no references and nothing to prepare, a
+// rename of it is refused, and so is a rename that would name a version the server
+// does not know.
+func TestReferenceAndRenameRequestsTheServerCannotAnswer(t *testing.T) {
+	other := "file:///tmp/other.mzs"
+	pos := func(u string) map[string]any {
+		return map[string]any{"textDocument": map[string]any{"uri": u}, "position": map[string]any{"line": 0, "character": 0}}
+	}
+	withName := func(u string) map[string]any {
+		p := pos(u)
+		p["newName"] = "y"
+		return p
+	}
+	s := run(t,
+		msg("initialize", 1, map[string]any{
+			"capabilities": map[string]any{
+				"workspace": map[string]any{"workspaceEdit": map[string]any{"documentChanges": true}},
+			},
+		}),
+		open(uri, "x = 1\nprint(x)\n"),
+		msg("textDocument/references", 2, "not params"),
+		msg("textDocument/prepareRename", 3, "not params"),
+		msg("textDocument/rename", 4, "not params"),
+		msg("textDocument/references", 5, pos(other)),
+		msg("textDocument/prepareRename", 6, pos(other)),
+		msg("textDocument/rename", 7, withName(other)),
+		// A change the server cannot apply loses the text; a save with text brings it
+		// back without the version the edits would have to name.
+		msg("textDocument/didChange", nil, map[string]any{
+			"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": "not a list",
+		}),
+		msg("textDocument/didSave", nil, map[string]any{"textDocument": map[string]any{"uri": uri}, "text": "x = 1\nprint(x)\n"}),
+		msg("textDocument/rename", 8, withName(uri)),
+		msg("textDocument/references", 9, pos(uri)),
+		msg("exit", nil, nil),
+	)
+	for _, id := range []float64{2, 3, 4} {
+		var e struct{ Code int }
+		into(t, s.reply(id)["error"], &e)
+		if e.Code != codeParseError {
+			t.Errorf("request %v: error code %d, want %d", id, e.Code, codeParseError)
+		}
+	}
+	for _, id := range []float64{5, 6} {
+		if r := s.reply(id); string(r["result"]) != "null" {
+			t.Errorf("request %v: got %s, want null", id, r["result"])
+		}
+	}
+	for id, want := range map[float64]string{7: "does not have this file's text", 8: "which version"} {
+		var e struct {
+			Code    int
+			Message string
+		}
+		into(t, s.reply(id)["error"], &e)
+		if e.Code != codeRequestFailed || !strings.Contains(e.Message, want) {
+			t.Errorf("request %v: error %d %q, want %d mentioning %q", id, e.Code, e.Message, codeRequestFailed, want)
+		}
+	}
+	// References need no version: they are answered from the text the save brought,
+	// without the declaration, which the request did not ask for.
+	var locs []location
+	into(t, s.reply(9)["result"], &locs)
+	if len(locs) != 1 || locs[0].Range.Start.Line != 1 {
+		t.Errorf("references after the save: got %+v, want the one on line 1", locs)
 	}
 }

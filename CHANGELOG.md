@@ -40,8 +40,9 @@ Nothing yet.
   - a `.name` call of a `fn` the file declares: `3.double` when `double` is renamed;
   - a named argument of a call to a `fn` the file declares: `area(3, h = 5)`;
   - the key of a `{name}` pattern, which becomes `{name: new}`;
-  - a function body's assignment to a name the surrounding code binds after the
-    function, which the body writes when it runs (SPEC §8.2).
+  - a name in a function body that the surrounding code binds after the function, which
+    the body reaches when it runs (SPEC §8.2): its `x = 1` writes it, its `defined(x)`
+    finds it.
 
   Every rename is checked by compiling the renamed text: if any name in it would reach a
   different binding, a builtin it did not reach before, or nothing, the rename is refused
@@ -49,9 +50,12 @@ Nothing yet.
   - a built-in module's name;
   - a record field;
   - the implicit `it`;
-  - an exported name or a parameter of an exported `fn`;
+  - an exported name or a parameter of an exported function;
+  - a parameter some call passes with `**`;
   - a `.name` that may be a method as well as the binding;
-  - a parameter that some call may reach without naming the function;
+  - a parameter that some call may reach without naming the function, or whose function's
+    name a later assignment gives another function;
+  - a rename that would join two names the run time keeps apart;
   - anything in a file with errors.
 
   SPEC §15.3 and `docs/cli/tools.md` describe both.

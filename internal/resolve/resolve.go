@@ -97,6 +97,10 @@ type Use struct {
 	// Write marks the target of a write to a binding that already existed: `x = 2`
 	// after `x = 1`, a `fn` or `record` that writes an enclosing binding.
 	Write bool
+	// Scope is the scope the occurrence stands in. A name inside a function body is
+	// looked up when the body runs, so a binding the enclosing code makes after the
+	// function may answer it then (§8.2); the scope is what lets a tool see that.
+	Scope *Scope
 }
 
 // Result is everything the compile pass recorded for one source.
@@ -121,7 +125,7 @@ func (r *Recorder) Bind(name string, pos token.Pos, kind Kind, s *Scope, use Use
 	r.Bindings = append(r.Bindings, b)
 	// An implicit `it` is written nowhere; its Pos is the closure's brace.
 	if kind != It {
-		r.Use(Use{Pos: pos, Name: name, Kind: use, B: b})
+		r.Use(Use{Pos: pos, Name: name, Kind: use, B: b, Scope: s})
 	}
 	return b
 }

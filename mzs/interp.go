@@ -463,7 +463,7 @@ func (c *compiler) bindAt(name string, pos token.Pos, kind resolve.Kind, use res
 		return
 	}
 	if b := c.scope.binds[name]; b != nil {
-		c.rec.Use(resolve.Use{Pos: pos, Name: name, Kind: use, B: b, Write: true})
+		c.rec.Use(resolve.Use{Pos: pos, Name: name, Kind: use, B: b, Write: true, Scope: c.scope.rs})
 		return
 	}
 	c.scope.binds[name] = c.rec.Bind(name, pos, kind, c.scope.rs, use)
@@ -475,7 +475,7 @@ func (c *compiler) useAt(name string, pos token.Pos, kind resolve.UseKind, write
 	if c.rec == nil || name == "" {
 		return
 	}
-	c.rec.Use(resolve.Use{Pos: pos, Name: name, Kind: kind, B: c.nearest(name), Write: write})
+	c.rec.Use(resolve.Use{Pos: pos, Name: name, Kind: kind, B: c.nearest(name), Write: write, Scope: c.scope.rs})
 }
 
 // nearest is the binding of name in scope, or nil; only with a Recorder attached.
@@ -1763,7 +1763,7 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 		if c.known(n.Name) && !c.knownModule(n.Name) {
 			c.useAt(n.Name, n.NamePos, resolve.Method, false)
 		} else if c.rec != nil {
-			c.rec.Use(resolve.Use{Pos: n.NamePos, Name: n.Name, Kind: resolve.Method})
+			c.rec.Use(resolve.Use{Pos: n.NamePos, Name: n.Name, Kind: resolve.Method, Scope: c.scope.rs})
 		}
 		if r := c.importedFields[n.Name]; r != "" {
 			// A field another module's record declares never takes a call away from a

@@ -380,24 +380,31 @@ and `cmd/mzs/lsp`, with SPEC §15.3 and §17, `docs/cli/tools.md` and
   gains nothing, and a normal compile pays one nil check per binding. A second resolver in
   the server would have been a copy of §8.2 that drifts.
 * **What the run time decides is added on top, conservatively.**
-  - A function body's `x = 1` is a local at compile time when nothing outside has an x yet,
-    but the body runs later and then writes a binding made after it (§8.2). Such a local is
-    joined to the later bindings of its name in the enclosing scopes.
+  - A name in a function body is looked up when the body runs (§8.2). Its `x = 1` is a
+    local at compile time when nothing outside has an x yet, but then writes a binding made
+    after the function; its `defined(x)` finds one; its `len(xs)` calls one that holds a
+    function. Each occurrence records its scope, and is joined to the later bindings of its
+    name in the scopes enclosing the function.
   - A named argument names a parameter of its callee (§8.7), known only where the callee is
-    a `fn` or `record` the file declares.
+    a `fn` or `record` the file declares and never writes again, and reached by name or by a
+    `.name` that surely calls it.
 * **A rename is proved, not trusted.** The renamed text is compiled and every occurrence,
   in source order, must reach the binding it reached before, or the same builtin, with the
-  same kind of use. That one check covers capture by a shadow, by a builtin, by an `it`, and
-  a method call that would start trying the new name (§8.7). The message names the line.
+  same kind of use, and names the run time joins must stay joined, one to one, with none
+  merged or parted. That one check covers capture by a shadow, by a builtin, by an `it`, by
+  a binding a function body reaches later, and a method call that would start trying the
+  new name (§8.7). The message names the line.
 * **What cannot be followed is refused, never guessed.**
   - A record field is read through values (`m.amount`), and the server has no types.
   - A built-in module's name is not the program's to choose.
   - The implicit `it` has no spelling to change.
   - A `.name` that is a method or field as well as a binding in scope reaches one or the
     other depending on the value.
-  - A parameter may be passed by name through a call the server cannot tie to its function.
-  - An exported name, and a parameter of an exported `fn`, is used by files this one does
-    not list.
+  - A parameter may be passed by name through a call the server cannot tie to its function,
+    or with `**`, whose keys are values.
+  - An exported name, and a parameter of an exported function, is used by files this one
+    does not list; while a file exports anything, so is a parameter of any function used
+    as a value.
 * **`$name` is never a local.** In code and in strings it is the host global (D7), so it is
   not renamed with a local of the same spelling.
 
