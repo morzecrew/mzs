@@ -52,7 +52,8 @@ Nothing yet.
   - the implicit `it`;
   - an exported name or a parameter of an exported function;
   - a parameter some call passes with `**`, or one renamed to a name a call that may
-    reach its function already passes by name;
+    reach its function already passes by name, or one an earlier parameter's default
+    assigns before it is declared;
   - a `.name` that may be a method or field as well as the binding, which in a file that
     includes another script is every `.name` that is also a method and every `?.name`;
   - a parameter passed by name, or with `**`, in a call that may reach its function

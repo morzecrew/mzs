@@ -512,6 +512,9 @@ func (n *names) renamable(p position) (*resolve.Binding, occurrence, *renameErro
 			}
 		}
 	}
+	if line := n.reusedParam(b); line > 0 {
+		return nil, occurrence{}, refuse("an earlier parameter's default on line %d assigns '%s' before the parameter of that name is declared, and rename cannot follow the calls that pass it by name", line, b.Name)
+	}
 	sure := n.surelyFunction(b)
 	for i, u := range n.uses {
 		if u.Kind == resolve.MethodLocal && n.inGroup(i, b) && !sure {
@@ -574,6 +577,33 @@ func (n *names) strayRefusal(b *resolve.Binding, newName string) *renameError {
 		}
 	}
 	return nil
+}
+
+// reusedParam is the line of a parameter in b's group that takes over a binding an
+// earlier parameter's default created by assigning the name, or 0. Such a parameter is
+// recorded as a write to that binding, not as a binding of its own, so the named
+// arguments that reach it are not tied to it.
+func (n *names) reusedParam(b *resolve.Binding) int {
+	at := map[token.Pos]bool{}
+	ast.Walk(n.tree, func(x ast.Node) bool {
+		var ps []ast.Param
+		switch f := x.(type) {
+		case *ast.FnDecl:
+			ps = f.Params
+		case *ast.FuncLit:
+			ps = f.Params
+		}
+		for _, p := range ps {
+			at[p.NamePos] = true
+		}
+		return true
+	})
+	for i, u := range n.uses {
+		if u.Write && at[u.Pos] && u.B != nil && u.B.Kind != resolve.Param && n.inGroup(i, b) {
+			return u.Pos.Line
+		}
+	}
+	return 0
 }
 
 // exported is every name the file's top level exports (§12.8).

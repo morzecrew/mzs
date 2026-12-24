@@ -252,6 +252,8 @@ cannot follow everywhere:
 - the implicit `it`;
 - a name the file exports, or a parameter of an exported function;
 - a parameter some call passes with `**`, whose keys rename cannot change;
+- a parameter an earlier parameter's default assigns before it is declared, as `b` in
+  `fn f(a = (b = 1), b = 0)`;
 - a parameter renamed to a name a call that may reach its function already passes by
   name: that argument names none of the function's parameters now, or reaches another
   function through a call the server cannot tie, and could name the renamed one after;

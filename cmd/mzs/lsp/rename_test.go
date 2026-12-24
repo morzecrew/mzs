@@ -246,6 +246,8 @@ func TestRenameRefusesWhatWouldChangeTheProgram(t *testing.T) {
 		{"a field an included script's record may have", "include lib from \"./lib.mzs\"\nfn len(p) { 99 }\np = lib.Page(7)\nprint(p.len)\n", "len", 0, "first", "rename cannot tell which"},
 		{"a named argument that names no parameter of a grouped parameter's function yet", "fn outer(run = fn() { b = 1 }, b = 0) { run(); b }\nprint(outer(c = 5))\n", "b", 0, "c", "would name this one"},
 		{"a nil-safe call an included script's record field may answer", "include lib from \"./lib.mzs\"\nfn foo(p) { 99 }\np = lib.Page(7)\nprint(p?.foo())\n", "foo", 0, "bar", "rename cannot tell which"},
+		{"a parameter that takes over a binding an earlier default assigns", "fn f(a = (b = 1), b = 0) { b }\nprint(f(b = 5))\n", "b", 1, "c", "earlier parameter's default"},
+		{"a parameter that takes over a binding, from the default's assignment", "fn f(a = (b = 1), b = 0) { b }\nprint(f(b = 5))\n", "b", 0, "c", "earlier parameter's default"},
 		{"a named argument that names no parameter yet", "fn f(a, b = 1) { [a, b] }\nprint(f(0, c = 5))\n", "b", 0, "c", "would name this one"},
 		{"a named argument passed through a value that names no parameter yet", "fn f(a, b = 1) { [a, b] }\nfn h(x) { x(0, c = 5) }\nprint(h(f))\n", "b", 0, "c", "cannot identify"},
 		{"a method row a nested function's .name call may reach before a block's fn is bound", "fn outer() {\n  fn inner() { [1, 2].first() }\n  print(inner())\n  fn first(xs) { 0 }\n  print(inner())\n}\nouter()\n", "first", 1, "last", "answers it until then"},
