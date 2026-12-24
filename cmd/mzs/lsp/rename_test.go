@@ -116,6 +116,18 @@ func TestReferencesJoinAFunctionsAssignmentToTheLaterBinding(t *testing.T) {
 	}
 }
 
+func TestReferencesKeepABlocksOwnVariableFromTheOneAnIncludeWrote(t *testing.T) {
+	// The include writes the file's x (Env.Set); the `:=` after it creates the block's
+	// own (Env.Define), which the include's x and the file's do not reach.
+	text := "x = 0\nif true {\n  include x from \"./empty.mzs\"\n  x := 1\n  print(x)\n}\nprint(x)\n"
+	if got, want := refsFor(t, text, "x", 3, true), []string{"3:2-3", "4:8-9"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the block's x: %v, want %v", got, want)
+	}
+	if got, want := refsFor(t, text, "x", 1, true), []string{"0:0-1", "2:10-11", "6:6-7"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the include's x: %v, want %v", got, want)
+	}
+}
+
 func TestReferencesOfABuiltinAreNull(t *testing.T) {
 	line, char := spot(t, "print(len([1]))\n", "len", 0)
 	s := run(t, msg("initialize", 1, map[string]any{}), open(uri, "print(len([1]))\n"),
@@ -190,6 +202,18 @@ func TestRenameRewritesEveryOccurrence(t *testing.T) {
 		{"a block's path include and the file binding it writes",
 			"x = 0\nif true { include x from \"./empty.mzs\" }\nprint(x)\n", "x", 0, "y",
 			"y = 0\nif true { include y from \"./empty.mzs\" }\nprint(y)\n"},
+		{"a block's path include, a read after it in the block, and the file binding",
+			"x = 0\nif true { include x from \"./empty.mzs\"; print(x) }\nprint(x)\n", "x", 0, "y",
+			"y = 0\nif true { include y from \"./empty.mzs\"; print(y) }\nprint(y)\n"},
+		{"a block's own variable declared after an include wrote the file's",
+			"x = 0\nif true {\n  include x from \"./empty.mzs\"\n  x := 1\n  print(x)\n}\nprint(x)\n", "x", 2, "z",
+			"x = 0\nif true {\n  include x from \"./empty.mzs\"\n  z := 1\n  print(z)\n}\nprint(x)\n"},
+		{"the file binding a block's include wrote, with the block's own variable after it",
+			"x = 0\nif true {\n  include x from \"./empty.mzs\"\n  x := 1\n  print(x)\n}\nprint(x)\n", "x", 0, "y",
+			"y = 0\nif true {\n  include y from \"./empty.mzs\"\n  x := 1\n  print(x)\n}\nprint(y)\n"},
+		{"a block's own variable destructured after an include wrote the file's",
+			"x = 0\nif true {\n  include x from \"./empty.mzs\"\n  [x] := [1]\n  print(x)\n}\nprint(x)\n", "x", 2, "z",
+			"x = 0\nif true {\n  include x from \"./empty.mzs\"\n  [z] := [1]\n  print(z)\n}\nprint(x)\n"},
 		{"a nested block's path include and the parameter it writes",
 			"fn f(x) {\n  if true { include x from \"./empty.mzs\" }\n  x\n}\nprint(f(x = 0))\n", "x", 0, "y",
 			"fn f(y) {\n  if true { include y from \"./empty.mzs\" }\n  y\n}\nprint(f(y = 0))\n"},
@@ -289,6 +313,13 @@ func TestRenameRefusesWhatWouldChangeTheProgram(t *testing.T) {
 		{"a file binding a block's built-in include writes", "json = 0\nif true { include json }\nprint(json)\n", "json", 0, "data", "built-in module"},
 		{"a parameter a nested block's built-in include writes", "fn f(json) {\n  if true { include json }\n  json\n}\nprint(f(0))\n", "json", 0, "data", "built-in module"},
 		{"a later binding a function's built-in include writes", "fn f() {\n  include json\n}\njson = 0\nf()\nprint(json)\n", "json", 1, "data", "built-in module"},
+		{"a declaration that may not run before a block's include", "x = 0\nif true {\n  false && (x := 1)\n  include x from \"./empty.mzs\"\n}\nprint(x)\n", "x", 0, "y", "might not run"},
+		{"a declaration that may not run before a block's write", "x = 0\nif true {\n  false && (x := 1)\n  x = 2\n}\nprint(x)\n", "x", 0, "y", "might not run"},
+		{"the declaration that may not run itself", "x = 0\nif true {\n  false && (x := 1)\n  x = 2\n}\nprint(x)\n", "x", 1, "y", "might not run"},
+		{"a declaration in a ternary's arm", "x = 0\nif true {\n  r = true ? 1 : (x := 2)\n  x = 3\n  print(r)\n}\nprint(x)\n", "x", 0, "y", "might not run"},
+		{"a declaration in a parameter's default", "fn f(a = (x := 1)) { x }\nx = 0\nprint(f(0))\n", "x", 2, "y", "might not run"},
+		{"a declaration in a try's body", "x = 0\nif true {\n  r = try (x := raise(\"no\")) else 0\n  x = 2\n  print(r)\n}\nprint(x)\n", "x", 0, "y", "might not run"},
+		{"a declaration in the arguments of ?.", "a = nil\nx = 0\nif true {\n  r = a?.push(x := 1)\n  x = 2\n  print(r)\n}\nprint(x)\n", "x", 0, "y", "might not run"},
 		{"a built-in include a later path include rebinds", "include json\nprint(json.parse(\"1\"))\ninclude json from \"./empty.mzs\"\n", "json", 0, "math", "built-in module"},
 		{"a parameter that takes over a binding an earlier default assigns", "fn f(a = (b = 1), b = 0) { b }\nprint(f(b = 5))\n", "b", 1, "c", "earlier parameter's default"},
 		{"a parameter that takes over a binding, from the default's assignment", "fn f(a = (b = 1), b = 0) { b }\nprint(f(b = 5))\n", "b", 0, "c", "earlier parameter's default"},

@@ -254,6 +254,11 @@ cannot follow everywhere:
 - a parameter some call passes with `**`, whose keys rename cannot change;
 - a parameter an earlier parameter's default assigns before it is declared, as `b` in
   `fn f(a = (b = 1), b = 0)`;
+- a name declared where the declaration might not run, as `x` in `false && (x := 1)`, or
+  a name such a declaration may shadow: until it runs, the uses after it reach the outer
+  variable. The places are the right of `&&`, `||` and `??`, a ternary's arm, a `try`
+  clause that is not a block, a match arm's pattern or guard, the arguments of a `?.`
+  call, and a parameter's default;
 - a parameter renamed to a name a call that may reach its function already passes by
   name: that argument names none of the function's parameters now, or reaches another
   function through a call the server cannot tie, and could name the renamed one after;

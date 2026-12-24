@@ -532,6 +532,9 @@ func (n *names) renamable(p position) (*resolve.Binding, occurrence, *renameErro
 	if line := n.reusedParam(b); line > 0 {
 		return nil, occurrence{}, refuse("an earlier parameter's default on line %d assigns '%s' before the parameter of that name is declared, and rename cannot follow the calls that pass it by name", line, b.Name)
 	}
+	if m := n.maybeShadow(group); m != nil {
+		return nil, occurrence{}, refuse("line %d declares '%s' where the declaration might not run, so which variable the uses of '%s' after it reach is known only at run time", m.Pos.Line, m.Name, m.Name)
+	}
 	sure := n.surelyFunction(b)
 	for i, u := range n.uses {
 		if u.Kind == resolve.MethodLocal && n.inGroup(i, b) && !sure {
@@ -593,6 +596,25 @@ func (n *names) strayRefusal(b *resolve.Binding, newName string) *renameError {
 		for _, a := range n.indirect {
 			if a.Name == newName {
 				return refuse("the call on line %d passes '%s' by name to a function the server cannot identify, which may be this one", a.NamePos.Line, newName)
+			}
+		}
+	}
+	return nil
+}
+
+// maybeShadow is a binding of the group's name created where its declaration might not
+// run (resolve.Binding.Maybe) that is in the group or may stand between a member and the
+// occurrences inside its scope, or nil. Until that declaration runs, those occurrences
+// reach the member; after it, the new variable: the compile pass records one answer, and
+// a rename checked against it could change which variable a write reaches.
+func (n *names) maybeShadow(group map[*resolve.Binding]bool) *resolve.Binding {
+	for _, m := range n.res.Bindings {
+		if !m.Maybe {
+			continue
+		}
+		for o := range group {
+			if o == m || o.Name == m.Name && inScope(m.Scope, o.Scope) {
+				return m
 			}
 		}
 	}

@@ -157,6 +157,9 @@ type cscope struct {
 	// binds maps each name declared here to its one binding.
 	rs    *resolve.Scope
 	binds map[string]*resolve.Binding
+	// maybe is the compiler's maybe as it stood when this scope opened, put back when it
+	// closes.
+	maybe int
 }
 
 type compiler struct {
@@ -173,8 +176,12 @@ type compiler struct {
 	// and the group or `if` it is taken by, which then knows its own last statement is
 	// thrown away too: `(a = 1); 0` is a dead store, not the group's result.
 	discarded bool
-	warns     []Warning
-	errs      []error
+	// maybe counts the enclosing expressions that might not run the one being compiled
+	// in this scope (resolve.Binding.Maybe). A new scope starts at zero: a declaration at
+	// the top of a block runs before anything after it in that block.
+	maybe int
+	warns []Warning
+	errs  []error
 	// top is the program's statements, which is where a fix-it adding an `include`
 	// finds the place to put it (includeFix).
 	top  []ast.Stmt
@@ -444,7 +451,8 @@ func readExports(load ModuleLoader, from, path string) (map[string][]string, err
 }
 
 func (c *compiler) push() {
-	s := &cscope{parent: c.scope, names: map[string]bool{}, used: map[string]bool{}, mods: map[string]bool{}}
+	s := &cscope{parent: c.scope, names: map[string]bool{}, used: map[string]bool{}, mods: map[string]bool{}, maybe: c.maybe}
+	c.maybe = 0
 	if c.rec != nil {
 		s.rs = &resolve.Scope{}
 		if c.scope != nil {
@@ -462,14 +470,18 @@ func (c *compiler) bindAt(name string, pos token.Pos, kind resolve.Kind, use res
 	if c.rec == nil || name == "" {
 		return
 	}
-	if b := c.scope.binds[name]; b != nil {
+	if b := c.scope.binds[name]; b != nil && b.Scope == c.scope.rs {
 		// A declaration that writes an existing binding (an include that rebinds a
 		// name, a parameter an earlier default assigned) leaves the binding's kind as
 		// it was: rename reads what the declaration is from its position.
 		c.rec.Use(resolve.Use{Pos: pos, Name: name, Kind: use, B: b, Write: true, Scope: c.scope.rs})
 		return
 	}
-	c.scope.binds[name] = c.rec.Bind(name, pos, kind, c.scope.rs, use)
+	// A binding of an enclosing scope that an include here wrote is not this scope's:
+	// a declaration after it creates the scope's own, as `:=` does at run time.
+	b := c.rec.Bind(name, pos, kind, c.scope.rs, use)
+	b.Maybe = c.maybe > 0
+	c.scope.binds[name] = b
 }
 
 // useAt tells the Recorder, if there is one, that the name at pos reaches the nearest
@@ -507,7 +519,17 @@ func (c *compiler) nearest(name string) *resolve.Binding {
 	return nil
 }
 
-func (c *compiler) pop() { c.scope = c.scope.parent }
+func (c *compiler) pop() {
+	c.maybe = c.scope.maybe
+	c.scope = c.scope.parent
+}
+
+// maybeExpr compiles x where it might not run (resolve.Binding.Maybe).
+func (c *compiler) maybeExpr(x ast.Expr) ast.Expr {
+	c.maybe++
+	defer func() { c.maybe-- }()
+	return c.expr(x)
+}
 
 // markUsed records a read of name against the scope that declares it, which is what the
 // unused-closure-parameter warning of §17 reads back.
@@ -914,7 +936,8 @@ func (c *compiler) funcScope(params []ast.Param, body *ast.BlockStmt, warnUnused
 	}
 	for i := range params {
 		if params[i].Default != nil {
-			params[i].Default = c.expr(params[i].Default)
+			// A default runs only for a call that leaves its parameter out.
+			params[i].Default = c.maybeExpr(params[i].Default)
 		}
 		c.declare(params[i].Name)
 		c.bindAt(params[i].Name, params[i].NamePos, kind, resolve.Name)
@@ -1052,10 +1075,10 @@ func (c *compiler) expr(x ast.Expr) ast.Expr {
 		c.checkRegexEquality(n)
 		return foldBinary(n)
 	case *ast.LogicalExpr:
-		n.L, n.R = c.expr(n.L), c.expr(n.R)
+		n.L, n.R = c.expr(n.L), c.maybeExpr(n.R)
 		return n
 	case *ast.TernaryExpr:
-		n.Cond, n.Then, n.Else = c.expr(n.Cond), c.expr(n.Then), c.expr(n.Else)
+		n.Cond, n.Then, n.Else = c.expr(n.Cond), c.maybeExpr(n.Then), c.maybeExpr(n.Else)
 		return n
 	case *ast.RangeExpr:
 		n.Lo, n.Hi = c.expr(n.Lo), c.expr(n.Hi)
@@ -1152,9 +1175,9 @@ func (c *compiler) expr(x ast.Expr) ast.Expr {
 				continue
 			}
 			for j := range arm.Pats {
-				arm.Pats[j] = c.expr(arm.Pats[j])
+				arm.Pats[j] = c.maybeExpr(arm.Pats[j])
 			}
-			arm.Guard = c.expr(arm.Guard)
+			arm.Guard = c.maybeExpr(arm.Guard)
 			c.block(arm.Body)
 		}
 		return n
@@ -1162,6 +1185,10 @@ func (c *compiler) expr(x ast.Expr) ast.Expr {
 		// The value of a `try` is its body's or its fallback's, so both are thrown away
 		// when it is.
 		valued := !c.takeDiscarded()
+		// The body stops where it raises and the fallback runs only then, so neither
+		// is sure to run to its end (a braced one opens its own scope anyway).
+		c.maybe++
+		defer func() { c.maybe-- }()
 		n.X = c.exprValued(n.X, valued)
 		if n.Var == "" {
 			n.Fallback = c.exprValued(n.Fallback, valued)
@@ -1763,11 +1790,18 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 	} else {
 		n.Recv = c.expr(n.Recv)
 	}
+	if n.Safe {
+		// `?.` on nil evaluates none of its arguments.
+		c.maybe++
+	}
 	for i := range n.Args {
 		n.Args[i] = c.expr(n.Args[i])
 	}
 	for i := range n.Named {
 		n.Named[i].Value = c.expr(n.Named[i].Value)
+	}
+	if n.Safe {
+		c.maybe--
 	}
 	if module || c.hasMethod(n.Name) || c.recordField(n.Name) {
 		// A module member, a real method and a record's field are all resolved by the
