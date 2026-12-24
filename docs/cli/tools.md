@@ -232,16 +232,17 @@ one leaves the other alone. What rename also changes:
 - a named argument where the call names a `fn` the file declares: `area(3, h = 5)` when
   `h` is renamed;
 - the key of a `{name}` pattern, which becomes `{name: new}` so it still reads the same key;
-- a name in a function body that the surrounding code binds after the function: when the
-  body runs once that binding exists, it reaches it (SPEC §8.2) — its `x = 1` writes it,
-  its `defined(x)` finds it — so the two are renamed together.
+- a name in a function body that the function neither takes as a parameter nor shadows
+  with `:=`, and that the surrounding code binds after the function: when the body runs
+  once that binding exists, it reaches it (SPEC §8.2) — its `x = 1` writes it, its
+  `defined(x)` finds it — so the two are renamed together.
 
 Rename refuses, with the reason, when the result would mean something else: the new name
 is a keyword, another binding or a builtin already answers it where an occurrence stands
 (in a function body, also one bound after the function), a record field has it while the
 name is called as `.name` (the field would be read instead), or the file has errors. A name in
-a function body that a builtin answers until a later binding exists is not renamed, nor
-renamed to. It also refuses a name it cannot follow everywhere:
+a function body that a builtin, a host function or a stdlib method (`first(xs)`,
+`(1).band(2)`) answers until a later binding exists is not renamed, nor renamed to. It also refuses a name it cannot follow everywhere:
 - a built-in module's name;
 - a record field, which is read through values (`m.amount`);
 - the implicit `it`;

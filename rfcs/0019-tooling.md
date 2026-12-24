@@ -385,8 +385,9 @@ and `cmd/mzs/lsp`, with SPEC §15.3 and §17, `docs/cli/tools.md` and
     after the function if the body runs once that binding exists; its `defined(x)` finds
     one then; its `len(xs)` calls one that holds a function. Each occurrence records its
     scope, and is joined, conservatively, to the later bindings of its name in the scopes
-    enclosing the function. A builtin answers such a name until then, so a group holding
-    one is not renamed, and a group is not renamed to a builtin's name.
+    enclosing the function. Until then, a builtin, a host function or, for `first(xs)`, a
+    stdlib method row may answer such a name: if one does, the group is not renamed, and
+    no group is renamed to a name one would answer there.
   - A named argument names a parameter of its callee (§8.7), known only where the callee is
     a `fn` or `record` the file declares and never writes again, and reached by name or by a
     `.name` that surely calls it.

@@ -102,8 +102,9 @@ type Use struct {
 	// function may answer it then (§8.2); the scope is what lets a tool see that.
 	Scope *Scope
 	// Builtin marks an occurrence that reaches no binding but that a builtin or a host
-	// function answers by its name. In a function body, that holds until a binding of the
-	// name made later exists (§8.2, §8.7).
+	// function answers by its name, or, for the callee of a prefix call with a first
+	// argument, a stdlib method row (§12). In a function body, that holds until a binding
+	// of the name made later exists (§8.2, §8.7).
 	Builtin bool
 }
 

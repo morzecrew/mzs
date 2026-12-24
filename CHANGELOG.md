@@ -55,8 +55,9 @@ Nothing yet.
   - a `.name` that may be a method as well as the binding;
   - a parameter passed by name, or with `**`, in a call that may reach its function
     without naming it;
-  - a name in a function body that a builtin answers until a later binding exists, or a
-    rename to such a builtin's name;
+  - a name in a function body that a builtin, a host function or a stdlib method
+    (`first(xs)`, `(1).band(2)`) answers until a later binding exists, or a rename to such
+    a name;
   - a rename that would join two names the run time keeps apart;
   - a rename of a name called as `.name` to the name of a record field;
   - anything in a file with errors.

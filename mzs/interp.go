@@ -479,6 +479,18 @@ func (c *compiler) useAt(name string, pos token.Pos, kind resolve.UseKind, write
 	c.rec.Use(resolve.Use{Pos: pos, Name: name, Kind: kind, B: b, Write: write, Scope: c.scope.rs, Builtin: b == nil && c.hasFunc(name)})
 }
 
+// calleeAt is useAt for the name a prefix call calls. With a first argument, a stdlib
+// row of that name answers the call too while no binding does (§12: `first(xs)` is
+// `xs.first()`), so the use is marked as one a builtin answers, as for a builtin function.
+func (c *compiler) calleeAt(name string, pos token.Pos, recv bool) {
+	if c.rec == nil || name == "" {
+		return
+	}
+	b := c.nearest(name)
+	answered := c.hasFunc(name) || recv && c.hasMethod(name)
+	c.rec.Use(resolve.Use{Pos: pos, Name: name, Kind: resolve.Name, B: b, Scope: c.scope.rs, Builtin: b == nil && answered})
+}
+
 // nearest is the binding of name in scope, or nil; only with a Recorder attached.
 func (c *compiler) nearest(name string) *resolve.Binding {
 	for s := c.scope; s != nil; s = s.parent {
@@ -1658,7 +1670,7 @@ func (c *compiler) call(n *ast.CallExpr) ast.Expr {
 		return n
 	}
 	id.Slot = -1
-	c.useAt(id.Name, id.Start, resolve.Name, false)
+	c.calleeAt(id.Name, id.Start, len(n.Args) > 0)
 	switch {
 	case c.knownModule(id.Name):
 		// A module is a dict of names; calling it means nothing. `include json` used to
@@ -1764,7 +1776,7 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 		if c.known(n.Name) && !c.knownModule(n.Name) {
 			c.useAt(n.Name, n.NamePos, resolve.Method, false)
 		} else if c.rec != nil {
-			c.rec.Use(resolve.Use{Pos: n.NamePos, Name: n.Name, Kind: resolve.Method, Scope: c.scope.rs})
+			c.rec.Use(resolve.Use{Pos: n.NamePos, Name: n.Name, Kind: resolve.Method, Scope: c.scope.rs, Builtin: c.hasFunc(n.Name)})
 		}
 		if r := c.importedFields[n.Name]; r != "" {
 			// A field another module's record declares never takes a call away from a
