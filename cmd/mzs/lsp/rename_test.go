@@ -143,6 +143,9 @@ func TestReferencesListWhatADeclarationThatMayNotRunLeavesToTheOuterVariable(t *
 	if got, want := refsFor(t, "x = 0\nif false { false && (x := 1) }\nprint(x)\n", "x", 0, true), []string{"0:0-1", "2:6-7"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("past an unused declaration: %v, want %v", got, want)
 	}
+	if got, want := refsFor(t, "x = 0\nif true { false && (x := 1) }\nprint(x)\n", "x", 1, true), []string{"1:20-21"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("an unused declaration itself: %v, want %v", got, want)
+	}
 }
 
 func TestReferencesOfABuiltinAreNull(t *testing.T) {

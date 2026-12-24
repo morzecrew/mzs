@@ -666,7 +666,7 @@ func (n *names) mayReach(b *resolve.Binding) []*resolve.Binding {
 			continue
 		}
 		for o := range group {
-			if m.Maybe && n.reachedPast(m) && inScope(m.Scope, o.Scope) || o.Maybe && m.Scope != o.Scope && inScope(o.Scope, m.Scope) {
+			if m.Maybe && n.reachedPast(m) && inScope(m.Scope, o.Scope) || o.Maybe && n.reachedPast(o) && m.Scope != o.Scope && inScope(o.Scope, m.Scope) {
 				add(m)
 				break
 			}
