@@ -52,9 +52,12 @@ type names struct {
 	held map[*resolve.Binding]bool // the representatives of groups that hold a binding
 	// named lists each named argument by the parameter it reaches, where its call's
 	// callee is a `fn` or `record` of the file that nothing writes again; indirect holds
-	// the others. spreads and indirectSpreads are the `**d` arguments, whose keys a
-	// rename cannot change.
+	// the others. strays lists, by each parameter of a callee the server tied a call
+	// to, that call's named arguments that name none of its parameters: a rename of the
+	// parameter to such a name would give it the argument. spreads and indirectSpreads
+	// are the `**d` arguments, whose keys a rename cannot change.
 	named           map[*resolve.Binding][]token.Pos
+	strays          map[*resolve.Binding][]*ast.NamedArg
 	indirect        []*ast.NamedArg
 	spreads         map[*resolve.Binding][]token.Pos
 	indirectSpreads []token.Pos
@@ -286,6 +289,7 @@ func (n *names) declOf(b *resolve.Binding) fnDecl {
 // namedArgs fills the named-argument tables.
 func (n *names) namedArgs() {
 	n.named = map[*resolve.Binding][]token.Pos{}
+	n.strays = map[*resolve.Binding][]*ast.NamedArg{}
 	n.spreads = map[*resolve.Binding][]token.Pos{}
 	n.direct = map[token.Pos]bool{}
 	params := map[token.Pos]*resolve.Binding{}
@@ -328,6 +332,11 @@ func (n *names) namedArgs() {
 			}
 			if !matched {
 				n.indirect = append(n.indirect, a)
+				for _, p := range ps {
+					if b := params[p.NamePos]; ok && b != nil {
+						n.strays[b] = append(n.strays[b], a)
+					}
+				}
 			}
 		}
 	}
@@ -536,6 +545,29 @@ func (n *names) paramRefusal(b *resolve.Binding, exported map[string]bool) *rena
 	return nil
 }
 
+// strayRefusal says why parameter b cannot take newName, if it cannot: a call that may
+// reach its function already passes newName by name, which names no parameter now (an
+// error when the call runs) and would bind b after the rename (§8.7).
+func (n *names) strayRefusal(b *resolve.Binding, newName string) *renameError {
+	if b.Kind != resolve.Param && b.Kind != resolve.Field {
+		return nil
+	}
+	for _, a := range n.strays[b] {
+		if a.Name == newName {
+			return refuse("the call on line %d passes '%s' by name, which would then bind this parameter instead of naming none", a.NamePos.Line, newName)
+		}
+	}
+	if !n.escapes(b) {
+		return nil
+	}
+	for _, a := range n.indirect {
+		if a.Name == newName {
+			return refuse("the call on line %d passes '%s' by name to a function the server cannot identify, which may be this one", a.NamePos.Line, newName)
+		}
+	}
+	return nil
+}
+
 // exported is every name the file's top level exports (§12.8).
 func (n *names) exported() map[string]bool {
 	out := map[string]bool{}
@@ -690,6 +722,9 @@ func rename(d *document, p position, newName string) ([]textEdit, *renameError) 
 	}
 	if newName == b.Name {
 		return []textEdit{}, nil
+	}
+	if e := n.strayRefusal(b, newName); e != nil {
+		return nil, e
 	}
 	if n.fieldNamed(newName) {
 		for i, u := range n.uses {

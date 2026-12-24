@@ -51,7 +51,8 @@ Nothing yet.
   - a record field;
   - the implicit `it`;
   - an exported name or a parameter of an exported function;
-  - a parameter some call passes with `**`;
+  - a parameter some call passes with `**`, or one renamed to a name a call of its
+    function already passes by name and no parameter has;
   - a `.name` that may be a method or field as well as the binding, which in a file that
     includes another script is every `.name` that is also a method;
   - a parameter passed by name, or with `**`, in a call that may reach its function

@@ -241,6 +241,8 @@ func TestRenameRefusesWhatWouldChangeTheProgram(t *testing.T) {
 		{"a builtin a function body may call before the binding exists", "fn f() { len([1, 2]) }\nprint(f())\nlen = fn(xs) { 0 }\n", "len", 1, "total", "builtin 'len' answers it"},
 		{"a function body's free name would become a builtin's", "fn f() { defined(x) }\nprint(f())\nx = 1\n", "x", 1, "sum", "builtin 'sum' would answer it"},
 		{"a field an included script's record may have", "include lib from \"./lib.mzs\"\nfn len(p) { 99 }\np = lib.Page(7)\nprint(p.len)\n", "len", 0, "first", "rename cannot tell which"},
+		{"a named argument that names no parameter yet", "fn f(a, b = 1) { [a, b] }\nprint(f(0, c = 5))\n", "b", 0, "c", "would then bind this parameter"},
+		{"a named argument passed through a value that names no parameter yet", "fn f(a, b = 1) { [a, b] }\nfn h(x) { x(0, c = 5) }\nprint(h(f))\n", "b", 0, "c", "cannot identify"},
 		{"a method row a nested function's .name call may reach before a block's fn is bound", "fn outer() {\n  fn inner() { [1, 2].first() }\n  print(inner())\n  fn first(xs) { 0 }\n  print(inner())\n}\nouter()\n", "first", 1, "last", "answers it until then"},
 		{"a method row a function body's prefix call may reach before the binding exists", "fn f() { first([1, 2]) }\nprint(f())\nfirst = fn(xs) { 0 }\n", "first", 1, "last", "builtin 'first' answers it"},
 		{"a builtin a function body's .name call may reach before the binding exists", "fn f() { (1).band(2) }\nprint(f())\nband = fn(x, y) { 0 }\n", "band", 1, "mask", "builtin 'band' answers it"},
