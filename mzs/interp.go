@@ -1284,15 +1284,26 @@ func (c *compiler) include(n *ast.IncludeDecl) {
 			c.errorf(n.NamePos, "%s", unknownModuleMessage(c.in, n.Name))
 		}
 	}
-	if c.known(n.Name) {
+	rebinds := c.known(n.Name)
+	if rebinds {
 		c.warnAt(n.NamePos, "include-rebinds", "'%s' is already bound; the include replaces it", n.Name)
+		// The include writes the name as `=` does (Env.Set): where it already lives,
+		// in this scope or an enclosing one, so it is an occurrence of that binding,
+		// and so are the reads after it in this scope.
+		c.useAt(n.Name, n.NamePos, resolve.Name, true)
+		b := c.nearest(n.Name)
+		c.declareModule(n.Name)
+		if c.rec != nil {
+			c.scope.binds[n.Name] = b
+		}
+	} else {
+		c.declareModule(n.Name)
+		kind := resolve.Module
+		if n.HasPath {
+			kind = resolve.Include
+		}
+		c.bindAt(n.Name, n.NamePos, kind, resolve.Name)
 	}
-	c.declareModule(n.Name)
-	kind := resolve.Module
-	if n.HasPath {
-		kind = resolve.Include
-	}
-	c.bindAt(n.Name, n.NamePos, kind, resolve.Name)
 	if n.HasPath {
 		delete(c.scope.builtin, n.Name)
 	} else {
