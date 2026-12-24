@@ -1146,6 +1146,24 @@ func TestAnIncompleteChangeLosesTheDocument(t *testing.T) {
 		"a range with no start": {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
 			map[string]any{"range": map[string]any{"end": map[string]any{"line": 0, "character": 1}}, "text": "y"},
 		}},
+		"a negative line": {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
+			map[string]any{"range": map[string]any{
+				"start": map[string]any{"line": -1, "character": 0},
+				"end":   map[string]any{"line": 0, "character": 1},
+			}, "text": "y"},
+		}},
+		"a negative character": {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
+			map[string]any{"range": map[string]any{
+				"start": map[string]any{"line": 0, "character": -1},
+				"end":   map[string]any{"line": 0, "character": 1},
+			}, "text": "y"},
+		}},
+		"a range that ends before it starts": {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
+			map[string]any{"range": map[string]any{
+				"start": map[string]any{"line": 0, "character": 1},
+				"end":   map[string]any{"line": 0, "character": 0},
+			}, "text": "y"},
+		}},
 		"a position with no character": {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
 			map[string]any{"range": map[string]any{
 				"start": map[string]any{"line": 0},

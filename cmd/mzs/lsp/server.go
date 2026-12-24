@@ -386,7 +386,7 @@ func (s *server) current(uri string) *document {
 
 // checkChange rejects a didChange that decodes but lacks what the protocol requires:
 // the document's URI and version, the list of changes, the text of each change, and
-// both ends, line and character, of any range.
+// for any range both ends, line and character, unsigned and in order.
 // Read with Go's zero values, such a message would apply no edit, or an empty one, to
 // the wrong document or under a made-up version, leaving the server's text behind the
 // editor's without a sign. Without a URI, lose cannot tell which document it was, so
@@ -421,9 +421,10 @@ func checkChange(raw json.RawMessage) error {
 		if c.Text == nil {
 			return fmt.Errorf("didChange: change %d has no text", i)
 		}
-		// No range is the whole text; a range must say where it starts and ends.
-		if r := c.Range; r != nil && (!r.Start.complete() || !r.End.complete()) {
-			return fmt.Errorf("didChange: change %d has an incomplete range", i)
+		// No range is the whole text; a range must say where it starts and ends, in
+		// unsigned numbers, and must not end before it starts.
+		if r := c.Range; r != nil && (!r.Start.valid() || !r.End.valid() || r.End.before(r.Start)) {
+			return fmt.Errorf("didChange: change %d has an invalid range", i)
 		}
 	}
 	return nil
@@ -436,8 +437,15 @@ type wirePosition struct {
 	Character *int `json:"character"`
 }
 
-func (p *wirePosition) complete() bool {
-	return p != nil && p.Line != nil && p.Character != nil
+// valid reports whether both numbers are there and, as the protocol's uinteger
+// requires, not negative.
+func (p *wirePosition) valid() bool {
+	return p != nil && p.Line != nil && p.Character != nil && *p.Line >= 0 && *p.Character >= 0
+}
+
+// before reports whether p comes before q; both must be valid.
+func (p *wirePosition) before(q *wirePosition) bool {
+	return *p.Line < *q.Line || *p.Line == *q.Line && *p.Character < *q.Character
 }
 
 func (s *server) get(uri string) *document {
