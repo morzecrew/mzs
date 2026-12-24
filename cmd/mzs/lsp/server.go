@@ -50,6 +50,9 @@ func (s *server) loop() error {
 			// aligned: answer the way JSON-RPC says to — a parse error with a null id —
 			// and go back for the next one. Exiting here would cost the editor every
 			// feature until it restarted the server, over one bad message.
+			if errors.Is(err, errLostChange) {
+				s.lose(nil) // any open document may be behind the editor now
+			}
 			if werr := s.conn.replyError(nil, codeParseError, "mzs lsp: "+err.Error()); werr != nil {
 				return werr
 			}
@@ -146,7 +149,7 @@ func (s *server) handle(req *request) error {
 		for _, c := range p.Changes {
 			d.applyChange(c)
 		}
-		d.version = p.TextDocument.Version
+		d.version, d.unversioned = p.TextDocument.Version, false
 		return s.publish(d)
 
 	case "textDocument/didSave":
@@ -159,7 +162,12 @@ func (s *server) handle(req *request) error {
 			return nil
 		}
 		if p.Text != nil {
+			wasLost := d.lost
 			d.setText(*p.Text)
+			// The text is the editor's again, but a save carries no version: the one the
+			// server holds is from before the change it lost. Until a change names the
+			// version, nothing may be answered or published under the stale one.
+			d.unversioned = d.unversioned || wasLost
 		}
 		return s.publish(d)
 
@@ -309,9 +317,13 @@ func (s *server) publish(d *document) error {
 	if !d.lost {
 		diags = diagnose(d)
 	}
+	version := d.version
+	if d.unversioned {
+		version = 0 // omitted: the server does not know which version this text is
+	}
 	return s.conn.notify("textDocument/publishDiagnostics", publishDiagnosticsParams{
 		URI:         d.uri,
-		Version:     d.version,
+		Version:     version,
 		Diagnostics: diags,
 	})
 }
@@ -344,11 +356,11 @@ func (s *server) lose(params json.RawMessage) {
 	}
 }
 
-// current is the document a request is about, or nil when the server has none or has
-// lost track of its text: an answer computed from the wrong text would be wrong, and a
-// quick fix from it would carry the editor's current version.
+// current is the document a request is about, or nil when the server has none, has
+// lost track of its text, or does not know its version: an answer computed from the
+// wrong text would be wrong, and a quick fix must name the version it was made for.
 func (s *server) current(uri string) *document {
-	if d := s.get(uri); d != nil && !d.lost {
+	if d := s.get(uri); d != nil && !d.lost && !d.unversioned {
 		return d
 	}
 	return nil

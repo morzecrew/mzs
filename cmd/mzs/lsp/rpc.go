@@ -14,6 +14,7 @@ package lsp
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -122,6 +123,10 @@ func (c *conn) read() (*request, error) {
 		// the caller answer with a parse error and keep the editor's server alive, which
 		// a `return nil, err` would not — a server that exits on one malformed message
 		// takes the diagnostics down with it until the editor is restarted.
+		if bytes.Contains(buf, []byte("didChange")) {
+			// It may have been a document change, which nothing else will repeat.
+			return nil, fmt.Errorf("%w (%w): %v", errBadPayload, errLostChange, err)
+		}
 		return nil, fmt.Errorf("%w: %v", errBadPayload, err)
 	}
 	return &req, nil
@@ -129,6 +134,10 @@ func (c *conn) read() (*request, error) {
 
 // errBadPayload is a frame whose bytes arrived intact and whose JSON did not.
 var errBadPayload = errors.New("malformed JSON-RPC payload")
+
+// errLostChange marks a bad payload that names didChange: an unreadable document
+// change, whose document the server can no longer name.
+var errLostChange = errors.New("possibly a document change")
 
 func (c *conn) write(msg any) error {
 	b, err := json.Marshal(msg)

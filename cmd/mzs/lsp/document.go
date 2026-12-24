@@ -33,6 +33,9 @@ type document struct {
 	// so until a change that carries the whole text arrives, ranged changes are dropped
 	// and requests about the document get no answer (server.current).
 	lost bool
+	// unversioned says the text is right but version is not: a didSave brought a lost
+	// document back, and saves carry no version. The next didChange sets it.
+	unversioned bool
 }
 
 func newDocument(uri, text string, version int) *document {

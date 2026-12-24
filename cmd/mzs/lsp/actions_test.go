@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -542,5 +543,25 @@ func TestLostChangeWaitsForTheWholeText(t *testing.T) {
 		if raw := s.reply(id)["result"]; string(raw) == "null" {
 			t.Errorf("hover %v after the whole text = null", id)
 		}
+	}
+}
+
+// Each open `{` is checked once for being a dict. The check must not copy the tokens
+// after it, or a cursor deep in unfinished dicts costs memory quadratic in the depth.
+func TestNestedDictsCostLinearMemory(t *testing.T) {
+	alloc := func(n int) uint64 {
+		src := "f(" + strings.Repeat("{k: ", n)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		if _, ok := enclosingCall(src); !ok {
+			t.Fatalf("depth %d: no call", n)
+		}
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	small, large := alloc(1000), alloc(4000)
+	// Four times the depth: about four times the memory when linear, sixteen when not.
+	if large > 8*small {
+		t.Errorf("depth 1000: %d bytes, depth 4000: %d bytes", small, large)
 	}
 }

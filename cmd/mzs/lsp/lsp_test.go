@@ -982,3 +982,99 @@ func TestIncludeRootsAndLibraryLayouts(t *testing.T) {
 		t.Errorf("nested folders let a path out of the workspace: %q", got[1])
 	}
 }
+
+// A frame whose JSON cannot be read may have been a document change, and nothing will
+// repeat it: when it names didChange every open document is taken as behind the editor
+// until it sends the whole text. A bad frame that cannot be a change leaves them be.
+func TestAMalformedChangeLosesTheDocuments(t *testing.T) {
+	var in bytes.Buffer
+	send := func(v any) {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&in, "Content-Length: %d\r\n\r\n%s", len(b), b)
+	}
+	raw := func(body string) { fmt.Fprintf(&in, "Content-Length: %d\r\n\r\n%s", len(body), body) }
+	change := func(version int, changes ...any) any {
+		return msg("textDocument/didChange", nil, map[string]any{
+			"textDocument":   map[string]any{"uri": uri, "version": version},
+			"contentChanges": changes,
+		})
+	}
+	send(msg("initialize", 1, map[string]any{}))
+	send(open(uri, "x = 1\n"))
+	raw(`{"jsonrpc":"2.0",,,`) // cannot be a change: the document stays answerable
+	send(at("textDocument/hover", uri, 2, 0, 0))
+	raw(`{"jsonrpc":"2.0","method":"textDocument/didChange","params":{,,}`)
+	// An edit away from `x`, so hover would still find it if the edit were applied.
+	send(change(3, map[string]any{
+		"range": map[string]any{"start": map[string]any{"line": 1, "character": 0}, "end": map[string]any{"line": 1, "character": 0}},
+		"text":  "y = 2\n",
+	}))
+	send(at("textDocument/hover", uri, 3, 0, 0))
+	send(change(4, map[string]any{"text": "x = 1\n"}))
+	send(at("textDocument/hover", uri, 4, 0, 0))
+	send(msg("exit", nil, nil))
+
+	var out bytes.Buffer
+	if err := Serve(&in, &out, "test"); err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+	s := &session{t: t, out: frames(t, out.Bytes())}
+	for id, wantNull := range map[float64]bool{2: false, 3: true, 4: false} {
+		if got := string(s.reply(id)["result"]) == "null"; got != wantNull {
+			t.Errorf("hover %v: null = %v, want %v", id, got, wantNull)
+		}
+	}
+}
+
+// A didSave that carries text brings a lost document's text back, but not its version,
+// which the change the server missed would have set. Until the next change names one,
+// requests get no answer and diagnostics are published with no version.
+func TestASaveAfterALostChangeLeavesTheVersionUnknown(t *testing.T) {
+	text := "x = nope\n"
+	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(uri, "x = 1\n"),
+		msg("textDocument/didChange", nil, map[string]any{
+			"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": "not a list",
+		}),
+		msg("textDocument/didSave", nil, map[string]any{"textDocument": map[string]any{"uri": uri}, "text": text}),
+		at("textDocument/hover", uri, 2, 0, 0),
+		msg("textDocument/didChange", nil, map[string]any{
+			"textDocument": map[string]any{"uri": uri, "version": 5},
+			"contentChanges": []any{map[string]any{
+				"range": map[string]any{"start": map[string]any{"line": 1, "character": 0}, "end": map[string]any{"line": 1, "character": 0}},
+				"text":  "y = 2\n",
+			}},
+		}),
+		at("textDocument/hover", uri, 3, 0, 0),
+		msg("exit", nil, nil),
+	)
+	var pubs []publishDiagnosticsParams
+	for _, m := range s.out {
+		var method string
+		if raw, ok := m["method"]; ok && json.Unmarshal(raw, &method) == nil && method == "textDocument/publishDiagnostics" {
+			var p publishDiagnosticsParams
+			into(t, m["params"], &p)
+			pubs = append(pubs, p)
+		}
+	}
+	// open (v1), lost (cleared), save (unversioned, text has `nope`), change (v5).
+	if len(pubs) != 4 {
+		t.Fatalf("%d publishes: %+v", len(pubs), pubs)
+	}
+	if p := pubs[2]; p.Version != 0 || len(p.Diagnostics) != 1 {
+		t.Errorf("after the save = %+v, want no version and the `nope` diagnostic", p)
+	}
+	if p := pubs[3]; p.Version != 5 || len(p.Diagnostics) != 1 {
+		t.Errorf("after the change = %+v, want version 5", p)
+	}
+	if raw := string(s.reply(2)["result"]); raw != "null" {
+		t.Errorf("hover with the version unknown = %s", raw)
+	}
+	if raw := string(s.reply(3)["result"]); raw == "null" {
+		t.Errorf("hover after the versioned change = null")
+	}
+}

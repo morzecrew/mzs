@@ -63,10 +63,10 @@ type call struct {
 // the block is not what is being typed. A `{` whose first entry is `key:` is a dict
 // literal, and the search goes on past it.
 func enclosingCall(src string) (call, bool) {
+	// The lexer's EOF stays at the end: the scan below ignores it, and every suffix
+	// handed to dictLiteral already carries the sentinel the parser's lookahead stops
+	// at, so none is copied to add one.
 	toks, _, _, _ := lexer.Scan("", src)
-	if n := len(toks); n > 0 && toks[n-1].Kind == token.EOF {
-		toks = toks[:n-1]
-	}
 	// lastComma is the separator nearest the cursor, where the argument being typed
 	// starts; -1 until one is seen.
 	depth, commas, lastComma := 0, 0, -1
