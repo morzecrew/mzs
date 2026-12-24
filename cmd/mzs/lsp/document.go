@@ -28,6 +28,11 @@ type document struct {
 	// roots are the workspace folders the server was given, which bound a `../`
 	// include (resolveInclude).
 	roots []string
+	// lost says a change notification for the document could not be read, so text no
+	// longer matches the editor's buffer. A ranged change would land in the wrong place,
+	// so until a change that carries the whole text arrives, ranged changes are dropped
+	// and requests about the document get no answer (server.current).
+	lost bool
 }
 
 func newDocument(uri, text string, version int) *document {
@@ -38,6 +43,7 @@ func newDocument(uri, text string, version int) *document {
 
 func (d *document) setText(text string) {
 	d.text = text
+	d.lost = false
 	d.lines, d.starts = nil, nil
 	start := 0
 	for i := 0; i < len(text); i++ {
@@ -72,6 +78,9 @@ func (d *document) applyChange(c contentChange) {
 	if c.Range == nil {
 		d.setText(c.Text)
 		return
+	}
+	if d.lost {
+		return // the span is in text this server never saw
 	}
 	start, end := d.offset(c.Range.Start), d.offset(c.Range.End)
 	if end < start {

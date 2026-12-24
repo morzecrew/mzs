@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"mzs/internal/ast"
+	"mzs/internal/lexer"
 	"mzs/internal/token"
 )
 
@@ -1870,5 +1871,34 @@ func TestRestStartsALine(t *testing.T) {
 				t.Errorf("Parse(%q) = %d statements, want %d:\n%s", tt.src, len(prog.Stmts), tt.stmts, ast.Dump(prog))
 			}
 		})
+	}
+}
+
+// DictFollows reads an editor's prefix, which ends where the cursor is: the answer must
+// not depend on whether the stream carries an EOF sentinel.
+func TestDictFollowsWithAndWithoutEOF(t *testing.T) {
+	for src, want := range map[string]bool{
+		"k: 1":      true,
+		"1 -> ":     true,
+		"(k): ":     true,
+		"**d, ":     true,
+		`"k": `:     true,
+		"-1: ":      true,
+		"(x = {k: ": false,
+		"(k":        false,
+		"(x) -> x":  false,
+		"x":         false,
+		"":          false,
+	} {
+		toks, _ := lexer.Lex("", src)
+		if len(toks) == 0 || toks[len(toks)-1].Kind != token.EOF {
+			t.Fatalf("%q: lexer output has no EOF", src)
+		}
+		if got := DictFollows(toks); got != want {
+			t.Errorf("%q with EOF = %v, want %v", src, got, want)
+		}
+		if got := DictFollows(toks[:len(toks)-1]); got != want {
+			t.Errorf("%q without EOF = %v, want %v", src, got, want)
+		}
 	}
 }

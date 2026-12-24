@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -414,6 +415,8 @@ func TestNoSignatureHelpOutsideACall(t *testing.T) {
 		// being typed.
 		{"closure argument", "fn f(a, b) { a }\nf({ (x) -> ", 1, 11},
 		{"block argument", "fn f(a, b) { a }\nf({ x", 1, 5},
+		// The `(` of the parameter list is still open: a dict in its default is not a key.
+		{"closure with a dict default", "fn f(a, b) { a }\nf({ (x = {k: ", 1, 13},
 		{"parameter list", "fn f(a, ", 0, 8},
 		{"record fields", "record P(x, y)\n", 0, 12},
 		{"unknown function", "nothing(1, ", 0, 11},
@@ -477,5 +480,67 @@ func TestOverlaps(t *testing.T) {
 	}
 	if !overlaps(r(0, 0, 0, 9), r(0, 4, 0, 4)) {
 		t.Error("a selection around a zero-width diagnostic does not reach it")
+	}
+}
+
+// An unreadable didChange leaves the server's text behind the editor's. Ranged changes
+// after it would land in the wrong place, so they are dropped, requests get no answer and
+// diagnostics are cleared, until a change carrying the whole text brings the two back in
+// step. A document never opened is in the same state from the start.
+func TestLostChangeWaitsForTheWholeText(t *testing.T) {
+	const other = "file:///tmp/mzs-lsp-test/b.mzs"
+	change := func(doc string, version int, changes any) any {
+		return msg("textDocument/didChange", nil, map[string]any{
+			"textDocument":   map[string]any{"uri": doc, "version": version},
+			"contentChanges": changes,
+		})
+	}
+	edit := map[string]any{
+		"range": map[string]any{
+			"start": map[string]any{"line": 0, "character": 0},
+			"end":   map[string]any{"line": 0, "character": 0},
+		},
+		"text": "# ",
+	}
+	whole := []any{map[string]any{"text": "y = 1\nz = nope\n"}}
+	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(uri, "x = nope\n"),
+		change(uri, 2, "not a list"),
+		change(uri, 3, []any{edit}),
+		at("textDocument/hover", uri, 2, 0, 0),
+		change(uri, 4, whole),
+		at("textDocument/hover", uri, 3, 0, 0),
+		change(other, 1, []any{edit}),
+		at("textDocument/hover", other, 4, 0, 0),
+		change(other, 2, whole),
+		at("textDocument/hover", other, 5, 0, 0),
+		msg("exit", nil, nil),
+	)
+	var counts []int
+	for _, m := range s.out {
+		var method string
+		if raw, ok := m["method"]; ok && json.Unmarshal(raw, &method) == nil && method == "textDocument/publishDiagnostics" {
+			var p publishDiagnosticsParams
+			into(t, m["params"], &p)
+			if p.URI == uri {
+				counts = append(counts, len(p.Diagnostics))
+			}
+		}
+	}
+	// open: 1; the unreadable change clears; the dropped edit publishes nothing new;
+	// the whole text brings `nope` back.
+	if want := []int{1, 0, 0, 1}; fmt.Sprint(counts) != fmt.Sprint(want) {
+		t.Errorf("diagnostic counts = %v, want %v", counts, want)
+	}
+	for _, id := range []float64{2, 4} {
+		if raw := s.reply(id)["result"]; string(raw) != "null" {
+			t.Errorf("hover %v while out of step = %s", id, raw)
+		}
+	}
+	for _, id := range []float64{3, 5} {
+		if raw := s.reply(id)["result"]; string(raw) == "null" {
+			t.Errorf("hover %v after the whole text = null", id)
+		}
 	}
 }

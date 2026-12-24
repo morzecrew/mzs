@@ -54,7 +54,9 @@ Nothing yet.
   - A script `fn` shows the first line of its doc comment, even while the file around
     the call does not parse.
 - **Incremental sync.** The editor sends only the edited spans of a document, not the
-  whole text on every keystroke.
+  whole text on every keystroke. If a change cannot be read, the server stops answering
+  for that document and clears its diagnostics until the editor next sends the whole
+  text, rather than applying later edits to the wrong text.
 
 ## 0.3.0 — 2026-12-23
 

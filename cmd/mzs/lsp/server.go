@@ -130,11 +130,15 @@ func (s *server) handle(req *request) error {
 	case "textDocument/didChange":
 		var p didChangeParams
 		if err := unmarshal(req.Params, &p); err != nil {
+			s.lose(req.Params)
 			return s.badParams(req, err)
 		}
 		d := s.get(p.TextDocument.URI)
 		if d == nil {
+			// Never opened: the server has no text for ranged changes to apply to, only
+			// for one that carries the whole text.
 			d = newDocument(p.TextDocument.URI, "", p.TextDocument.Version)
+			d.lost = true
 			s.put(d)
 		}
 		// Incremental sync: each change is a span of the text as the changes before it
@@ -175,7 +179,7 @@ func (s *server) handle(req *request) error {
 		if err := unmarshal(req.Params, &p); err != nil {
 			return s.badParams(req, err)
 		}
-		d := s.get(p.TextDocument.URI)
+		d := s.current(p.TextDocument.URI)
 		if d == nil {
 			return s.conn.reply(req.ID, nil)
 		}
@@ -198,7 +202,7 @@ func (s *server) handle(req *request) error {
 		if err := unmarshal(req.Params, &p); err != nil {
 			return s.badParams(req, err)
 		}
-		d := s.get(p.TextDocument.URI)
+		d := s.current(p.TextDocument.URI)
 		if d == nil {
 			return s.conn.reply(req.ID, nil)
 		}
@@ -217,7 +221,7 @@ func (s *server) handle(req *request) error {
 		if err := unmarshal(req.Params, &p); err != nil {
 			return s.badParams(req, err)
 		}
-		d := s.get(p.TextDocument.URI)
+		d := s.current(p.TextDocument.URI)
 		if d == nil {
 			return s.conn.reply(req.ID, []completionItem{})
 		}
@@ -228,7 +232,7 @@ func (s *server) handle(req *request) error {
 		if err := unmarshal(req.Params, &p); err != nil {
 			return s.badParams(req, err)
 		}
-		d := s.get(p.TextDocument.URI)
+		d := s.current(p.TextDocument.URI)
 		if d == nil {
 			return s.conn.reply(req.ID, []documentSymbol{})
 		}
@@ -239,7 +243,7 @@ func (s *server) handle(req *request) error {
 		if err := unmarshal(req.Params, &p); err != nil {
 			return s.badParams(req, err)
 		}
-		d := s.get(p.TextDocument.URI)
+		d := s.current(p.TextDocument.URI)
 		if d == nil {
 			return s.conn.reply(req.ID, []codeAction{})
 		}
@@ -250,7 +254,7 @@ func (s *server) handle(req *request) error {
 		if err := unmarshal(req.Params, &p); err != nil {
 			return s.badParams(req, err)
 		}
-		d := s.get(p.TextDocument.URI)
+		d := s.current(p.TextDocument.URI)
 		if d == nil {
 			return s.conn.reply(req.ID, nil)
 		}
@@ -265,7 +269,7 @@ func (s *server) handle(req *request) error {
 		if err := unmarshal(req.Params, &p); err != nil {
 			return s.badParams(req, err)
 		}
-		d := s.get(p.TextDocument.URI)
+		d := s.current(p.TextDocument.URI)
 		if d == nil {
 			return s.conn.reply(req.ID, []textEdit{})
 		}
@@ -301,11 +305,53 @@ func (s *server) badParams(req *request, err error) error {
 }
 
 func (s *server) publish(d *document) error {
+	diags := []diagnostic{}
+	if !d.lost {
+		diags = diagnose(d)
+	}
 	return s.conn.notify("textDocument/publishDiagnostics", publishDiagnosticsParams{
 		URI:         d.uri,
 		Version:     d.version,
-		Diagnostics: diagnose(d),
+		Diagnostics: diags,
 	})
+}
+
+// lose marks the document an unreadable didChange was for as out of step with the
+// editor, and clears its diagnostics, which describe text the editor no longer has.
+// When not even the URI can be read, every open document is marked: any of them may
+// have missed the change.
+func (s *server) lose(params json.RawMessage) {
+	var p struct {
+		TextDocument struct {
+			URI string `json:"uri"`
+		} `json:"textDocument"`
+	}
+	var lost []*document
+	if json.Unmarshal(params, &p) == nil && p.TextDocument.URI != "" {
+		if d := s.get(p.TextDocument.URI); d != nil {
+			lost = append(lost, d)
+		}
+	} else {
+		s.mu.Lock()
+		for _, d := range s.docs {
+			lost = append(lost, d)
+		}
+		s.mu.Unlock()
+	}
+	for _, d := range lost {
+		d.lost = true
+		_ = s.publish(d)
+	}
+}
+
+// current is the document a request is about, or nil when the server has none or has
+// lost track of its text: an answer computed from the wrong text would be wrong, and a
+// quick fix from it would carry the editor's current version.
+func (s *server) current(uri string) *document {
+	if d := s.get(uri); d != nil && !d.lost {
+		return d
+	}
+	return nil
 }
 
 func (s *server) get(uri string) *document {

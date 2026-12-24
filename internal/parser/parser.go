@@ -1709,8 +1709,12 @@ func (p *parser) dictFollowsAt(i int) bool {
 
 // DictFollows reports whether toks, the tokens after a `{`, open a dict rather than a
 // block or a closure: the rule the parser itself applies (§3.11, §3.12). The stream may
-// stop early, as an editor's text does at the cursor; a missing token reads as EOF.
+// stop early, as an editor's text does at the cursor; the lookahead needs an EOF
+// sentinel to stop at, so one is added when the stream has none (as in ParseTokens).
 func DictFollows(toks []token.Token) bool {
+	if len(toks) == 0 || toks[len(toks)-1].Kind != token.EOF {
+		toks = append(append(make([]token.Token, 0, len(toks)+1), toks...), token.Token{Kind: token.EOF})
+	}
 	p := &parser{toks: toks}
 	return p.dictFollowsAt(0)
 }
