@@ -1365,7 +1365,13 @@ func (c *compiler) export(n *ast.ExportDecl) {
 // binding; every other compound operator reads the current value first and therefore
 // needs one to exist (§8.5).
 func (c *compiler) assign(n *ast.AssignExpr) {
-	n.Value = c.expr(n.Value)
+	switch n.Op {
+	case token.OR_EQ, token.AND_EQ, token.NIL_EQ:
+		// The value runs only when the target's current value asks for it.
+		n.Value = c.maybeExpr(n.Value)
+	default:
+		n.Value = c.expr(n.Value)
+	}
 	switch t := n.Target.(type) {
 	case *ast.Ident:
 		t.Slot = -1

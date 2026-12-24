@@ -54,8 +54,8 @@ Nothing yet.
   - a parameter some call passes with `**`, or one renamed to a name a call that may
     reach its function already passes by name, or one an earlier parameter's default
     assigns before it is declared;
-  - a name declared where the declaration might not run, as `x` in `false && (x := 1)`,
-    or a name such a declaration may shadow;
+  - a new variable declared where the declaration might not run, as `x` in a block's
+    `false && (x := 1)`, or a name whose uses may reach it or the variable around it;
   - a `.name` that may be a method or field as well as the binding, which in a file that
     includes another script or exports names is every `.name` that is also a method and every `?.name`;
   - a parameter passed by name, or with `**`, in a call that may reach its function

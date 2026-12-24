@@ -387,8 +387,11 @@ func (n *names) sourceCol(p position) int {
 // covers reports whether the cursor at p stands on the name at start. A cursor just past
 // the name belongs to it, as for hover.
 func (n *names) covers(p position, start token.Pos, name string) bool {
+	if start.Line != p.Line+1 {
+		return false
+	}
 	col := n.sourceCol(p)
-	return start.Line == p.Line+1 && col >= start.Col && col <= start.Col+len([]rune(name))
+	return col >= start.Col && col <= start.Col+len([]rune(name))
 }
 
 // target is the binding named at a position: a recorded occurrence of one, a free
@@ -475,7 +478,12 @@ func references(d *document, p position, withDecl bool) []location {
 		return nil
 	}
 	out := []location{}
-	for _, o := range n.occurrences(b) {
+	var occ []occurrence
+	for _, g := range append([]*resolve.Binding{b}, n.mayReach(b)...) {
+		occ = append(occ, n.occurrences(g)...)
+	}
+	sort.Slice(occ, func(i, j int) bool { return posLess(occ[i].pos, occ[j].pos) })
+	for _, o := range occ {
 		if o.decl && !withDecl {
 			continue
 		}
@@ -532,7 +540,7 @@ func (n *names) renamable(p position) (*resolve.Binding, occurrence, *renameErro
 	if line := n.reusedParam(b); line > 0 {
 		return nil, occurrence{}, refuse("an earlier parameter's default on line %d assigns '%s' before the parameter of that name is declared, and rename cannot follow the calls that pass it by name", line, b.Name)
 	}
-	if m := n.maybeShadow(group); m != nil {
+	if m := n.maybeShadow(group, b.Name); m != nil {
 		return nil, occurrence{}, refuse("line %d declares '%s' where the declaration might not run, so which variable the uses of '%s' after it reach is known only at run time", m.Pos.Line, m.Name, m.Name)
 	}
 	sure := n.surelyFunction(b)
@@ -602,23 +610,69 @@ func (n *names) strayRefusal(b *resolve.Binding, newName string) *renameError {
 	return nil
 }
 
-// maybeShadow is a binding of the group's name created where its declaration might not
-// run (resolve.Binding.Maybe) that is in the group or may stand between a member and the
-// occurrences inside its scope, or nil. Until that declaration runs, those occurrences
-// reach the member; after it, the new variable: the compile pass records one answer, and
-// a rename checked against it could change which variable a write reaches.
-func (n *names) maybeShadow(group map[*resolve.Binding]bool) *resolve.Binding {
+// maybeShadow is a binding spelled name, created where its declaration might not run
+// (resolve.Binding.Maybe), that is in the group, or that stands inside a member's scope
+// and is reached by more than its own declaration; nil when there is none. Until that
+// declaration runs, the occurrences that reach it reach the enclosing variable instead:
+// the compile pass records one answer, and a rename checked against it could change which
+// variable a write reaches. name is the group's name, or the name a rename would give it.
+func (n *names) maybeShadow(group map[*resolve.Binding]bool, name string) *resolve.Binding {
 	for _, m := range n.res.Bindings {
-		if !m.Maybe {
+		if !m.Maybe || m.Name != name {
+			continue
+		}
+		if group[m] {
+			return m
+		}
+		if !n.reachedPast(m) {
 			continue
 		}
 		for o := range group {
-			if o == m || o.Name == m.Name && inScope(m.Scope, o.Scope) {
+			if inScope(m.Scope, o.Scope) {
 				return m
 			}
 		}
 	}
 	return nil
+}
+
+// reachedPast reports whether an occurrence other than b's own declaration reaches b's
+// group: a declaration that never runs changes nothing if nothing else uses the name.
+func (n *names) reachedPast(b *resolve.Binding) bool {
+	for i, u := range n.uses {
+		if u.Pos != b.Pos && n.inGroup(i, b) {
+			return true
+		}
+	}
+	return false
+}
+
+// mayReach is the groups besides b's own whose occurrences may reach b's variable at run
+// time, because a declaration that might not run stands between them (maybeShadow): the
+// groups of such declarations inside b's group's scopes, and, for a group that holds
+// one, the same-name bindings around it. References lists their occurrences too.
+func (n *names) mayReach(b *resolve.Binding) []*resolve.Binding {
+	group := n.members(b)
+	seen := map[*resolve.Binding]bool{n.rep[b]: true}
+	var out []*resolve.Binding
+	add := func(o *resolve.Binding) {
+		if r := n.rep[o]; !seen[r] {
+			seen[r] = true
+			out = append(out, o)
+		}
+	}
+	for _, m := range n.res.Bindings {
+		if m.Name != b.Name || group[m] {
+			continue
+		}
+		for o := range group {
+			if m.Maybe && n.reachedPast(m) && inScope(m.Scope, o.Scope) || o.Maybe && m.Scope != o.Scope && inScope(o.Scope, m.Scope) {
+				add(m)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // declSites finds, once, where the tree declares a parameter or a record field, and
@@ -836,6 +890,9 @@ func rename(d *document, p position, newName string) ([]textEdit, *renameError) 
 	}
 	if e := n.strayRefusal(b, newName); e != nil {
 		return nil, e
+	}
+	if m := n.maybeShadow(n.members(b), newName); m != nil {
+		return nil, refuse("line %d declares '%s' where the declaration might not run, and until it runs the uses of '%s' after it would reach the renamed variable", m.Pos.Line, newName, newName)
 	}
 	if n.fieldNamed(newName) {
 		for i, u := range n.uses {
