@@ -399,15 +399,16 @@ and `cmd/mzs/lsp`, with SPEC §15.3 and §17, `docs/cli/tools.md` and
   same kind of use, and names the run time joins must stay joined, one to one, with none
   merged or parted. That one check covers capture by a shadow, by a builtin, by an `it`, by
   a binding a function body reaches later, and a method call that would start trying the
-  new name (§8.7). The message names the line.
+  new name (§8.7). Where one occurrence changes, the message names its line.
 * **What cannot be followed is refused, never guessed.**
   - A record field is read through values (`m.amount`), and the server has no types.
   - A built-in module's name is not the program's to choose.
   - The implicit `it` has no spelling to change.
   - A `.name` that is a method or field as well as a binding in scope reaches one or the
-    other depending on the value.
-  - A parameter may be passed by name through a call the server cannot tie to its function,
-    or with `**`, whose keys are values.
+    other depending on the value, unless the binding is a `fn` nothing writes again, no
+    record of the file has the field, and the file neither includes a script nor exports.
+  - A parameter passed with `**`, whose keys are values, or one whose function a call the
+    server cannot tie may reach while passing that name (or while the file exports).
   - An exported name, and a parameter of an exported function, is used by files this one
     does not list; while a file exports anything, so is a parameter of any function used
     as a value.

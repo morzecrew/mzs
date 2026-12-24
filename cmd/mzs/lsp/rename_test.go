@@ -247,6 +247,8 @@ func TestRenameRefusesWhatWouldChangeTheProgram(t *testing.T) {
 		{"a named argument that names no parameter of a grouped parameter's function yet", "fn outer(run = fn() { b = 1 }, b = 0) { run(); b }\nprint(outer(c = 5))\n", "b", 0, "c", "would name this one"},
 		{"a nil-safe call a record from a file that includes this one may answer", "export fn wrap(p) { p?.foo() }\nfn foo(p) { 99 }\n", "foo", 1, "bar", "rename cannot tell which"},
 		{"a nil-safe call an included script's record field may answer", "include lib from \"./lib.mzs\"\nfn foo(p) { 99 }\np = lib.Page(7)\nprint(p?.foo())\n", "foo", 0, "bar", "rename cannot tell which"},
+		{"a parameter that takes over a binding, named by the default's line", "fn f(a = (b = 1),\n  b = 0) { b }\nprint(f(b = 5))\n", "b", 1, "c", "default on line 1 assigns"},
+		{"a name an include rebinds", "json = 1\ninclude json\nprint(json.parse(\"[1]\"))\n", "json", 0, "js", "built-in module"},
 		{"a parameter that takes over a binding an earlier default assigns", "fn f(a = (b = 1), b = 0) { b }\nprint(f(b = 5))\n", "b", 1, "c", "earlier parameter's default"},
 		{"a parameter that takes over a binding, from the default's assignment", "fn f(a = (b = 1), b = 0) { b }\nprint(f(b = 5))\n", "b", 0, "c", "earlier parameter's default"},
 		{"a named argument that names no parameter yet", "fn f(a, b = 1) { [a, b] }\nprint(f(0, c = 5))\n", "b", 0, "c", "would name this one"},

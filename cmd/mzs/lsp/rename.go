@@ -579,8 +579,8 @@ func (n *names) strayRefusal(b *resolve.Binding, newName string) *renameError {
 	return nil
 }
 
-// reusedParam is the line of a parameter in b's group that takes over a binding an
-// earlier parameter's default created by assigning the name, or 0. Such a parameter is
+// reusedParam is the line of the earlier parameter's default whose assignment created a
+// binding that a parameter in b's group takes over, or 0. Such a parameter is
 // recorded as a write to that binding, not as a binding of its own, so the named
 // arguments that reach it are not tied to it.
 func (n *names) reusedParam(b *resolve.Binding) int {
@@ -600,7 +600,7 @@ func (n *names) reusedParam(b *resolve.Binding) int {
 	})
 	for i, u := range n.uses {
 		if u.Write && at[u.Pos] && u.B != nil && u.B.Kind != resolve.Param && n.inGroup(i, b) {
-			return u.Pos.Line
+			return u.B.Pos.Line
 		}
 	}
 	return 0

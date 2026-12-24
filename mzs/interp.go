@@ -464,6 +464,11 @@ func (c *compiler) bindAt(name string, pos token.Pos, kind resolve.Kind, use res
 	}
 	if b := c.scope.binds[name]; b != nil {
 		c.rec.Use(resolve.Use{Pos: pos, Name: name, Kind: use, B: b, Write: true, Scope: c.scope.rs})
+		if kind == resolve.Module || kind == resolve.Include {
+			// An include that rebinds a name (include-rebinds) leaves the name a module
+			// from here on, which is what rename must know about the binding.
+			b.Kind = kind
+		}
 		return
 	}
 	c.scope.binds[name] = c.rec.Bind(name, pos, kind, c.scope.rs, use)
@@ -1776,16 +1781,16 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 		return n
 	}
 	if (c.known(n.Name) && !c.knownModule(n.Name)) || c.hasFunc(n.Name) {
+		kind := resolve.Method
+		if n.Safe && !module && c.localCandidate(n.Name) {
+			// `?.` keeps the dispatch for run time (below), where the receiver's own
+			// field is read before the binding, as for MethodLocal.
+			kind = resolve.MethodLocal
+		}
 		if c.known(n.Name) && !c.knownModule(n.Name) {
-			kind := resolve.Method
-			if n.Safe && !module && c.localCandidate(n.Name) {
-				// `?.` keeps the dispatch for run time (below), where the receiver's own
-				// field is read before the binding, as for MethodLocal.
-				kind = resolve.MethodLocal
-			}
 			c.useAt(n.Name, n.NamePos, kind, false)
 		} else if c.rec != nil {
-			c.rec.Use(resolve.Use{Pos: n.NamePos, Name: n.Name, Kind: resolve.Method, Scope: c.scope.rs, Builtin: c.hasFunc(n.Name)})
+			c.rec.Use(resolve.Use{Pos: n.NamePos, Name: n.Name, Kind: kind, Scope: c.scope.rs, Builtin: c.hasFunc(n.Name)})
 		}
 		if r := c.importedFields[n.Name]; r != "" {
 			// A field another module's record declares never takes a call away from a
