@@ -211,6 +211,8 @@ Language Server Protocol on stdin and stdout.
 | outline | what the file declares, in source order |
 | quick fix | the fix-it a diagnostic names, applied: `'def' is not an mzs keyword; use 'fn'` offers "Replace with 'fn'", and `did you mean 'lower'?` offers "Replace with 'lower'" |
 | signature help | while a call is typed, its parameters with the one being typed marked, and the first line of the doc comment of a `fn` written in mzs |
+| find references | every place in the file that names the same binding as the name under the cursor, with its declarations when the editor asks for them |
+| rename | those same places, renamed, after checking that the program still means what it meant |
 
 Quick fixes are offered where the change is mechanical:
 - the Ruby spellings with one answer, where the edit leaves code that parses (`def`,
@@ -222,6 +224,29 @@ Quick fixes are offered where the change is mechanical:
 - `=` where `==` was meant.
 
 A message that asks you to restructure code, such as `do … end`, has no quick fix.
+
+References and rename follow the compiler's scopes, not the spelling. In
+`x = 1; fn f(x) { x }` the parameter is a different name from the file's `x`, and renaming
+one leaves the other alone. What rename also changes:
+- `.name` where it calls a `fn` of the file: `3.double` when `double` is renamed;
+- a named argument where the call names a `fn` the file declares: `area(3, h = 5)` when
+  `h` is renamed;
+- the key of a `{name}` pattern, which becomes `{name: new}` so it still reads the same key;
+- an assignment in a function body to a name the surrounding code binds after the function:
+  the body runs later and writes that binding (SPEC §8.2), so the two are renamed together.
+
+Rename refuses, with the reason, when the result would mean something else: the new name
+is a keyword, another binding or a builtin already answers it where an occurrence stands,
+or the file has errors. It also refuses a name it cannot follow everywhere:
+- a built-in module's name;
+- a record field, which is read through values (`m.amount`);
+- the implicit `it`;
+- a name the file exports, or a parameter of an exported `fn`;
+- a `.name` that may be the method of that name or may call the binding, depending on the
+  value;
+- a parameter of a function that some call may reach without naming it.
+
+A `$name` is the host global, inside a string too, and is never renamed with a local.
 
 The editor sends only what changed on each keystroke, so a long file is not re-sent whole.
 

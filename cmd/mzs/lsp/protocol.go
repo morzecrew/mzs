@@ -136,6 +136,13 @@ type clientCapabilities struct {
 			DocumentChanges bool `json:"documentChanges"`
 		} `json:"workspaceEdit"`
 	} `json:"workspace"`
+	// A client that can ask whether a rename is possible before asking for a name gets
+	// prepareRename, and with it the reason a name cannot be renamed before typing one.
+	TextDocument struct {
+		Rename struct {
+			PrepareSupport bool `json:"prepareSupport"`
+		} `json:"rename"`
+	} `json:"textDocument"`
 }
 
 type workspaceFolder struct {
@@ -163,6 +170,33 @@ type serverCapabilities struct {
 	DocumentSymbolProvider     bool                    `json:"documentSymbolProvider"`
 	CodeActionProvider         codeActionOptions       `json:"codeActionProvider"`
 	SignatureHelpProvider      signatureHelpOptions    `json:"signatureHelpProvider"`
+	ReferencesProvider         bool                    `json:"referencesProvider"`
+	// RenameProvider is true, or renameOptions for a client that supports prepareRename;
+	// the protocol allows the options only then.
+	RenameProvider any `json:"renameProvider"`
+}
+
+type renameOptions struct {
+	PrepareProvider bool `json:"prepareProvider"`
+}
+
+type referenceParams struct {
+	TextDocument textDocumentIdentifier `json:"textDocument"`
+	Position     position               `json:"position"`
+	Context      struct {
+		IncludeDeclaration bool `json:"includeDeclaration"`
+	} `json:"context"`
+}
+
+type renameParams struct {
+	TextDocument textDocumentIdentifier `json:"textDocument"`
+	Position     position               `json:"position"`
+	NewName      string                 `json:"newName"`
+}
+
+type prepareRenameResult struct {
+	Range       rng    `json:"range"`
+	Placeholder string `json:"placeholder"`
 }
 
 type textDocumentSyncOptions struct {

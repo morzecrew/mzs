@@ -1,0 +1,307 @@
+package lsp
+
+import (
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// spot finds the n-th (from 0) occurrence of word, as a whole word, in text and returns its line and the
+// character just inside it, which is where a cursor asking about it stands.
+func spot(t *testing.T, text, word string, n int) (int, int) {
+	t.Helper()
+	for i, line := range strings.Split(text, "\n") {
+		rest, off := line, 0
+		for {
+			j := strings.Index(rest, word)
+			if j < 0 {
+				break
+			}
+			start, end := off+j, off+j+len(word)
+			whole := (start == 0 || !isWordByte(line[start-1])) && (end == len(line) || !isWordByte(line[end]))
+			if whole && n == 0 {
+				return i, utf16Len(line[:start]) + 1
+			}
+			if whole {
+				n--
+			}
+			rest, off = rest[j+len(word):], end
+		}
+	}
+	t.Fatalf("%q has no occurrence %d of %q", text, n, word)
+	return 0, 0
+}
+
+func isWordByte(b byte) bool {
+	return b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= 0x80
+}
+
+func refsFor(t *testing.T, text, word string, n int, withDecl bool) []string {
+	t.Helper()
+	line, char := spot(t, text, word, n)
+	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(uri, text),
+		msg("textDocument/references", 2, map[string]any{
+			"textDocument": map[string]any{"uri": uri},
+			"position":     map[string]any{"line": line, "character": char},
+			"context":      map[string]any{"includeDeclaration": withDecl},
+		}),
+		msg("exit", nil, nil),
+	)
+	var locs []location
+	into(t, s.reply(2)["result"], &locs)
+	var out []string
+	for _, l := range locs {
+		out = append(out, fmt.Sprintf("%d:%d-%d", l.Range.Start.Line, l.Range.Start.Character, l.Range.End.Character))
+	}
+	return out
+}
+
+func TestReferencesFollowTheScopes(t *testing.T) {
+	text := "x = 1\nfn f(x) { x + 1 }\nif true { x := 5; print(x) }\nprint(x, f(2))\n"
+	// The file's x: line 0 and line 3, never the parameter or the block's own.
+	if got, want := refsFor(t, text, "x", 0, true), []string{"0:0-1", "3:6-7"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the file's x: %v, want %v", got, want)
+	}
+	if got, want := refsFor(t, text, "x", 0, false), []string{"3:6-7"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("without the declaration: %v, want %v", got, want)
+	}
+	if got, want := refsFor(t, text, "x", 2, true), []string{"1:5-6", "1:10-11"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the parameter: %v, want %v", got, want)
+	}
+	if got, want := refsFor(t, text, "x", 3, true), []string{"2:10-11", "2:24-25"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the block's x: %v, want %v", got, want)
+	}
+}
+
+func TestReferencesReachMethodCallsAndNamedArguments(t *testing.T) {
+	text := "fn area(w, h = 2) { w * h }\nprint(area(3, h = 5), 3.area)\n"
+	if got, want := refsFor(t, text, "area", 0, true), []string{"0:3-7", "1:6-10", "1:24-28"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("area: %v, want %v", got, want)
+	}
+	if got, want := refsFor(t, text, "h", 0, true), []string{"0:11-12", "0:24-25", "1:14-15"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("h: %v, want %v", got, want)
+	}
+	// Asked from the named argument, the answer is the same.
+	if got, want := refsFor(t, text, "h", 2, true), []string{"0:11-12", "0:24-25", "1:14-15"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("h from the call: %v, want %v", got, want)
+	}
+}
+
+func TestReferencesJoinAFunctionsAssignmentToTheLaterBinding(t *testing.T) {
+	// f's `x = 1` runs after the file's `x = 0` exists, and writes it (§8.2).
+	text := "fn f() { x = 1 }\nx = 0\nf()\nprint(x)\n"
+	if got, want := refsFor(t, text, "x", 2, true), []string{"0:9-10", "1:0-1", "3:6-7"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("x: %v, want %v", got, want)
+	}
+}
+
+func TestReferencesOfABuiltinAreNull(t *testing.T) {
+	line, char := spot(t, "print(len([1]))\n", "len", 0)
+	s := run(t, msg("initialize", 1, map[string]any{}), open(uri, "print(len([1]))\n"),
+		at("textDocument/references", uri, 2, line, char), msg("exit", nil, nil))
+	if got := string(s.reply(2)["result"]); got != "null" {
+		t.Errorf("result = %s, want null", got)
+	}
+}
+
+// renameFor asks for a rename and returns the text after its edits, or the error.
+func renameFor(t *testing.T, text, word string, n int, newName string) (string, string) {
+	t.Helper()
+	line, char := spot(t, text, word, n)
+	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(uri, text),
+		msg("textDocument/rename", 2, map[string]any{
+			"textDocument": map[string]any{"uri": uri},
+			"position":     map[string]any{"line": line, "character": char},
+			"newName":      newName,
+		}),
+		msg("exit", nil, nil),
+	)
+	r := s.reply(2)
+	if raw, ok := r["error"]; ok {
+		var e struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		}
+		into(t, raw, &e)
+		if e.Code != codeRequestFailed {
+			t.Errorf("error code %d, want %d", e.Code, codeRequestFailed)
+		}
+		return "", e.Message
+	}
+	var edit workspaceEdit
+	into(t, r["result"], &edit)
+	d := newDocument(uri, text, 1)
+	return applyEdits(d, edit.Changes[uri]), ""
+}
+
+func TestRenameRewritesEveryOccurrence(t *testing.T) {
+	cases := []struct {
+		name, text, word string
+		n                int
+		to, want         string
+	}{
+		{"a local and not its shadow",
+			"x = 1\nfn f(x) { x }\nprint(x)\n", "x", 0, "total",
+			"total = 1\nfn f(x) { x }\nprint(total)\n"},
+		{"a parameter",
+			"x = 1\nfn f(x) { x }\nprint(x)\n", "x", 1, "n",
+			"x = 1\nfn f(n) { n }\nprint(x)\n"},
+		{"a hoisted fn and its method call",
+			"print(3.twice)\nfn twice(n) { n * 2 }\n", "twice", 1, "double",
+			"print(3.double)\nfn double(n) { n * 2 }\n"},
+		{"a pattern's shorthand keeps its key",
+			"{a} = {a: 1}\nprint(a)\n", "a", 2, "b",
+			"{a: b} = {a: 1}\nprint(b)\n"},
+		{"a parameter passed by name",
+			"fn area(w, h = 2) { w * h }\nprint(area(3, h = 5))\n", "h", 0, "height",
+			"fn area(w, height = 2) { w * height }\nprint(area(3, height = 5))\n"},
+		{"a function's assignment and the later binding it writes",
+			"fn f() { x = 1 }\nx = 0\nf()\nprint(x)\n", "x", 1, "y",
+			"fn f() { y = 1 }\ny = 0\nf()\nprint(y)\n"},
+		{"an include of a path",
+			"include lib from \"./lib.mzs\"\nprint(lib.f())\n", "lib", 0, "l",
+			"include l from \"./lib.mzs\"\nprint(l.f())\n"},
+		{"a loop variable",
+			"for k, v in {a: 1} { print(k, v) }\n", "v", 0, "value",
+			"for k, value in {a: 1} { print(k, value) }\n"},
+		{"a rescue variable",
+			"r = try raise(\"x\") else (e) -> e[\"message\"]\nprint(r)\n", "e", 1, "err",
+			"r = try raise(\"x\") else (err) -> err[\"message\"]\nprint(r)\n"},
+		{"an arm's binding and its guard",
+			"match [1] { [a] if a > 0 -> print(a) }\n", "a", 1, "first",
+			"match [1] { [first] if first > 0 -> print(first) }\n"},
+		{"inside an interpolation",
+			"n = 1\nprint(\"${n} and ${n}\")\n", "n", 0, "count2",
+			"count2 = 1\nprint(\"${count2} and ${count2}\")\n"},
+		{"a record and its pattern",
+			"record Money(amount)\nmatch Money(1) { Money {amount} -> print(amount) }\n", "Money", 0, "Cash",
+			"record Cash(amount)\nmatch Cash(1) { Cash {amount} -> print(amount) }\n"},
+		{"the same name is no change",
+			"x = 1\nprint(x)\n", "x", 0, "x",
+			"x = 1\nprint(x)\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := renameFor(t, tc.text, tc.word, tc.n, tc.to)
+			if err != "" {
+				t.Fatalf("refused: %s", err)
+			}
+			if got != tc.want {
+				t.Errorf("got\n%s\nwant\n%s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRenameRefusesWhatWouldChangeTheProgram(t *testing.T) {
+	cases := []struct {
+		name, text, word string
+		n                int
+		to, want         string
+	}{
+		{"a builtin", "print(len([1]))\n", "len", 0, "size", "not a name this file binds"},
+		{"a keyword", "x = 1\nprint(x)\n", "x", 0, "if", "is a keyword"},
+		{"two words", "x = 1\nprint(x)\n", "x", 0, "a b", "not a name"},
+		{"a global", "x = 1\nprint(x)\n", "x", 0, "$x", "not a name"},
+		{"another binding takes it", "x = 1\ny = 2\nprint(x, y)\n", "x", 0, "y", "would change what the 'y' on line 2"},
+		{"a builtin takes it", "n = [1]\nprint(len(n))\n", "n", 0, "len", "would change what the 'len' on line 2"},
+		{"a shadow would capture", "x = 1\nfn f(y) { x + y }\nprint(f(1))\n", "x", 0, "y", "refers to"},
+		{"exported", "export fn f() { 1 }\nprint(f())\n", "f", 1, "g", "exported"},
+		{"a parameter of an export", "export fn f(w) { w }\n", "w", 0, "v", "parameter of the exported 'f'"},
+		{"a built-in module", "include json\nprint(json.encode(1))\n", "json", 0, "j", "built-in module"},
+		{"the implicit it", "print([1].map { it + 1 })\n", "it", 0, "x", "no parameter list"},
+		{"a record field", "record M(amount)\nprint(M(1).amount)\n", "amount", 0, "total", "record field"},
+		{"a field read", "record M(amount)\nprint(M(1).amount)\n", "amount", 1, "total", "not a name this file binds"},
+		{"a file with errors", "x = 1\nprint(nope)\n", "x", 0, "y", "has errors"},
+		{"a method that may be the binding", "count = 0\nprint([1].count)\n", "count", 0, "n", "may call 'count'"},
+		{"a parameter passed by name to an unknown callee", "fn f(w) { w }\ng = f\nprint(g(w = 1))\n", "w", 0, "v", "passes 'w' by name"},
+		{"a method name becomes a binding", "n = 1\nprint(n, [1].count)\n", "n", 0, "count", "refers to"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := renameFor(t, tc.text, tc.word, tc.n, tc.to)
+			if err == "" {
+				t.Fatalf("renamed to\n%s", got)
+			}
+			if !strings.Contains(err, tc.want) {
+				t.Errorf("error %q, want it to mention %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestPrepareRename(t *testing.T) {
+	text := "total = 1\nprint(total, len([1]))\n"
+	line, char := spot(t, text, "total", 1)
+	bline, bchar := spot(t, text, "len", 0)
+	s := run(t,
+		msg("initialize", 1, map[string]any{"capabilities": map[string]any{
+			"textDocument": map[string]any{"rename": map[string]any{"prepareSupport": true}},
+		}}),
+		open(uri, text),
+		at("textDocument/prepareRename", uri, 2, line, char),
+		at("textDocument/prepareRename", uri, 3, bline, bchar),
+		msg("exit", nil, nil),
+	)
+	var caps struct {
+		Capabilities struct {
+			RenameProvider     json.RawMessage `json:"renameProvider"`
+			ReferencesProvider bool            `json:"referencesProvider"`
+		} `json:"capabilities"`
+	}
+	into(t, s.reply(1)["result"], &caps)
+	if got := string(caps.Capabilities.RenameProvider); got != `{"prepareProvider":true}` {
+		t.Errorf("renameProvider = %s", got)
+	}
+	if !caps.Capabilities.ReferencesProvider {
+		t.Error("referencesProvider is off")
+	}
+	var r prepareRenameResult
+	into(t, s.reply(2)["result"], &r)
+	if r.Placeholder != "total" || r.Range.Start != (position{1, 6}) || r.Range.End != (position{1, 11}) {
+		t.Errorf("prepareRename = %+v", r)
+	}
+	if _, ok := s.reply(3)["error"]; !ok {
+		t.Errorf("a builtin can be renamed: %s", s.reply(3)["result"])
+	}
+}
+
+func TestRenameWithoutPrepareSupportIsPlain(t *testing.T) {
+	s := run(t, msg("initialize", 1, map[string]any{}), msg("exit", nil, nil))
+	var caps struct {
+		Capabilities struct {
+			RenameProvider json.RawMessage `json:"renameProvider"`
+		} `json:"capabilities"`
+	}
+	into(t, s.reply(1)["result"], &caps)
+	if got := string(caps.Capabilities.RenameProvider); got != "true" {
+		t.Errorf("renameProvider = %s, want true", got)
+	}
+}
+
+func TestRenameNamesTheVersion(t *testing.T) {
+	text := "x = 1\nprint(x)\n"
+	s := run(t,
+		msg("initialize", 1, map[string]any{"capabilities": map[string]any{
+			"workspace": map[string]any{"workspaceEdit": map[string]any{"documentChanges": true}},
+		}}),
+		open(uri, text),
+		msg("textDocument/rename", 2, map[string]any{
+			"textDocument": map[string]any{"uri": uri},
+			"position":     map[string]any{"line": 0, "character": 0},
+			"newName":      "y",
+		}),
+		msg("exit", nil, nil),
+	)
+	var edit workspaceEdit
+	into(t, s.reply(2)["result"], &edit)
+	if len(edit.DocumentChanges) != 1 || edit.DocumentChanges[0].TextDocument.Version != 1 || len(edit.DocumentChanges[0].Edits) != 2 {
+		t.Errorf("edit = %+v", edit)
+	}
+}

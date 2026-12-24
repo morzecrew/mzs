@@ -653,14 +653,14 @@ func (p *parser) parseExport() ast.Stmt {
 			p.errorAt(kw.Pos, "'export' needs a name: write `export fn f(…) { … }` or `export f = fn(…) { … }`")
 			return st
 		}
-		st.Names, st.Decl, st.Stop = []string{fd.Name}, fd, fd.End()
+		st.Names, st.NamePos, st.Decl, st.Stop = []string{fd.Name}, []token.Pos{fd.NamePos}, fd, fd.End()
 		return st
 
 	case p.recordAhead():
 		// A record is a shape a module hands out (§7.8, §12.8): the importer calls the
 		// constructor and matches on it exactly as the module does.
 		rd := p.parseRecord()
-		st.Names, st.Decl, st.Stop = []string{rd.Name}, rd, rd.End()
+		st.Names, st.NamePos, st.Decl, st.Stop = []string{rd.Name}, []token.Pos{rd.NamePos}, rd, rd.End()
 		return st
 
 	case p.kind() == token.IDENT:
@@ -669,11 +669,11 @@ func (p *parser) parseExport() ast.Stmt {
 		// `export x` exports one that already exists.
 		if p.peekKind(1) != token.ASSIGN && p.peekKind(1) != token.DECLARE {
 			p.advance()
-			st.Names, st.Stop = []string{name.Value}, name.End
+			st.Names, st.NamePos, st.Stop = []string{name.Value}, []token.Pos{name.Pos}, name.End
 			return st
 		}
 		inner := p.parseBareStmt()
-		st.Names, st.Decl, st.Stop = []string{name.Value}, inner, inner.End()
+		st.Names, st.NamePos, st.Decl, st.Stop = []string{name.Value}, []token.Pos{name.Pos}, inner, inner.End()
 		return st
 	}
 
@@ -1056,7 +1056,7 @@ func (p *parser) parseTry() ast.Expr {
 	inHeader := false
 	n.X = p.tryClause("try", &inHeader)
 	if p.accept(token.KW_ELSE) {
-		n.Var = p.tryBinder()
+		n.Var, n.VarPos = p.tryBinder()
 		n.Fallback = p.tryClause("try else", &inHeader)
 	}
 	if p.kind() == token.KW_ENSURE {
@@ -1110,22 +1110,22 @@ func (p *parser) headerBrace(reported *bool) {
 // and letting it answer both would make `else (e) {code: 1}` an undefined variable while
 // `else (e) { code(1) }` binds. The binder rule stays one token wide and free of the
 // lookahead, as §3.11 asks of everything that reads a brace.
-func (p *parser) tryBinder() string {
+func (p *parser) tryBinder() (string, token.Pos) {
 	if p.kind() != token.LPAREN || p.peekKind(1) != token.IDENT || p.peekKind(2) != token.RPAREN {
-		return ""
+		return "", token.Pos{}
 	}
 	arrow := p.peekKind(3) == token.ARROW
 	if !arrow && p.peekKind(3) != token.LBRACE {
-		return ""
+		return "", token.Pos{}
 	}
-	name := p.peek(1).Value
+	name := p.peek(1)
 	p.advance() // (
 	p.advance() // the name
 	p.advance() // )
 	if arrow {
 		p.advance()
 	}
-	return name
+	return name.Value, name.Pos
 }
 
 // tryStop is the end of the whole form, which is the end of its last clause. The body is
@@ -2443,9 +2443,17 @@ func (p *parser) matchDict(pat *ast.DictPattern) *ast.DictPattern {
 func (p *parser) parseFor() ast.Expr {
 	kw := p.advance().Pos
 	node := &ast.ForExpr{Kw: kw}
+	node.KeyPos = p.cur().Pos
 	node.KeyVar, node.KeyPat = p.parseForTarget("a loop variable")
+	if node.KeyVar == "" {
+		node.KeyPos = token.Pos{}
+	}
 	if p.accept(token.COMMA) {
+		node.ValPos = p.cur().Pos
 		node.ValVar, node.ValPat = p.parseForTarget("a second loop variable")
+		if node.ValVar == "" {
+			node.ValPos = token.Pos{}
+		}
 	}
 	p.expect(token.KW_IN, "for loop")
 	node.Iter = p.parseHeaderExpr()

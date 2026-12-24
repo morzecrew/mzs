@@ -4835,9 +4835,21 @@ else" (I1) cannot buy a client for that.
 | `textDocument/documentSymbol` | the outline: what the file declares, in source order |
 | `textDocument/codeAction` | a `quickfix` for each diagnostic in the range that carries a fix-it (§17), its edits checked against the text first. A client that applies versioned edits gets them as `documentChanges` naming the document's version, so it refuses a fix the text has since moved past |
 | `textDocument/signatureHelp` | the parameters of the call the cursor is inside, with the active one marked by position or by `name =`: a builtin's, a method's or a module member's from the §12 table, and a `fn` or `record` of the file or of an `include … from` module with the first line of its doc comment (§3.2). A `.` call of a script function passes the receiver as the first parameter (§4.3) |
+| `textDocument/references` | every occurrence of the binding the name under the cursor reaches, by the compiler's scopes (§8.2): the names, the `.name` calls that reach it (§4.3), and the named arguments of a call whose callee is a `fn` or `record` the file declares (§8.7) |
+| `textDocument/rename` | the same occurrences, renamed, once the renamed text has been compiled and every name in it reaches what it reached before; otherwise an error naming the occurrence that would change. `prepareRename` is offered to a client that supports it |
 
 Changes are synchronised incrementally: after opening a file the client sends the edited
 spans, which the server applies in order.
+
+References and rename ask the compiler which binding each name reaches, so they follow §8.2
+exactly. Two things are added because the run time, not the compile pass, settles them: an
+assignment in a function body that creates a local only because the name is bound after the
+function is joined to that later binding, since the body runs later and writes it (§8.2); and
+a named argument names a parameter of its callee. A rename is refused for a name it cannot
+follow to every use: a built-in module's name, a record field, the implicit `it`, an exported
+name or a parameter of an exported `fn`, a `.name` that is a method or field as well as a
+binding in scope, and a parameter of a function some call may reach indirectly while passing
+that name. A file with errors is not renamed in.
 
 Two decisions worth stating. **Every capability is installed while checking** — `include
 time` is not an error in an editor, because which flags the program will be run with is not

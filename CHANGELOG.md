@@ -28,6 +28,34 @@ everything since.
 
 Nothing yet.
 
+## 0.5.0 — 2026-12-24
+
+### Added
+
+- **Find references and rename in the editor** (RFC 0019, part 5). `mzs lsp` answers
+  `textDocument/references`, `textDocument/rename` and, for a client that supports it,
+  `textDocument/prepareRename`. Both follow the compiler's scopes rather than the spelling:
+  in `x = 1; fn f(x) { x }` the parameter and the file's `x` are different names, and
+  renaming one leaves the other alone. A rename also changes:
+  - a `.name` call of a `fn` the file declares: `3.double` when `double` is renamed;
+  - a named argument of a call to a `fn` the file declares: `area(3, h = 5)`;
+  - the key of a `{name}` pattern, which becomes `{name: new}`;
+  - a function body's assignment to a name the surrounding code binds after the
+    function, which the body writes when it runs (SPEC §8.2).
+
+  Every rename is checked by compiling the renamed text: if any name in it would reach a
+  different binding, a builtin it did not reach before, or nothing, the rename is refused
+  with the line where that happens. It also refuses what it cannot follow to every use:
+  - a built-in module's name;
+  - a record field;
+  - the implicit `it`;
+  - an exported name or a parameter of an exported `fn`;
+  - a `.name` that may be a method as well as the binding;
+  - a parameter that some call may reach without naming the function;
+  - anything in a file with errors.
+
+  SPEC §15.3 and `docs/cli/tools.md` describe both.
+
 ## 0.4.0 — 2026-12-24
 
 ### Added

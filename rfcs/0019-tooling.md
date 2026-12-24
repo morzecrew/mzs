@@ -1,6 +1,6 @@
 # RFC 0019 — Tooling: lint, doc comments, coverage, profile, and the rest of the LSP
 
-**Status:** Draft (partially landed): §1 (#37), §2 (#38), §3 (#39), §4 (#40), §5 code actions, signature help and incremental sync (#43) · **Area:** tools · **Depends on:** 0009 (frames carry files) · **Audit:** T1–T4
+**Status:** Draft (partially landed): §1 (#37), §2 (#38), §3 (#39), §4 (#40), §5 code actions, signature help and incremental sync (#43), references and rename (#44) · **Area:** tools · **Depends on:** 0009 (frames carry files) · **Audit:** T1–T4
 
 ## Summary
 
@@ -314,8 +314,8 @@ Decisions:
 
 Three of §5's six items landed in `mzs/errors.go`, `mzs/interp.go`, `internal/parser`
 and `cmd/mzs/lsp`, with SPEC §15.3 and §17, `docs/cli/tools.md` and
-`docs/embedding/errors.md`. Still to come in part 5b: `textDocument/references`,
-`textDocument/rename` and `workspace/didChangeWatchedFiles`. Decisions:
+`docs/embedding/errors.md`. `textDocument/references` and `textDocument/rename` followed in part 5b;
+`workspace/didChangeWatchedFiles` is part 5c. Decisions:
 
 * **Fix-its are part of the diagnostic, not a table in the server.**
   * `Error.Fix` and `Warning.Fix` carry a title and edits. Each edit is a line, a rune
@@ -366,3 +366,43 @@ and `cmd/mzs/lsp`, with SPEC §15.3 and §17, `docs/cli/tools.md` and
   the whole text, as the protocol allows.
 * **Open question, answered for now:** `mzs fmt --fix` does not land here. The fixes now
   exist as data, so it is a small follow-up if bulk application is wanted.
+
+
+### Part 5b: references and rename (#44)
+
+`textDocument/references`, `textDocument/rename` and `textDocument/prepareRename` landed in
+`cmd/mzs/lsp`, with a recorder in the compile pass (`internal/resolve`), SPEC §15.3 and
+`docs/cli/tools.md`. Decisions:
+
+* **The compiler answers which binding a name reaches.** The compile pass already resolves
+  every name scope by scope (§6.3, §8.2); with a recorder attached it writes each binding
+  and each occurrence down. The server reaches it through `internal/resolve`, so the Go API
+  gains nothing, and a normal compile pays one nil check per binding. A second resolver in
+  the server would have been a copy of §8.2 that drifts.
+* **What the run time decides is added on top, conservatively.**
+  - A function body's `x = 1` is a local at compile time when nothing outside has an x yet,
+    but the body runs later and then writes a binding made after it (§8.2). Such a local is
+    joined to the later bindings of its name in the enclosing scopes.
+  - A named argument names a parameter of its callee (§8.7), known only where the callee is
+    a `fn` or `record` the file declares.
+* **A rename is proved, not trusted.** The renamed text is compiled and every occurrence,
+  in source order, must reach the binding it reached before, or the same builtin, with the
+  same kind of use. That one check covers capture by a shadow, by a builtin, by an `it`, and
+  a method call that would start trying the new name (§8.7). The message names the line.
+* **What cannot be followed is refused, never guessed.**
+  - A record field is read through values (`m.amount`), and the server has no types.
+  - A built-in module's name is not the program's to choose.
+  - The implicit `it` has no spelling to change.
+  - A `.name` that is a method or field as well as a binding in scope reaches one or the
+    other depending on the value.
+  - A parameter may be passed by name through a call the server cannot tie to its function.
+  - An exported name, and a parameter of an exported `fn`, is used by files this one does
+    not list.
+* **`$name` is never a local.** In code and in strings it is the host global (D7), so it is
+  not renamed with a local of the same spelling.
+
+Still to come, in part 5c: the workspace. References and rename of an exported name across
+the files that include it, `workspace/didChangeWatchedFiles`, and diagnostics that read an
+included module (`Options.CompileIncludes`, RFC 0003), which is what makes a module edited
+on disk worth refreshing its includers for. Today the server never reads an included file
+for diagnostics, so a watched-file change would have nothing to refresh.
