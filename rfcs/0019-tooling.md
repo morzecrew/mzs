@@ -384,10 +384,13 @@ and `cmd/mzs/lsp`, with SPEC §15.3 and §17, `docs/cli/tools.md` and
     local at compile time when nothing outside has an x yet, but writes a binding made
     after the function if the body runs once that binding exists; its `defined(x)` finds
     one then; its `len(xs)` calls one that holds a function. Each occurrence records its
-    scope, and is joined, conservatively, to the later bindings of its name in the scopes
-    enclosing the function. Until then, a builtin, a host function or, for `first(xs)`, a
-    stdlib method row may answer such a name: if one does, the group is not renamed, and
-    no group is renamed to a name one would answer there.
+    scope. Unless it reaches a local of the function other than an assignment, a `fn` or a
+    `record` (a parameter, a `:=`, a loop, arm or rescue name, the implicit `it`), it is
+    joined, conservatively, to the later bindings of its name in the scopes enclosing the
+    function. Until then, a builtin, a host function or, for `first(xs)`, a stdlib method
+    row may answer such a name: if one does, the group is not renamed, and no group is
+    renamed to a name one would answer there. Host functions an embedding program
+    registers are unknown to the server, so this cannot cover them.
   - A named argument names a parameter of its callee (§8.7), known only where the callee is
     a `fn` or `record` the file declares and never writes again, and reached by name or by a
     `.name` that surely calls it.

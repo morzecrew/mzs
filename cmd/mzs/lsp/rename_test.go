@@ -240,6 +240,7 @@ func TestRenameRefusesWhatWouldChangeTheProgram(t *testing.T) {
 		{"a builtin a function body calls would become the binding", "fn f(xs) { len(xs) }\nsize = fn(xs) { 0 }\nprint(f([1]))\n", "size", 0, "len", "refers to"},
 		{"a builtin a function body may call before the binding exists", "fn f() { len([1, 2]) }\nprint(f())\nlen = fn(xs) { 0 }\n", "len", 1, "total", "builtin 'len' answers it"},
 		{"a function body's free name would become a builtin's", "fn f() { defined(x) }\nprint(f())\nx = 1\n", "x", 1, "sum", "builtin 'sum' would answer it"},
+		{"a field an included script's record may have", "include lib from \"./lib.mzs\"\nfn len(p) { 99 }\np = lib.Page(7)\nprint(p.len)\n", "len", 0, "first", "rename cannot tell which"},
 		{"a method row a function body's prefix call may reach before the binding exists", "fn f() { first([1, 2]) }\nprint(f())\nfirst = fn(xs) { 0 }\n", "first", 1, "last", "builtin 'first' answers it"},
 		{"a builtin a function body's .name call may reach before the binding exists", "fn f() { (1).band(2) }\nprint(f())\nband = fn(x, y) { 0 }\n", "band", 1, "mask", "builtin 'band' answers it"},
 		{"a field would be read in place of the fn", "record P(total)\nfn count(p) { 42 }\nprint(P(1).count)\n", "count", 0, "total", "a record field is named 'total'"},

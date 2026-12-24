@@ -593,7 +593,21 @@ func (n *names) surelyFunctionNow(b *resolve.Binding) bool {
 			return false
 		}
 	}
-	return !n.fieldNamed(b.Name)
+	return !n.fieldNamed(b.Name) && !n.includesScript()
+}
+
+// includesScript reports whether the file includes another script. A record that script
+// exports may have a field of any name, which a `.name` reads in place of a function on
+// that record's values (§4.3), and the server does not read the script to know.
+func (n *names) includesScript() bool {
+	found := false
+	ast.Walk(n.tree, func(x ast.Node) bool {
+		if in, ok := x.(*ast.IncludeDecl); ok && in.HasPath {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 // fieldNamed reports whether a record the file declares has a field of this name, which a

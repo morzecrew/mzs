@@ -4848,12 +4848,14 @@ code makes after the function may answer it, if the body runs once that binding 
 body's `x = 1` then writes it, its `defined(x)` finds it, its `len(xs)` calls it if it holds
 a function. Such a name is joined to that later binding, conservatively, since it may reach
 it. A name there that a builtin, a host function or a stdlib method row (`first(xs)`)
-answers until then is not renamed, nor renamed to. And a named argument names a parameter
+answers until then is not renamed, nor renamed to; a host function only an embedding
+program registers is beyond what the server can see. And a named argument names a parameter
 of its callee, where the
 callee is a `fn` or `record` of the file that nothing writes again. A rename is refused for
 a name it cannot follow to every use: a built-in module's name, a record field, the implicit
 `it`, an exported name or a parameter of an exported function, a `.name` that is a method or
-field as well as a binding in scope, a parameter passed with `**`, and a parameter of a
+field as well as a binding in scope (in a file that includes another script, whose records
+may have any field, every `.name` that is a method and a binding), a parameter passed with `**`, and a parameter of a
 function some call may reach indirectly while passing that name. It is refused too when it
 would join two names the run time keeps apart, or part two it joins, and when a name called
 as `.name` would take the name of a record field, which that record's values read first. A file with errors is
