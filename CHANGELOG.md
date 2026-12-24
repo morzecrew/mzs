@@ -56,9 +56,10 @@ Nothing yet.
 - **Incremental sync.** The editor sends only the edited spans of a document, not the
   whole text on every keystroke. If a change cannot be read, or leaves out what the
   protocol requires, the server stops answering for that document and clears its
-  diagnostics until the editor next sends the whole text, rather than applying later
-  edits to the wrong text. A message that does not parse at all might have been a change
-  to any document, so it does the same for every open one.
+  diagnostics until the editor next sends the whole text, in a change or a save (the
+  server asks for the text on every save), rather than applying later edits to the
+  wrong text. A message that does not parse at all, or names no method and carries no
+  id, might have been a change to any document, so it does the same for every open one.
 
 ## 0.3.0 — 2026-12-23
 

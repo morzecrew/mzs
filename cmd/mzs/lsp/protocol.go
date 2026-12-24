@@ -171,9 +171,15 @@ type serverCapabilities struct {
 }
 
 type textDocumentSyncOptions struct {
-	OpenClose bool `json:"openClose"`
-	Change    int  `json:"change"` // 2 = only the edited spans on each change
-	Save      bool `json:"save"`
+	OpenClose bool        `json:"openClose"`
+	Change    int         `json:"change"` // 2 = only the edited spans on each change
+	Save      saveOptions `json:"save"`
+}
+
+// saveOptions asks for the text on every save, so that a document whose changes the
+// server lost can be brought back by a save as well as by a whole-text change.
+type saveOptions struct {
+	IncludeText bool `json:"includeText"`
 }
 
 type codeActionOptions struct {

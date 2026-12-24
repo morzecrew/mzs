@@ -99,8 +99,7 @@ func (s *server) handle(req *request) error {
 				TextDocumentSync: textDocumentSyncOptions{
 					OpenClose: true,
 					Change:    2, // only the edited spans
-
-					Save: true,
+					Save:      saveOptions{IncludeText: true},
 				},
 				HoverProvider:              true,
 				DefinitionProvider:         true,
@@ -305,6 +304,14 @@ func (s *server) handle(req *request) error {
 	}
 
 	if len(req.ID) == 0 {
+		if req.Method == "" {
+			// No method and no id is no message at all: neither a request, a
+			// notification nor a reply. What it was meant to be cannot be told, so
+			// it is taken, like a payload that does not parse, as a change that
+			// might have been to any open document.
+			s.lose(nil)
+			return nil
+		}
 		// An unknown *notification* is ignored: the protocol is full of them and a
 		// server is not obliged to know one it did not ask for.
 		return nil

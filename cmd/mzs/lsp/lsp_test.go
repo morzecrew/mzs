@@ -137,6 +137,11 @@ func TestInitializeAdvertisesWhatIsImplemented(t *testing.T) {
 	if c.TextDocumentSync.Change != 2 {
 		t.Errorf("sync kind = %d, want 2 (incremental)", c.TextDocumentSync.Change)
 	}
+	// The text on save is how an editor that only ever sends edits can bring back a
+	// document whose changes the server lost.
+	if !c.TextDocumentSync.Save.IncludeText {
+		t.Errorf("save = %+v, want the text included", c.TextDocumentSync.Save)
+	}
 	if !reflect.DeepEqual(c.CodeActionProvider.CodeActionKinds, []string{"quickfix"}) {
 		t.Errorf("code actions = %+v", c.CodeActionProvider)
 	}
@@ -1019,6 +1024,19 @@ func TestAMalformedChangeLosesTheDocuments(t *testing.T) {
 	send(at("textDocument/hover", uri, 3, 0, 0))
 	send(change(4, map[string]any{"text": "x = 1\n"}))
 	send(at("textDocument/hover", uri, 4, 0, 0))
+	// It parses, but with no method and no id it is no message: lost again.
+	raw(`{"jsonrpc":"2.0","params":{"textDocument":{"uri":"` + uri + `","version":5},"contentChanges":[]}}`)
+	send(change(6, map[string]any{
+		"range": map[string]any{"start": map[string]any{"line": 1, "character": 0}, "end": map[string]any{"line": 1, "character": 0}},
+		"text":  "y = 2\n",
+	}))
+	send(at("textDocument/hover", uri, 6, 0, 0))
+	// A save with text brings it back, as the server asks for text on every save.
+	send(msg("textDocument/didSave", nil, map[string]any{"textDocument": map[string]any{"uri": uri}, "text": "x = 1\n"}))
+	send(at("textDocument/hover", uri, 7, 0, 0))
+	// An unknown notification that names a method is ignored, not taken as a change.
+	send(msg("$/unknownNotification", nil, map[string]any{}))
+	send(at("textDocument/hover", uri, 8, 0, 0))
 	send(msg("exit", nil, nil))
 
 	var out bytes.Buffer
@@ -1026,7 +1044,7 @@ func TestAMalformedChangeLosesTheDocuments(t *testing.T) {
 		t.Fatalf("Serve: %v", err)
 	}
 	s := &session{t: t, out: frames(t, out.Bytes())}
-	for id, wantNull := range map[float64]bool{2: true, 5: false, 3: true, 4: false} {
+	for id, wantNull := range map[float64]bool{2: true, 5: false, 3: true, 4: false, 6: true, 7: false, 8: false} {
 		if got := string(s.reply(id)["result"]) == "null"; got != wantNull {
 			t.Errorf("hover %v: null = %v, want %v", id, got, wantNull)
 		}
