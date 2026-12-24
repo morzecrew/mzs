@@ -1091,9 +1091,10 @@ func TestASaveAfterALostChangeLeavesTheVersionUnknown(t *testing.T) {
 	}
 }
 
-// A didChange that decodes but leaves out what the protocol requires — the version,
-// the list of changes, or a change's text — is not taken as "no edit": the document is
-// lost until the editor sends the whole text, as for one that does not decode.
+// A didChange that decodes but leaves out what the protocol requires — the URI, the
+// version, the list of changes, or a change's text — is not taken as "no edit": the
+// document is lost until the editor sends the whole text, as for one that does not
+// decode. With no URI, every open document is.
 func TestAnIncompleteChangeLosesTheDocument(t *testing.T) {
 	edit := map[string]any{
 		"range": map[string]any{"start": map[string]any{"line": 1, "character": 0}, "end": map[string]any{"line": 1, "character": 0}},
@@ -1101,6 +1102,7 @@ func TestAnIncompleteChangeLosesTheDocument(t *testing.T) {
 	}
 	for name, params := range map[string]map[string]any{
 		"no version":        {"textDocument": map[string]any{"uri": uri}, "contentChanges": []any{edit}},
+		"no uri":            {"textDocument": map[string]any{"version": 2}, "contentChanges": []any{edit}},
 		"no contentChanges": {"textDocument": map[string]any{"uri": uri, "version": 2}},
 		"null changes":      {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": nil},
 		"a change with no text": {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{

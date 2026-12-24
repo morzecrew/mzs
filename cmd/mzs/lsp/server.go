@@ -375,13 +375,16 @@ func (s *server) current(uri string) *document {
 }
 
 // checkChange rejects a didChange that decodes but lacks what the protocol requires:
-// the document's version, the list of changes, and the text of each change. Read with
-// Go's zero values, such a message would apply no edit, or an empty one, and still
-// adopt its version, leaving the server's text behind the editor's without a sign.
+// the document's URI and version, the list of changes, and the text of each change.
+// Read with Go's zero values, such a message would apply no edit, or an empty one, to
+// the wrong document or under a made-up version, leaving the server's text behind the
+// editor's without a sign. Without a URI, lose cannot tell which document it was, so
+// every open one is marked.
 func checkChange(raw json.RawMessage) error {
 	var p struct {
 		TextDocument struct {
-			Version *int `json:"version"`
+			URI     string `json:"uri"`
+			Version *int   `json:"version"`
 		} `json:"textDocument"`
 		Changes *[]struct {
 			Text *string `json:"text"`
@@ -389,6 +392,9 @@ func checkChange(raw json.RawMessage) error {
 	}
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return err
+	}
+	if p.TextDocument.URI == "" {
+		return errors.New("didChange without a document URI")
 	}
 	if p.TextDocument.Version == nil {
 		return errors.New("didChange without a document version")
