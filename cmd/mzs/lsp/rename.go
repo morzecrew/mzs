@@ -52,7 +52,7 @@ type names struct {
 	held map[*resolve.Binding]bool // the representatives of groups that hold a binding
 	// named lists each named argument by the parameter it reaches, where its call's
 	// callee is a `fn` or `record` of the file that nothing writes again; indirect holds
-	// the others. strays lists, by each parameter of a callee the server tied a call
+	// those of the other calls. strays lists, by each parameter of a callee the server tied a call
 	// to, that call's named arguments that name none of its parameters: a rename of the
 	// parameter to such a name would give it the argument. spreads and indirectSpreads
 	// are the `**d` arguments, whose keys a rename cannot change.
@@ -330,10 +330,14 @@ func (n *names) namedArgs() {
 					}
 				}
 			}
-			if !matched {
+			switch {
+			case !ok:
 				n.indirect = append(n.indirect, a)
+			case !matched:
+				// A tied call reaches only its callee, so a name none of its parameters
+				// has can matter to no other function.
 				for _, p := range ps {
-					if b := params[p.NamePos]; ok && b != nil {
+					if b := params[p.NamePos]; b != nil {
 						n.strays[b] = append(n.strays[b], a)
 					}
 				}
