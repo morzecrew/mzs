@@ -663,7 +663,9 @@ func (n *names) surelyFunctionNow(b *resolve.Binding) bool {
 			return false
 		}
 	}
-	return !n.fieldNamed(b.Name) && !n.includesScript()
+	// A file that exports names is as blind as one that includes a script: a file that
+	// includes it may pass in a record of its own.
+	return !n.fieldNamed(b.Name) && !n.includesScript() && len(n.exported()) == 0
 }
 
 // includesScript reports whether the file includes another script. A record that script

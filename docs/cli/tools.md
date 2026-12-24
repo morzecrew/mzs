@@ -258,9 +258,9 @@ cannot follow everywhere:
   name: that argument names none of the function's parameters now, or reaches another
   function through a call the server cannot tie, and could name the renamed one after;
 - a `.name` that may be the method or field of that name or may call the binding,
-  depending on the value; in a file that includes another script, whose records the
-  server does not read, that is every `.name` that is also a method, and every `?.name`,
-  which reads the receiver's own field first;
+  depending on the value; in a file that includes another script or exports names,
+  where records the server does not read may reach it, that is every `.name` that is
+  also a method, and every `?.name`, which reads the receiver's own field first;
 - a parameter passed by name, or with `**`, in a call that may reach its function without
   naming it: through a value, or after a later assignment gives the function's name to
   another function. While the file exports anything, a function used as a value counts as
