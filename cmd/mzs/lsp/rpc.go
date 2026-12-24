@@ -14,7 +14,6 @@ package lsp
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -123,10 +122,6 @@ func (c *conn) read() (*request, error) {
 		// the caller answer with a parse error and keep the editor's server alive, which
 		// a `return nil, err` would not — a server that exits on one malformed message
 		// takes the diagnostics down with it until the editor is restarted.
-		if mayBeChange(buf) {
-			// It may have been a document change, which nothing else will repeat.
-			return nil, fmt.Errorf("%w (%w): %v", errBadPayload, errLostChange, err)
-		}
 		return nil, fmt.Errorf("%w: %v", errBadPayload, err)
 	}
 	return &req, nil
@@ -134,47 +129,6 @@ func (c *conn) read() (*request, error) {
 
 // errBadPayload is a frame whose bytes arrived intact and whose JSON did not.
 var errBadPayload = errors.New("malformed JSON-RPC payload")
-
-// errLostChange marks a bad payload that may have been a document change, whose
-// document the server can no longer name.
-var errLostChange = errors.New("possibly a document change")
-
-// mayBeChange reports whether a payload that did not decode could have been a
-// didChange. It reads the payload's top-level members as far as they decode, and
-// clears the payload only if a method was read and none was didChange. A method
-// spelled with escapes is decoded like any other string, and a payload that breaks
-// before its method, or that is not an object, may have been a change.
-func mayBeChange(buf []byte) bool {
-	dec := json.NewDecoder(bytes.NewReader(buf))
-	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-		return true
-	}
-	sawMethod := false
-	for {
-		key, err := dec.Token()
-		if err != nil {
-			return !sawMethod
-		}
-		k, ok := key.(string)
-		if !ok {
-			return !sawMethod // the closing brace, or something that is not a key
-		}
-		// Decoding into request matches member names without regard to case.
-		if !strings.EqualFold(k, "method") {
-			var skip json.RawMessage
-			if dec.Decode(&skip) != nil {
-				return !sawMethod
-			}
-			continue
-		}
-		v, err := dec.Token()
-		m, isString := v.(string)
-		if err != nil || !isString || m == "textDocument/didChange" {
-			return true
-		}
-		sawMethod = true
-	}
-}
 
 func (c *conn) write(msg any) error {
 	b, err := json.Marshal(msg)

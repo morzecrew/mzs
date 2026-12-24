@@ -984,9 +984,9 @@ func TestIncludeRootsAndLibraryLayouts(t *testing.T) {
 }
 
 // A frame whose JSON cannot be read may have been a document change, and nothing will
-// repeat it: unless it plainly names another method, every open document is taken as
-// behind the editor until it sends the whole text. A bad frame that names another
-// method leaves them be.
+// repeat it. No part of it can rule that out — a member after the break could name
+// didChange, or an escape could spell it — so every open document is taken as behind
+// the editor until it sends the whole text.
 func TestAMalformedChangeLosesTheDocuments(t *testing.T) {
 	var in bytes.Buffer
 	send := func(v any) {
@@ -1005,9 +1005,12 @@ func TestAMalformedChangeLosesTheDocuments(t *testing.T) {
 	}
 	send(msg("initialize", 1, map[string]any{}))
 	send(open(uri, "x = 1\n"))
-	raw(`{"jsonrpc":"2.0","id":9,"method":"textDocument/hover",,,}`) // not a change: the document stays answerable
+	// It names hover first, but a later member names didChange: the document is lost.
+	raw(`{"method":"textDocument/hover","params":{,},"method":"textDocument/didChange"}`)
 	send(at("textDocument/hover", uri, 2, 0, 0))
-	raw(`{"jsonrpc":"2.0","method":"textDocument/didChange","params":{,,}`)
+	send(change(2, map[string]any{"text": "x = 1\n"}))
+	send(at("textDocument/hover", uri, 5, 0, 0))
+	raw(`{"jsonrpc":"2.0","method":"textDocument/did\u0043hange","params":{,,}`)
 	// An edit away from `x`, so hover would still find it if the edit were applied.
 	send(change(3, map[string]any{
 		"range": map[string]any{"start": map[string]any{"line": 1, "character": 0}, "end": map[string]any{"line": 1, "character": 0}},
@@ -1023,7 +1026,7 @@ func TestAMalformedChangeLosesTheDocuments(t *testing.T) {
 		t.Fatalf("Serve: %v", err)
 	}
 	s := &session{t: t, out: frames(t, out.Bytes())}
-	for id, wantNull := range map[float64]bool{2: false, 3: true, 4: false} {
+	for id, wantNull := range map[float64]bool{2: true, 5: false, 3: true, 4: false} {
 		if got := string(s.reply(id)["result"]) == "null"; got != wantNull {
 			t.Errorf("hover %v: null = %v, want %v", id, got, wantNull)
 		}
@@ -1077,33 +1080,5 @@ func TestASaveAfterALostChangeLeavesTheVersionUnknown(t *testing.T) {
 	}
 	if raw := string(s.reply(3)["result"]); raw == "null" {
 		t.Errorf("hover after the versioned change = null")
-	}
-}
-
-// Which malformed payloads may have carried a document change. Only a payload whose
-// method was read, and was not didChange, is cleared: an escaped spelling is still
-// didChange, and a payload that breaks before its method could be one.
-func TestMayBeChange(t *testing.T) {
-	for _, c := range []struct {
-		payload string
-		want    bool
-	}{
-		{`{"jsonrpc":"2.0","method":"textDocument/didChange","params":{,,}`, true},
-		{`{"jsonrpc":"2.0","method":"textDocument/did\u0043hange","params":{,,}`, true},
-		{`{"jsonrpc":"2.0","Method":"textDocument/didChange",,}`, true},
-		{`{"jsonrpc":"2.0",,,`, true},
-		{`{"jsonrpc":"2.0","params":{"textDocument":{,,}`, true},
-		{`{"jsonrpc":"2.0","method":"textDocument/did`, true},
-		{`{"jsonrpc":"2.0","method":7,,}`, true},
-		{`[{"method":"textDocument/hover"}]`, true},
-		{`not json`, true},
-		{`{"jsonrpc":"2.0","id":1,"method":"textDocument/hover",,}`, false},
-		{`{"jsonrpc":"2.0","id":1,"method":"textDocument/hover","params":{"x":{,}}`, false},
-		{`{"method":"textDocument/hover","method":"textDocument/didChange",,}`, true},
-		{`{"jsonrpc":"2.0","method":"shutdown","id":}`, false},
-	} {
-		if got := mayBeChange([]byte(c.payload)); got != c.want {
-			t.Errorf("mayBeChange(%s) = %v, want %v", c.payload, got, c.want)
-		}
 	}
 }

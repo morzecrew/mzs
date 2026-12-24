@@ -50,9 +50,11 @@ func (s *server) loop() error {
 			// aligned: answer the way JSON-RPC says to — a parse error with a null id —
 			// and go back for the next one. Exiting here would cost the editor every
 			// feature until it restarted the server, over one bad message.
-			if errors.Is(err, errLostChange) {
-				s.lose(nil) // any open document may be behind the editor now
-			}
+			// The message may have been a document change, and nothing will repeat it.
+			// Nothing in a payload that did not parse can rule that out — a member after
+			// the break could name the method — so every open document is taken as
+			// behind the editor until it sends the whole text.
+			s.lose(nil)
 			if werr := s.conn.replyError(nil, codeParseError, "mzs lsp: "+err.Error()); werr != nil {
 				return werr
 			}
