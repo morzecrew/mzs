@@ -4853,7 +4853,8 @@ a name it cannot follow to every use: a built-in module's name, a record field, 
 `it`, an exported name or a parameter of an exported function, a `.name` that is a method or
 field as well as a binding in scope, a parameter passed with `**`, and a parameter of a
 function some call may reach indirectly while passing that name. It is refused too when it
-would join two names the run time keeps apart, or part two it joins. A file with errors is
+would join two names the run time keeps apart, or part two it joins, and when a name called
+as `.name` would take the name of a record field, which that record's values read first. A file with errors is
 not renamed in.
 
 Two decisions worth stating. **Every capability is installed while checking** — `include

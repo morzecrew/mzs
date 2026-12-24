@@ -238,7 +238,8 @@ one leaves the other alone. What rename also changes:
 
 Rename refuses, with the reason, when the result would mean something else: the new name
 is a keyword, another binding or a builtin already answers it where an occurrence stands
-(in a function body, also one bound after the function), or the file has errors. A name in
+(in a function body, also one bound after the function), a record field has it while the
+name is called as `.name` (the field would be read instead), or the file has errors. A name in
 a function body that a builtin answers until a later binding exists is not renamed, nor
 renamed to. It also refuses a name it cannot follow everywhere:
 - a built-in module's name;

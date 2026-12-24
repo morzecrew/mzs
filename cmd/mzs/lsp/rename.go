@@ -593,18 +593,24 @@ func (n *names) surelyFunctionNow(b *resolve.Binding) bool {
 			return false
 		}
 	}
-	fieldNamed := false
+	return !n.fieldNamed(b.Name)
+}
+
+// fieldNamed reports whether a record the file declares has a field of this name, which a
+// `.name` reads in place of a function on that record's values (§4.3).
+func (n *names) fieldNamed(name string) bool {
+	found := false
 	ast.Walk(n.tree, func(x ast.Node) bool {
 		if r, ok := x.(*ast.RecordDecl); ok {
 			for _, f := range r.Fields {
-				if f.Name == b.Name {
-					fieldNamed = true
+				if f.Name == name {
+					found = true
 				}
 			}
 		}
-		return !fieldNamed
+		return !found
 	})
-	return !fieldNamed
+	return found
 }
 
 // escapes reports whether the function whose parameter b is may be called somewhere the
@@ -670,6 +676,13 @@ func rename(d *document, p position, newName string) ([]textEdit, *renameError) 
 	}
 	if newName == b.Name {
 		return []textEdit{}, nil
+	}
+	if n.fieldNamed(newName) {
+		for i, u := range n.uses {
+			if (u.Kind == resolve.Method || u.Kind == resolve.MethodLocal) && n.inGroup(i, b) {
+				return nil, refuse("a record field is named '%s': on that record's values, '.%s' on line %d would read the field instead of calling '%s'", newName, newName, u.Pos.Line, b.Name)
+			}
+		}
 	}
 	var edits []textEdit
 	for _, o := range n.occurrences(b) {

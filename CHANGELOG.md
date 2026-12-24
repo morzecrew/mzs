@@ -58,6 +58,7 @@ Nothing yet.
   - a name in a function body that a builtin answers until a later binding exists, or a
     rename to such a builtin's name;
   - a rename that would join two names the run time keeps apart;
+  - a rename of a name called as `.name` to the name of a record field;
   - anything in a file with errors.
 
   SPEC §15.3 and `docs/cli/tools.md` describe both.
