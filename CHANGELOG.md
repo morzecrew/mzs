@@ -44,9 +44,15 @@ Nothing yet.
   SPEC §17 lists every diagnostic that carries one.
 - **Fix-its for embedders: `Error.Fix` and `Warning.Fix`.** A compile diagnostic like
   those above carries its fix-it as a title and edits. Each edit names a line, a rune
-  column, the exact text it replaces and the new text, so a tool holding a changed copy
-  of the source can tell that a fix no longer applies. A runtime error carries none
+  column, the exact text it replaces and the new text. A fix belongs to the exact text
+  that was compiled: a host whose buffer may have changed since compares it with that
+  text (or its revision) and compiles again when they differ, before applying any edit.
+  The replaced text is only a last check: an insertion replaces nothing, and a replaced
+  word can stand at the same place in changed code. A runtime error carries none
   (SPEC §17, docs/embedding/errors.md).
+  - `Warning` gains a field, so Go code that builds one with an unkeyed literal
+    (`mzs.Warning{code, msg, line, col}`) must name its fields; keyed literals and code that
+    only reads warnings are unaffected.
 - **Signature help in the editor.** While a call is typed, `mzs lsp` shows its parameters
   with the one being typed marked. A `name =` argument marks that parameter.
   - It covers builtins, methods, module members, and the `fn`s and `record`s of the
@@ -57,10 +63,12 @@ Nothing yet.
   whole text on every keystroke. If a change cannot be read, leaves out what the
   protocol requires, or names a range that is negative or ends before it starts, the
   server stops answering for that document and clears its diagnostics until the editor
-  next sends the whole text, in a change or a save (the server asks for the text on
-  every save), rather than applying later edits to the wrong text. A message that does
-  not parse at all, or names no method and carries no id, might have been a change to
-  any document, so it does the same for every open one.
+  next sends the whole text, rather than applying later edits to the wrong text. A
+  change that sends the whole text brings everything back, even after a bad range
+  earlier in the same batch. So does a save, as the server asks for the text on every
+  save; a save names no version, though, so quick fixes stay off until the next change.
+  A message that does not parse at all, or names no method and carries no id, might
+  have been a change to any document, so it does the same for every open one.
 
 ## 0.3.0 — 2026-12-23
 

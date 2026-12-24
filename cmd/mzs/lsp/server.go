@@ -150,8 +150,17 @@ func (s *server) handle(req *request) error {
 			s.put(d)
 		}
 		// Incremental sync: each change is a span of the text as the changes before it
-		// left it, so they apply in order (RFC 0019 §5).
-		for _, c := range p.Changes {
+		// left it, so they apply in order (RFC 0019 §5), from the last that sends the
+		// whole text, which replaces whatever the ones before it did (and is the first
+		// that checkChange looked at).
+		changes := p.Changes
+		for i := len(changes) - 1; i > 0; i-- {
+			if changes[i].Range == nil {
+				changes = changes[i:]
+				break
+			}
+		}
+		for _, c := range changes {
 			d.applyChange(c)
 		}
 		d.version, d.unversioned = p.TextDocument.Version, false
@@ -417,7 +426,18 @@ func checkChange(raw json.RawMessage) error {
 	if p.Changes == nil {
 		return errors.New("didChange without contentChanges")
 	}
-	for i, c := range *p.Changes {
+	changes := *p.Changes
+	// A whole-text change makes the ones before it moot, so only it and those after it
+	// must be sound: a batch that ends by sending the whole text brings the document
+	// back whatever came before.
+	from := 0
+	for i, c := range changes {
+		if c.Range == nil && c.Text != nil {
+			from = i
+		}
+	}
+	for i := from; i < len(changes); i++ {
+		c := changes[i]
 		if c.Text == nil {
 			return fmt.Errorf("didChange: change %d has no text", i)
 		}

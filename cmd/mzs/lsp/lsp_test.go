@@ -1032,8 +1032,9 @@ func TestAMalformedChangeLosesTheDocuments(t *testing.T) {
 	}))
 	send(at("textDocument/hover", uri, 6, 0, 0))
 	// A save with text brings it back, as the server asks for text on every save.
-	send(msg("textDocument/didSave", nil, map[string]any{"textDocument": map[string]any{"uri": uri}, "text": "x = 1\n"}))
+	send(msg("textDocument/didSave", nil, map[string]any{"textDocument": map[string]any{"uri": uri}, "text": "zz = 1\n"}))
 	send(at("textDocument/hover", uri, 7, 0, 0))
+	send(at("textDocument/hover", uri, 9, 1, 0)) // where the ranged edit would have put `y`
 	// An unknown notification that names a method is ignored, not taken as a change.
 	send(msg("$/unknownNotification", nil, map[string]any{}))
 	send(at("textDocument/hover", uri, 8, 0, 0))
@@ -1044,9 +1045,15 @@ func TestAMalformedChangeLosesTheDocuments(t *testing.T) {
 		t.Fatalf("Serve: %v", err)
 	}
 	s := &session{t: t, out: frames(t, out.Bytes())}
-	for id, wantNull := range map[float64]bool{2: true, 5: false, 3: true, 4: false, 6: true, 7: false, 8: false} {
+	for id, wantNull := range map[float64]bool{2: true, 5: false, 3: true, 4: false, 6: true, 7: false, 8: false, 9: true} {
 		if got := string(s.reply(id)["result"]) == "null"; got != wantNull {
 			t.Errorf("hover %v: null = %v, want %v", id, got, wantNull)
+		}
+	}
+	// The save's text, not the one from before the loss or with the lost edit replayed.
+	for _, id := range []float64{7, 8} {
+		if r := hoverRange(t, s, id); r == nil || r.End.Character != 2 {
+			t.Errorf("hover %v = %+v, want the span of `zz`", id, r)
 		}
 	}
 }
@@ -1102,6 +1109,17 @@ func TestASaveAfterALostChangeLeavesTheVersionUnknown(t *testing.T) {
 	if len(after) == 0 {
 		t.Errorf("no quick fix after the versioned change")
 	}
+}
+
+// hoverRange is the range of the hover answering id, or nil when there is none.
+func hoverRange(t *testing.T, s *session, id float64) *rng {
+	t.Helper()
+	var h *hover
+	into(t, s.reply(id)["result"], &h)
+	if h == nil {
+		return nil
+	}
+	return h.Range
 }
 
 // wirePublish is a publishDiagnostics as sent, with Version a pointer so that an
@@ -1179,7 +1197,7 @@ func TestAnIncompleteChangeLosesTheDocument(t *testing.T) {
 				at("textDocument/hover", uri, 2, 0, 0),
 				msg("textDocument/didChange", nil, map[string]any{
 					"textDocument":   map[string]any{"uri": uri, "version": 3},
-					"contentChanges": []any{map[string]any{"text": "x = 1\n"}},
+					"contentChanges": []any{map[string]any{"text": "zz = 1\n"}},
 				}),
 				at("textDocument/hover", uri, 3, 0, 0),
 				msg("exit", nil, nil),
@@ -1187,13 +1205,41 @@ func TestAnIncompleteChangeLosesTheDocument(t *testing.T) {
 			if raw := string(s.reply(2)["result"]); raw != "null" {
 				t.Errorf("hover after the incomplete change = %s, want null", raw)
 			}
-			if raw := string(s.reply(3)["result"]); raw == "null" {
-				t.Errorf("hover after the whole text = null")
+			// The span is the new text's `zz`, not the old `x`.
+			if r := hoverRange(t, s, 3); r == nil || r.End.Character != 2 {
+				t.Errorf("hover after the whole text = %+v, want the span of `zz`", r)
 			}
 		})
 	}
-	// An empty list is a change with no edits, which the protocol allows.
+	// A whole-text change later in the same batch makes an invalid range before it moot.
 	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(uri, "x = 1\n"),
+		msg("textDocument/didChange", nil, map[string]any{
+			"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
+				map[string]any{"range": map[string]any{
+					"start": map[string]any{"line": -1, "character": 0},
+					"end":   map[string]any{"line": 0, "character": 1},
+				}, "text": "y"},
+				map[string]any{"text": "zz = 1\n"},
+				map[string]any{"range": map[string]any{
+					"start": map[string]any{"line": 1, "character": 0},
+					"end":   map[string]any{"line": 1, "character": 0},
+				}, "text": "w = 2\n"},
+			},
+		}),
+		at("textDocument/hover", uri, 2, 0, 0),
+		at("textDocument/hover", uri, 3, 1, 0),
+		msg("exit", nil, nil),
+	)
+	if r := hoverRange(t, s, 2); r == nil || r.End.Character != 2 {
+		t.Errorf("hover after a batch ending in the whole text = %+v, want the span of `zz`", r)
+	}
+	if r := hoverRange(t, s, 3); r == nil || r.End.Character != 1 {
+		t.Errorf("hover on the edit after the whole text = %+v, want the span of `w`", r)
+	}
+	// An empty list is a change with no edits, which the protocol allows.
+	s = run(t,
 		msg("initialize", 1, map[string]any{}),
 		open(uri, "x = 1\n"),
 		msg("textDocument/didChange", nil, map[string]any{
