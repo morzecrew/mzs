@@ -211,7 +211,7 @@ Language Server Protocol on stdin and stdout.
 | outline | what the file declares, in source order |
 | quick fix | the fix-it a diagnostic names, applied: `'def' is not an mzs keyword; use 'fn'` offers "Replace with 'fn'", and `did you mean 'lower'?` offers "Replace with 'lower'" |
 | signature help | while a call is typed, its parameters with the one being typed marked, and the first line of the doc comment of a `fn` written in mzs |
-| find references | every place in the file that names the same binding as the name under the cursor, with its declarations when the editor asks for them |
+| find references | every place in the file that names the same binding as the name under the cursor, with its declarations when the editor asks for them; a `.name` that a method or field may answer instead is listed as a possible reference |
 | rename | those same places, renamed, after checking that the program still means what it meant |
 
 Quick fixes are offered where the change is mechanical:

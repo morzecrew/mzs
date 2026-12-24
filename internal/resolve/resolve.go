@@ -104,7 +104,7 @@ type Use struct {
 	Scope *Scope
 	// Builtin marks an occurrence that reaches no binding but that a builtin or a host
 	// function answers by its name, or, for the callee of a prefix call with a first
-	// argument, a stdlib method row (§12). In a function body, that holds until a binding
+	// argument and for a MethodLocal `.name`, a stdlib method row or a field (§12, §8.7). In a function body, that holds until a binding
 	// of the name made later exists (§8.2, §8.7).
 	Builtin bool
 }

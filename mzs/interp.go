@@ -470,13 +470,16 @@ func (c *compiler) bindAt(name string, pos token.Pos, kind resolve.Kind, use res
 }
 
 // useAt tells the Recorder, if there is one, that the name at pos reaches the nearest
-// binding of name in scope, or none.
+// binding of name in scope, or none. A MethodLocal `.name` with no binding in scope is
+// recorded only because a method, field or imported field has the name, and that answers
+// it until a binding exists (§8.7), so it is marked as answered too.
 func (c *compiler) useAt(name string, pos token.Pos, kind resolve.UseKind, write bool) {
 	if c.rec == nil || name == "" {
 		return
 	}
 	b := c.nearest(name)
-	c.rec.Use(resolve.Use{Pos: pos, Name: name, Kind: kind, B: b, Write: write, Scope: c.scope.rs, Builtin: b == nil && c.hasFunc(name)})
+	answered := kind == resolve.MethodLocal || c.hasFunc(name)
+	c.rec.Use(resolve.Use{Pos: pos, Name: name, Kind: kind, B: b, Write: write, Scope: c.scope.rs, Builtin: b == nil && answered})
 }
 
 // calleeAt is useAt for the name a prefix call calls. With a first argument, a stdlib
