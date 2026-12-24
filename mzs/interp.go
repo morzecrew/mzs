@@ -475,7 +475,8 @@ func (c *compiler) useAt(name string, pos token.Pos, kind resolve.UseKind, write
 	if c.rec == nil || name == "" {
 		return
 	}
-	c.rec.Use(resolve.Use{Pos: pos, Name: name, Kind: kind, B: c.nearest(name), Write: write, Scope: c.scope.rs})
+	b := c.nearest(name)
+	c.rec.Use(resolve.Use{Pos: pos, Name: name, Kind: kind, B: b, Write: write, Scope: c.scope.rs, Builtin: b == nil && c.hasFunc(name)})
 }
 
 // nearest is the binding of name in scope, or nil; only with a Recorder attached.

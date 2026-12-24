@@ -41,8 +41,8 @@ Nothing yet.
   - a named argument of a call to a `fn` the file declares: `area(3, h = 5)`;
   - the key of a `{name}` pattern, which becomes `{name: new}`;
   - a name in a function body that the surrounding code binds after the function, which
-    the body reaches when it runs (SPEC §8.2): its `x = 1` writes it, its `defined(x)`
-    finds it.
+    the body reaches if it runs once that binding exists (SPEC §8.2): its `x = 1` writes
+    it, its `defined(x)` finds it.
 
   Every rename is checked by compiling the renamed text: if any name in it would reach a
   different binding, a builtin it did not reach before, or nothing, the rename is refused
@@ -53,8 +53,10 @@ Nothing yet.
   - an exported name or a parameter of an exported function;
   - a parameter some call passes with `**`;
   - a `.name` that may be a method as well as the binding;
-  - a parameter that some call may reach without naming the function, or whose function's
-    name a later assignment gives another function;
+  - a parameter passed by name, or with `**`, in a call that may reach its function
+    without naming it;
+  - a name in a function body that a builtin answers until a later binding exists, or a
+    rename to such a builtin's name;
   - a rename that would join two names the run time keeps apart;
   - anything in a file with errors.
 

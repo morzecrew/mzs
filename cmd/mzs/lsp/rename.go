@@ -59,6 +59,15 @@ type names struct {
 	spreads         map[*resolve.Binding][]token.Pos
 	indirectSpreads []token.Pos
 	direct          map[token.Pos]bool // the callee positions named arguments were tied at
+	decls           map[*resolve.Binding]fnDecl
+	sure            map[*resolve.Binding]bool // surelyFunction, by group representative
+}
+
+// fnDecl is the parameter list of a `fn` or `record` binding, when calls of its name reach
+// that declaration; ok is false otherwise.
+type fnDecl struct {
+	ps []ast.Param
+	ok bool
 }
 
 // namesOf asks the compile pass about d. It is nil when the text does not parse.
@@ -229,7 +238,7 @@ func (n *names) callee(at token.Pos) ([]ast.Param, bool) {
 		return nil, false
 	}
 	u := n.uses[i]
-	if u.B == nil || !n.stable(u.B) {
+	if u.B == nil || (u.B.Kind != resolve.Fn && u.B.Kind != resolve.Record) {
 		return nil, false
 	}
 	switch u.Kind {
@@ -241,22 +250,37 @@ func (n *names) callee(at token.Pos) ([]ast.Param, bool) {
 	default:
 		return nil, false
 	}
-	var ps []ast.Param
-	found := false
-	ast.Walk(n.tree, func(x ast.Node) bool {
-		switch d := x.(type) {
-		case *ast.FnDecl:
-			if u.B.Kind == resolve.Fn && d.NamePos == u.B.Pos {
-				ps, found = d.Params, true
+	d := n.declOf(u.B)
+	return d.ps, d.ok
+}
+
+// declOf finds b's declaration once per binding: a file with many calls of one `fn`
+// would otherwise walk the tree once per call.
+func (n *names) declOf(b *resolve.Binding) fnDecl {
+	if d, ok := n.decls[b]; ok {
+		return d
+	}
+	var d fnDecl
+	if n.stable(b) {
+		ast.Walk(n.tree, func(x ast.Node) bool {
+			switch x := x.(type) {
+			case *ast.FnDecl:
+				if b.Kind == resolve.Fn && x.NamePos == b.Pos {
+					d = fnDecl{x.Params, true}
+				}
+			case *ast.RecordDecl:
+				if b.Kind == resolve.Record && x.NamePos == b.Pos {
+					d = fnDecl{x.Fields, true}
+				}
 			}
-		case *ast.RecordDecl:
-			if u.B.Kind == resolve.Record && d.NamePos == u.B.Pos {
-				ps, found = d.Fields, true
-			}
-		}
-		return !found
-	})
-	return ps, found
+			return !d.ok
+		})
+	}
+	if n.decls == nil {
+		n.decls = map[*resolve.Binding]fnDecl{}
+	}
+	n.decls[b] = d
+	return d
 }
 
 // namedArgs fills the named-argument tables.
@@ -546,6 +570,19 @@ func (n *names) paramOwner(b *resolve.Binding) string {
 // again, so a `.name` the run time tries it for always reaches it (§4.3) — unless a record
 // field has the name, which comes first on its shape.
 func (n *names) surelyFunction(b *resolve.Binding) bool {
+	rep := n.rep[b]
+	if s, ok := n.sure[rep]; ok {
+		return s
+	}
+	s := n.surelyFunctionNow(b)
+	if n.sure == nil {
+		n.sure = map[*resolve.Binding]bool{}
+	}
+	n.sure[rep] = s
+	return s
+}
+
+func (n *names) surelyFunctionNow(b *resolve.Binding) bool {
 	for o := range n.members(b) {
 		if o.Kind != resolve.Fn {
 			return false
@@ -666,6 +703,14 @@ func validName(s string) *renameError {
 // not reach before, or none, is a rename that changes the program; so are two names the
 // run time kept apart that it would now make one, or the reverse.
 func (n *names) check(b *resolve.Binding, newName string, edits []textEdit) *renameError {
+	// A name in a function body that reaches nothing when compiled is answered, until the
+	// binding it is joined to exists, by a builtin or host function of its spelling:
+	// renaming it would change which, or leave it answered by none.
+	for i, u := range n.uses {
+		if u.B == nil && u.Builtin && n.inGroup(i, b) {
+			return refuse("the '%s' on line %d may run before the binding exists, and the builtin '%s' answers it until then", u.Name, u.Pos.Line, u.Name)
+		}
+	}
 	text := applyEdits(n.d, edits)
 	res := resolveText(n.d.name(), text)
 	if res == nil || res.Errors > 0 {
@@ -674,6 +719,15 @@ func (n *names) check(b *resolve.Binding, newName string, edits []textEdit) *ren
 	after := sortedUses(res.Uses)
 	if len(after) != len(n.uses) {
 		return refuse("renaming '%s' to '%s' would change how the file reads", b.Name, newName)
+	}
+	// Nor may the new name be one a builtin answers there.
+	for i, u := range n.uses {
+		if u.B != nil || !n.inGroup(i, b) {
+			continue
+		}
+		if after[i].Builtin {
+			return refuse("the '%s' on line %d may run before the binding exists, and the builtin '%s' would answer it until then", u.Name, u.Pos.Line, newName)
+		}
 	}
 	m := &names{d: n.d, res: res, uses: after}
 	m.link()

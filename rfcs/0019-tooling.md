@@ -381,10 +381,12 @@ and `cmd/mzs/lsp`, with SPEC §15.3 and §17, `docs/cli/tools.md` and
   the server would have been a copy of §8.2 that drifts.
 * **What the run time decides is added on top, conservatively.**
   - A name in a function body is looked up when the body runs (§8.2). Its `x = 1` is a
-    local at compile time when nothing outside has an x yet, but then writes a binding made
-    after the function; its `defined(x)` finds one; its `len(xs)` calls one that holds a
-    function. Each occurrence records its scope, and is joined to the later bindings of its
-    name in the scopes enclosing the function.
+    local at compile time when nothing outside has an x yet, but writes a binding made
+    after the function if the body runs once that binding exists; its `defined(x)` finds
+    one then; its `len(xs)` calls one that holds a function. Each occurrence records its
+    scope, and is joined, conservatively, to the later bindings of its name in the scopes
+    enclosing the function. A builtin answers such a name until then, so a group holding
+    one is not renamed, and a group is not renamed to a builtin's name.
   - A named argument names a parameter of its callee (§8.7), known only where the callee is
     a `fn` or `record` the file declares and never writes again, and reached by name or by a
     `.name` that surely calls it.

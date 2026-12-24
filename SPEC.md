@@ -4844,9 +4844,10 @@ spans, which the server applies in order.
 References and rename ask the compiler which binding each name reaches, so they follow §8.2
 exactly. Two things are added because the run time, not the compile pass, settles them. A
 name in a function body is looked up when the body runs (§8.2), so a binding the enclosing
-code makes after the function answers it then: the body's `x = 1` writes it, its
-`defined(x)` finds it, its `len(xs)` calls it if it holds a function. Such a name is joined
-to that later binding. And a named argument names a parameter of its callee, where the
+code makes after the function may answer it, if the body runs once that binding exists: the
+body's `x = 1` then writes it, its `defined(x)` finds it, its `len(xs)` calls it if it holds
+a function. Such a name is joined to that later binding, conservatively, since it may reach
+it. A name there that a builtin answers until then is not renamed, nor renamed to. And a named argument names a parameter of its callee, where the
 callee is a `fn` or `record` of the file that nothing writes again. A rename is refused for
 a name it cannot follow to every use: a built-in module's name, a record field, the implicit
 `it`, an exported name or a parameter of an exported function, a `.name` that is a method or

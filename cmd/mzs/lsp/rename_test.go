@@ -238,6 +238,8 @@ func TestRenameRefusesWhatWouldChangeTheProgram(t *testing.T) {
 		{"a parameter of an exported fn value", "export f = fn(w) { w }\n", "w", 0, "v", "exports names"},
 		{"two names the run time kept apart would become one", "fn f() { x = 1 }\ny = 0\nf()\nprint(y)\n", "x", 0, "y", "refers to"},
 		{"a builtin a function body calls would become the binding", "fn f(xs) { len(xs) }\nsize = fn(xs) { 0 }\nprint(f([1]))\n", "size", 0, "len", "refers to"},
+		{"a builtin a function body may call before the binding exists", "fn f() { len([1, 2]) }\nprint(f())\nlen = fn(xs) { 0 }\n", "len", 1, "total", "builtin 'len' answers it"},
+		{"a function body's free name would become a builtin's", "fn f() { defined(x) }\nprint(f())\nx = 1\n", "x", 1, "sum", "builtin 'sum' would answer it"},
 		{"a deferred defined() would start to find the binding", "fn f() { defined(y) }\nx = 1\nprint(f())\n", "x", 0, "y", "refers to"},
 	}
 	for _, tc := range cases {
