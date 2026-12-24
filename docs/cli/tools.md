@@ -252,12 +252,13 @@ cannot follow everywhere:
 - the implicit `it`;
 - a name the file exports, or a parameter of an exported function;
 - a parameter some call passes with `**`, whose keys rename cannot change;
-- a parameter renamed to a name a call of its function already passes by name: that
-  argument names no parameter now, an error when the call runs, and would bind the
-  renamed one;
+- a parameter renamed to a name a call that may reach its function already passes by
+  name: that argument names none of the function's parameters now, or reaches another
+  function through a call the server cannot tie, and could name the renamed one after;
 - a `.name` that may be the method or field of that name or may call the binding,
   depending on the value; in a file that includes another script, whose records the
-  server does not read, that is every `.name` that is also a method;
+  server does not read, that is every `.name` that is also a method, and every `?.name`,
+  which reads the receiver's own field first;
 - a parameter passed by name, or with `**`, in a call that may reach its function without
   naming it: through a value, or after a later assignment gives the function's name to
   another function. While the file exports anything, a function used as a value counts as

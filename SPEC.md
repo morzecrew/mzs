@@ -4855,11 +4855,13 @@ callee is a `fn` or `record` of the file that nothing writes again. A rename is 
 a name it cannot follow to every use: a built-in module's name, a record field, the implicit
 `it`, an exported name or a parameter of an exported function, a `.name` that is a method or
 field as well as a binding in scope (in a file that includes another script, whose records
-may have any field, every `.name` that is a method and a binding), a parameter passed with `**`, and a parameter of a
+may have any field, every `.name` that is a method and a binding, and every `?.name` that is
+a binding: `?.` dispatches at run time, reading the receiver's own field first), a parameter passed with `**`, and a parameter of a
 function some call may reach indirectly while passing that name. It is refused too when it
 would join two names the run time keeps apart, or part two it joins, when a parameter would
-take a name some call that may reach its function already passes by name (an error now, a
-binding after), and when a name called
+take a name some call that may reach its function already passes by name (the argument
+names none of that function's parameters now, or reaches another function through a call
+the server cannot tie, and could name the renamed one after), and when a name called
 as `.name` would take the name of a record field, which that record's values read first. A file with errors is
 not renamed in.
 

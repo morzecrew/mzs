@@ -1777,7 +1777,13 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 	}
 	if (c.known(n.Name) && !c.knownModule(n.Name)) || c.hasFunc(n.Name) {
 		if c.known(n.Name) && !c.knownModule(n.Name) {
-			c.useAt(n.Name, n.NamePos, resolve.Method, false)
+			kind := resolve.Method
+			if n.Safe && !module && c.localCandidate(n.Name) {
+				// `?.` keeps the dispatch for run time (below), where the receiver's own
+				// field is read before the binding, as for MethodLocal.
+				kind = resolve.MethodLocal
+			}
+			c.useAt(n.Name, n.NamePos, kind, false)
 		} else if c.rec != nil {
 			c.rec.Use(resolve.Use{Pos: n.NamePos, Name: n.Name, Kind: resolve.Method, Scope: c.scope.rs, Builtin: c.hasFunc(n.Name)})
 		}

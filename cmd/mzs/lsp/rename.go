@@ -549,24 +549,28 @@ func (n *names) paramRefusal(b *resolve.Binding, exported map[string]bool) *rena
 	return nil
 }
 
-// strayRefusal says why parameter b cannot take newName, if it cannot: a call that may
-// reach its function already passes newName by name, which names no parameter now (an
-// error when the call runs) and would bind b after the rename (§8.7).
+// strayRefusal says why the group of b cannot take newName, if it cannot: a call that
+// may reach the function of one of its parameters already passes newName by name. A
+// call tied to that function names none of its parameters with it now and would name
+// the renamed one after; a call the server cannot tie may reach another function, which
+// the argument would leave for this one (§8.7).
 func (n *names) strayRefusal(b *resolve.Binding, newName string) *renameError {
-	if b.Kind != resolve.Param && b.Kind != resolve.Field {
-		return nil
-	}
-	for _, a := range n.strays[b] {
-		if a.Name == newName {
-			return refuse("the call on line %d passes '%s' by name, which would then bind this parameter instead of naming none", a.NamePos.Line, newName)
+	for o := range n.members(b) {
+		if o.Kind != resolve.Param {
+			continue
 		}
-	}
-	if !n.escapes(b) {
-		return nil
-	}
-	for _, a := range n.indirect {
-		if a.Name == newName {
-			return refuse("the call on line %d passes '%s' by name to a function the server cannot identify, which may be this one", a.NamePos.Line, newName)
+		for _, a := range n.strays[o] {
+			if a.Name == newName {
+				return refuse("the call on line %d passes '%s' by name, which names no parameter of its function now and would name this one after the rename", a.NamePos.Line, newName)
+			}
+		}
+		if !n.escapes(o) {
+			continue
+		}
+		for _, a := range n.indirect {
+			if a.Name == newName {
+				return refuse("the call on line %d passes '%s' by name to a function the server cannot identify, which may be this one", a.NamePos.Line, newName)
+			}
 		}
 	}
 	return nil
