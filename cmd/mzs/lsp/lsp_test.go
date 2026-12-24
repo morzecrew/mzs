@@ -984,8 +984,9 @@ func TestIncludeRootsAndLibraryLayouts(t *testing.T) {
 }
 
 // A frame whose JSON cannot be read may have been a document change, and nothing will
-// repeat it: when it names didChange every open document is taken as behind the editor
-// until it sends the whole text. A bad frame that cannot be a change leaves them be.
+// repeat it: unless it plainly names another method, every open document is taken as
+// behind the editor until it sends the whole text. A bad frame that names another
+// method leaves them be.
 func TestAMalformedChangeLosesTheDocuments(t *testing.T) {
 	var in bytes.Buffer
 	send := func(v any) {
@@ -1004,7 +1005,7 @@ func TestAMalformedChangeLosesTheDocuments(t *testing.T) {
 	}
 	send(msg("initialize", 1, map[string]any{}))
 	send(open(uri, "x = 1\n"))
-	raw(`{"jsonrpc":"2.0",,,`) // cannot be a change: the document stays answerable
+	raw(`{"jsonrpc":"2.0","id":9,"method":"textDocument/hover",,,}`) // not a change: the document stays answerable
 	send(at("textDocument/hover", uri, 2, 0, 0))
 	raw(`{"jsonrpc":"2.0","method":"textDocument/didChange","params":{,,}`)
 	// An edit away from `x`, so hover would still find it if the edit were applied.
@@ -1076,5 +1077,33 @@ func TestASaveAfterALostChangeLeavesTheVersionUnknown(t *testing.T) {
 	}
 	if raw := string(s.reply(3)["result"]); raw == "null" {
 		t.Errorf("hover after the versioned change = null")
+	}
+}
+
+// Which malformed payloads may have carried a document change. Only a payload whose
+// method was read, and was not didChange, is cleared: an escaped spelling is still
+// didChange, and a payload that breaks before its method could be one.
+func TestMayBeChange(t *testing.T) {
+	for _, c := range []struct {
+		payload string
+		want    bool
+	}{
+		{`{"jsonrpc":"2.0","method":"textDocument/didChange","params":{,,}`, true},
+		{`{"jsonrpc":"2.0","method":"textDocument/did\u0043hange","params":{,,}`, true},
+		{`{"jsonrpc":"2.0","Method":"textDocument/didChange",,}`, true},
+		{`{"jsonrpc":"2.0",,,`, true},
+		{`{"jsonrpc":"2.0","params":{"textDocument":{,,}`, true},
+		{`{"jsonrpc":"2.0","method":"textDocument/did`, true},
+		{`{"jsonrpc":"2.0","method":7,,}`, true},
+		{`[{"method":"textDocument/hover"}]`, true},
+		{`not json`, true},
+		{`{"jsonrpc":"2.0","id":1,"method":"textDocument/hover",,}`, false},
+		{`{"jsonrpc":"2.0","id":1,"method":"textDocument/hover","params":{"x":{,}}`, false},
+		{`{"method":"textDocument/hover","method":"textDocument/didChange",,}`, true},
+		{`{"jsonrpc":"2.0","method":"shutdown","id":}`, false},
+	} {
+		if got := mayBeChange([]byte(c.payload)); got != c.want {
+			t.Errorf("mayBeChange(%s) = %v, want %v", c.payload, got, c.want)
+		}
 	}
 }
