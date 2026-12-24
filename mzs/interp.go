@@ -1124,11 +1124,11 @@ func (c *compiler) expr(x ast.Expr) ast.Expr {
 		c.bindAt(n.ValVar, n.ValPos, resolve.Loop, resolve.Name)
 		// A pattern in the header binds fresh names for each item, which is `:=` (RFC
 		// 0002): the loop scope is new, so nothing outside it is written.
-		prev := c.trackTargets
+		prev, prevHeader := c.trackTargets, c.loopHeader
 		c.trackTargets, c.loopHeader = false, true
 		c.targets(n.KeyPat, token.DECLARE)
 		c.targets(n.ValPat, token.DECLARE)
-		c.trackTargets, c.loopHeader = prev, false
+		c.trackTargets, c.loopHeader = prev, prevHeader
 		if n.Body != nil {
 			c.stmtsValued(n.Body.Stmts, false)
 			n.Body.FrameSize = c.scope.size

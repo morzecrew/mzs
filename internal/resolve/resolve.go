@@ -69,8 +69,9 @@ type UseKind int
 
 const (
 	// Name is the name standing on its own: a read, the target of a write, or where a
-	// binding is created. B is nil for a name no binding answers — a builtin, a host
-	// function — and for nothing else, because any other unresolved name is an error.
+	// binding is created. B is nil for a name no binding answers at compile time: a
+	// builtin, a host function, or the name `defined(x)` asks about, which need not
+	// exist; any other unresolved name is an error.
 	Name UseKind = iota
 	// Short is a `{name}` entry of a dict or record pattern: the key and the binding it
 	// creates or writes are spelled once, so renaming the binding must keep the key.
