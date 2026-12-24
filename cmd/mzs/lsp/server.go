@@ -134,7 +134,11 @@ func (s *server) handle(req *request) error {
 
 	case "textDocument/didChange":
 		var p didChangeParams
-		if err := unmarshal(req.Params, &p); err != nil {
+		err := unmarshal(req.Params, &p)
+		if err == nil {
+			err = checkChange(req.Params)
+		}
+		if err != nil {
 			s.lose(req.Params)
 			return s.badParams(req, err)
 		}
@@ -168,7 +172,7 @@ func (s *server) handle(req *request) error {
 			d.setText(*p.Text)
 			// The text is the editor's again, but a save carries no version: the one the
 			// server holds is from before the change it lost. Until a change names the
-			// version, nothing may be answered or published under the stale one.
+			// version, nothing is published or offered as an edit under the stale one.
 			d.unversioned = d.unversioned || wasLost
 		}
 		return s.publish(d)
@@ -254,7 +258,8 @@ func (s *server) handle(req *request) error {
 			return s.badParams(req, err)
 		}
 		d := s.current(p.TextDocument.URI)
-		if d == nil {
+		if d == nil || d.unversioned {
+			// A quick fix names the version it was made for, and this one is not known.
 			return s.conn.reply(req.ID, []codeAction{})
 		}
 		return s.conn.reply(req.ID, codeActions(d, p, s.versionedEdits))
@@ -358,12 +363,43 @@ func (s *server) lose(params json.RawMessage) {
 	}
 }
 
-// current is the document a request is about, or nil when the server has none, has
-// lost track of its text, or does not know its version: an answer computed from the
-// wrong text would be wrong, and a quick fix must name the version it was made for.
+// current is the document a request is about, or nil when the server has none or has
+// lost track of its text: an answer computed from the wrong text would be wrong. A
+// document whose version is unknown still answers; only a quick fix, which names the
+// version it was made for, also needs that.
 func (s *server) current(uri string) *document {
-	if d := s.get(uri); d != nil && !d.lost && !d.unversioned {
+	if d := s.get(uri); d != nil && !d.lost {
 		return d
+	}
+	return nil
+}
+
+// checkChange rejects a didChange that decodes but lacks what the protocol requires:
+// the document's version, the list of changes, and the text of each change. Read with
+// Go's zero values, such a message would apply no edit, or an empty one, and still
+// adopt its version, leaving the server's text behind the editor's without a sign.
+func checkChange(raw json.RawMessage) error {
+	var p struct {
+		TextDocument struct {
+			Version *int `json:"version"`
+		} `json:"textDocument"`
+		Changes *[]struct {
+			Text *string `json:"text"`
+		} `json:"contentChanges"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return err
+	}
+	if p.TextDocument.Version == nil {
+		return errors.New("didChange without a document version")
+	}
+	if p.Changes == nil {
+		return errors.New("didChange without contentChanges")
+	}
+	for i, c := range *p.Changes {
+		if c.Text == nil {
+			return fmt.Errorf("didChange: change %d has no text", i)
+		}
 	}
 	return nil
 }

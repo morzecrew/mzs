@@ -34,7 +34,9 @@ type document struct {
 	// and requests about the document get no answer (server.current).
 	lost bool
 	// unversioned says the text is right but version is not: a didSave brought a lost
-	// document back, and saves carry no version. The next didChange sets it.
+	// document back, and saves carry no version. Requests are answered from the text,
+	// but no quick fix is offered and diagnostics name no version until the next
+	// didChange sets it.
 	unversioned bool
 }
 

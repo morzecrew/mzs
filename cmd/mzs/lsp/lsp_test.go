@@ -1034,10 +1034,11 @@ func TestAMalformedChangeLosesTheDocuments(t *testing.T) {
 }
 
 // A didSave that carries text brings a lost document's text back, but not its version,
-// which the change the server missed would have set. Until the next change names one,
-// requests get no answer and diagnostics are published with no version.
+// which the change the server missed would have set. Requests are answered from the
+// text again, but until the next change names a version no quick fix is offered and
+// diagnostics are published with no version.
 func TestASaveAfterALostChangeLeavesTheVersionUnknown(t *testing.T) {
-	text := "x = nope\n"
+	text := "def f(x) { x }\n" // a fixable diagnostic: `def` is `fn`
 	s := run(t,
 		msg("initialize", 1, map[string]any{}),
 		open(uri, "x = 1\n"),
@@ -1045,7 +1046,8 @@ func TestASaveAfterALostChangeLeavesTheVersionUnknown(t *testing.T) {
 			"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": "not a list",
 		}),
 		msg("textDocument/didSave", nil, map[string]any{"textDocument": map[string]any{"uri": uri}, "text": text}),
-		at("textDocument/hover", uri, 2, 0, 0),
+		at("textDocument/completion", uri, 2, 0, 0),
+		actionsAt(3, uri, 0, 1, 0, 1),
 		msg("textDocument/didChange", nil, map[string]any{
 			"textDocument": map[string]any{"uri": uri, "version": 5},
 			"contentChanges": []any{map[string]any{
@@ -1053,7 +1055,7 @@ func TestASaveAfterALostChangeLeavesTheVersionUnknown(t *testing.T) {
 				"text":  "y = 2\n",
 			}},
 		}),
-		at("textDocument/hover", uri, 3, 0, 0),
+		actionsAt(4, uri, 0, 1, 0, 1),
 		msg("exit", nil, nil),
 	)
 	var pubs []publishDiagnosticsParams
@@ -1065,20 +1067,78 @@ func TestASaveAfterALostChangeLeavesTheVersionUnknown(t *testing.T) {
 			pubs = append(pubs, p)
 		}
 	}
-	// open (v1), lost (cleared), save (unversioned, text has `nope`), change (v5).
+	// open (v1), lost (cleared), save (unversioned, the `def` diagnostic), change (v5).
 	if len(pubs) != 4 {
 		t.Fatalf("%d publishes: %+v", len(pubs), pubs)
 	}
-	if p := pubs[2]; p.Version != 0 || len(p.Diagnostics) != 1 {
-		t.Errorf("after the save = %+v, want no version and the `nope` diagnostic", p)
+	if p := pubs[2]; p.Version != 0 || len(p.Diagnostics) == 0 {
+		t.Errorf("after the save = %+v, want no version and the diagnostic", p)
 	}
-	if p := pubs[3]; p.Version != 5 || len(p.Diagnostics) != 1 {
+	if p := pubs[3]; p.Version != 5 || len(p.Diagnostics) == 0 {
 		t.Errorf("after the change = %+v, want version 5", p)
 	}
-	if raw := string(s.reply(2)["result"]); raw != "null" {
-		t.Errorf("hover with the version unknown = %s", raw)
+	if raw := string(s.reply(2)["result"]); raw == "null" || raw == "[]" {
+		t.Errorf("completion after the save = %s, want an answer from the saved text", raw)
 	}
-	if raw := string(s.reply(3)["result"]); raw == "null" {
-		t.Errorf("hover after the versioned change = null")
+	var before, after []codeAction
+	into(t, s.reply(3)["result"], &before)
+	into(t, s.reply(4)["result"], &after)
+	if len(before) != 0 {
+		t.Errorf("quick fixes with the version unknown = %+v, want none", before)
+	}
+	if len(after) == 0 {
+		t.Errorf("no quick fix after the versioned change")
+	}
+}
+
+// A didChange that decodes but leaves out what the protocol requires — the version,
+// the list of changes, or a change's text — is not taken as "no edit": the document is
+// lost until the editor sends the whole text, as for one that does not decode.
+func TestAnIncompleteChangeLosesTheDocument(t *testing.T) {
+	edit := map[string]any{
+		"range": map[string]any{"start": map[string]any{"line": 1, "character": 0}, "end": map[string]any{"line": 1, "character": 0}},
+		"text":  "y = 2\n",
+	}
+	for name, params := range map[string]map[string]any{
+		"no version":        {"textDocument": map[string]any{"uri": uri}, "contentChanges": []any{edit}},
+		"no contentChanges": {"textDocument": map[string]any{"uri": uri, "version": 2}},
+		"null changes":      {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": nil},
+		"a change with no text": {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
+			map[string]any{"range": edit["range"]},
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := run(t,
+				msg("initialize", 1, map[string]any{}),
+				open(uri, "x = 1\n"),
+				msg("textDocument/didChange", nil, params),
+				at("textDocument/hover", uri, 2, 0, 0),
+				msg("textDocument/didChange", nil, map[string]any{
+					"textDocument":   map[string]any{"uri": uri, "version": 3},
+					"contentChanges": []any{map[string]any{"text": "x = 1\n"}},
+				}),
+				at("textDocument/hover", uri, 3, 0, 0),
+				msg("exit", nil, nil),
+			)
+			if raw := string(s.reply(2)["result"]); raw != "null" {
+				t.Errorf("hover after the incomplete change = %s, want null", raw)
+			}
+			if raw := string(s.reply(3)["result"]); raw == "null" {
+				t.Errorf("hover after the whole text = null")
+			}
+		})
+	}
+	// An empty list is a change with no edits, which the protocol allows.
+	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(uri, "x = 1\n"),
+		msg("textDocument/didChange", nil, map[string]any{
+			"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{},
+		}),
+		at("textDocument/hover", uri, 2, 0, 0),
+		msg("exit", nil, nil),
+	)
+	if raw := string(s.reply(2)["result"]); raw == "null" {
+		t.Errorf("hover after an empty change list = null")
 	}
 }
