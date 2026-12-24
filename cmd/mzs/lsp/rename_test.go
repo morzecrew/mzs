@@ -97,6 +97,10 @@ func TestReferencesReachTheNamedArgumentsOfAReusedParameter(t *testing.T) {
 	if got, want := refsFor(t, text, "b", 1, true), []string{"0:10-11", "0:18-19", "0:27-28", "1:8-9"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("b: %v, want %v", got, want)
 	}
+	// Without declarations, neither the default's b nor the parameter's is listed.
+	if got, want := refsFor(t, text, "b", 1, false), []string{"0:27-28", "1:8-9"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("b without declarations: %v, want %v", got, want)
+	}
 }
 
 func TestReferencesJoinAFunctionsAssignmentToTheLaterBinding(t *testing.T) {
@@ -262,6 +266,9 @@ func TestRenameRefusesWhatWouldChangeTheProgram(t *testing.T) {
 		{"a name an include rebinds", "json = 1\ninclude json\nprint(json.parse(\"[1]\"))\n", "json", 0, "js", "built-in module"},
 		{"a field that takes over a binding an earlier default assigns", "record R(a = (b = 1), b = 0)\nprint(R(b = 2))\n", "b", 1, "c", "earlier parameter's default"},
 		{"a parameter of a callback an included script may call by name", "include lib from \"./lib.mzs\"\nfn show(item) { item * 2 }\nprint(lib.each(show))\n", "item", 0, "thing", "includes another script"},
+		{"a built-in include that rebinds a shadowing name", "json := 1\ninclude json\nprint(json.parse(\"1\"))\n", "json", 0, "math", "built-in module"},
+		{"a built-in include that rebinds a path include", "include json from \"./empty.mzs\"\ninclude json\nprint(json.parse(\"1\"))\n", "json", 0, "time", "built-in module"},
+		{"a built-in include that rebinds a parameter", "fn f(json) { include json; json.parse(\"1\") }\nprint(f(0))\n", "json", 0, "math", "built-in module"},
 		{"a built-in include a later path include rebinds", "include json\nprint(json.parse(\"1\"))\ninclude json from \"./empty.mzs\"\n", "json", 0, "math", "built-in module"},
 		{"a parameter that takes over a binding an earlier default assigns", "fn f(a = (b = 1), b = 0) { b }\nprint(f(b = 5))\n", "b", 1, "c", "earlier parameter's default"},
 		{"a parameter that takes over a binding, from the default's assignment", "fn f(a = (b = 1), b = 0) { b }\nprint(f(b = 5))\n", "b", 0, "c", "earlier parameter's default"},

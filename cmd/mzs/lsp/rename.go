@@ -62,8 +62,11 @@ type names struct {
 	spreads         map[*resolve.Binding][]token.Pos
 	indirectSpreads []token.Pos
 	direct          map[token.Pos]bool // the callee positions named arguments were tied at
-	decls           map[*resolve.Binding]fnDecl
-	sure            map[*resolve.Binding]bool // surelyFunction, by group representative
+	// paramAt and builtinAt are the positions of parameter and field names, and of
+	// `include name` of a built-in module (declSites).
+	paramAt, builtinAt map[token.Pos]bool
+	decls              map[*resolve.Binding]fnDecl
+	sure               map[*resolve.Binding]bool // surelyFunction, by group representative
 }
 
 // fnDecl is the parameter list of a `fn` or `record` binding, when calls of its name reach
@@ -434,9 +437,11 @@ type occurrence struct {
 
 func (n *names) occurrences(b *resolve.Binding) []occurrence {
 	var out []occurrence
+	n.declSites()
 	for i, u := range n.uses {
 		if n.inGroup(i, b) {
-			out = append(out, occurrence{pos: u.Pos, name: u.Name, short: u.Kind == resolve.Short, decl: u.B != nil && u.Pos == u.B.Pos})
+			decl := u.B != nil && (u.Pos == u.B.Pos || u.Write && (n.paramAt[u.Pos] || n.builtinAt[u.Pos]))
+			out = append(out, occurrence{pos: u.Pos, name: u.Name, short: u.Kind == resolve.Short, decl: decl})
 		}
 	}
 	for o := range n.members(b) {
@@ -501,6 +506,9 @@ func (n *names) renamable(p position) (*resolve.Binding, occurrence, *renameErro
 	}
 	exported := n.exported()
 	group := n.members(b)
+	if n.includesBuiltin(b) {
+		return nil, occurrence{}, refuse("'%s' is the built-in module it includes, and a built-in module's name cannot be chosen", b.Name)
+	}
 	for o := range group {
 		switch o.Kind {
 		case resolve.Module:
@@ -589,12 +597,15 @@ func (n *names) strayRefusal(b *resolve.Binding, newName string) *renameError {
 	return nil
 }
 
-// reusedParam is the line of the earlier parameter's default whose assignment created a
-// binding that a parameter in b's group takes over, or 0. Such a parameter is
-// recorded as a write to that binding, not as a binding of its own, so the named
-// arguments that reach it are not tied to it.
-func (n *names) reusedParam(b *resolve.Binding) int {
-	at := map[token.Pos]bool{}
+// declSites finds, once, where the tree declares a parameter or a record field, and
+// where it names a built-in module with `include name`. A declaration that takes over a
+// binding made earlier in its scope is recorded as a write to that binding, so its kind
+// alone does not say what it declares.
+func (n *names) declSites() {
+	if n.paramAt != nil {
+		return
+	}
+	n.paramAt, n.builtinAt = map[token.Pos]bool{}, map[token.Pos]bool{}
 	ast.Walk(n.tree, func(x ast.Node) bool {
 		var ps []ast.Param
 		switch f := x.(type) {
@@ -604,18 +615,42 @@ func (n *names) reusedParam(b *resolve.Binding) int {
 			ps = f.Params
 		case *ast.RecordDecl:
 			ps = f.Fields
+		case *ast.IncludeDecl:
+			if !f.HasPath {
+				n.builtinAt[f.NamePos] = true
+			}
 		}
 		for _, p := range ps {
-			at[p.NamePos] = true
+			n.paramAt[p.NamePos] = true
 		}
 		return true
 	})
+}
+
+// reusedParam is the line of the earlier parameter's default whose assignment created a
+// binding that a parameter in b's group takes over, or 0. Such a parameter is
+// recorded as a write to that binding, not as a binding of its own, so rename cannot
+// tell its named arguments from the binding's other uses.
+func (n *names) reusedParam(b *resolve.Binding) int {
+	n.declSites()
 	for i, u := range n.uses {
-		if u.Write && at[u.Pos] && u.B != nil && u.B.Kind != resolve.Param && n.inGroup(i, b) {
+		if u.Write && n.paramAt[u.Pos] && u.B != nil && u.B.Kind != resolve.Param && n.inGroup(i, b) {
 			return u.B.Pos.Line
 		}
 	}
 	return 0
+}
+
+// includesBuiltin reports whether an occurrence in b's group is the name of an
+// `include name` of a built-in module, whatever binding that include writes.
+func (n *names) includesBuiltin(b *resolve.Binding) bool {
+	n.declSites()
+	for i, u := range n.uses {
+		if n.builtinAt[u.Pos] && n.inGroup(i, b) {
+			return true
+		}
+	}
+	return false
 }
 
 // exported is every name the file's top level exports (§12.8).
