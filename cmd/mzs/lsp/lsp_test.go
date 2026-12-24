@@ -1058,23 +1058,18 @@ func TestASaveAfterALostChangeLeavesTheVersionUnknown(t *testing.T) {
 		actionsAt(4, uri, 0, 1, 0, 1),
 		msg("exit", nil, nil),
 	)
-	var pubs []publishDiagnosticsParams
-	for _, m := range s.out {
-		var method string
-		if raw, ok := m["method"]; ok && json.Unmarshal(raw, &method) == nil && method == "textDocument/publishDiagnostics" {
-			var p publishDiagnosticsParams
-			into(t, m["params"], &p)
-			pubs = append(pubs, p)
-		}
-	}
+	pubs := wirePublishes(t, s)
 	// open (v1), lost (cleared), save (unversioned, the `def` diagnostic), change (v5).
 	if len(pubs) != 4 {
 		t.Fatalf("%d publishes: %+v", len(pubs), pubs)
 	}
-	if p := pubs[2]; p.Version != 0 || len(p.Diagnostics) == 0 {
+	if p := pubs[1]; p.Version != nil || len(p.Diagnostics) != 0 {
+		t.Errorf("the lost document's clear = %+v, want no version and no diagnostics", p)
+	}
+	if p := pubs[2]; p.Version != nil || len(p.Diagnostics) == 0 {
 		t.Errorf("after the save = %+v, want no version and the diagnostic", p)
 	}
-	if p := pubs[3]; p.Version != 5 || len(p.Diagnostics) == 0 {
+	if p := pubs[3]; p.Version == nil || *p.Version != 5 || len(p.Diagnostics) == 0 {
 		t.Errorf("after the change = %+v, want version 5", p)
 	}
 	if raw := string(s.reply(2)["result"]); raw == "null" || raw == "[]" {
@@ -1089,6 +1084,28 @@ func TestASaveAfterALostChangeLeavesTheVersionUnknown(t *testing.T) {
 	if len(after) == 0 {
 		t.Errorf("no quick fix after the versioned change")
 	}
+}
+
+// wirePublish is a publishDiagnostics as sent, with Version a pointer so that an
+// omitted version is told apart from 0.
+type wirePublish struct {
+	URI         string       `json:"uri"`
+	Version     *int         `json:"version"`
+	Diagnostics []diagnostic `json:"diagnostics"`
+}
+
+func wirePublishes(t *testing.T, s *session) []wirePublish {
+	t.Helper()
+	var pubs []wirePublish
+	for _, m := range s.out {
+		var method string
+		if raw, ok := m["method"]; ok && json.Unmarshal(raw, &method) == nil && method == "textDocument/publishDiagnostics" {
+			var p wirePublish
+			into(t, m["params"], &p)
+			pubs = append(pubs, p)
+		}
+	}
+	return pubs
 }
 
 // A didChange that decodes but leaves out what the protocol requires — the URI, the
@@ -1107,6 +1124,15 @@ func TestAnIncompleteChangeLosesTheDocument(t *testing.T) {
 		"null changes":      {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": nil},
 		"a change with no text": {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
 			map[string]any{"range": edit["range"]},
+		}},
+		"a range with no start": {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
+			map[string]any{"range": map[string]any{"end": map[string]any{"line": 0, "character": 1}}, "text": "y"},
+		}},
+		"a position with no character": {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
+			map[string]any{"range": map[string]any{
+				"start": map[string]any{"line": 0},
+				"end":   map[string]any{"line": 0, "character": 1},
+			}, "text": "y"},
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {

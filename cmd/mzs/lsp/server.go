@@ -325,8 +325,11 @@ func (s *server) publish(d *document) error {
 		diags = diagnose(d)
 	}
 	version := d.version
-	if d.unversioned {
-		version = 0 // omitted: the server does not know which version this text is
+	if d.unversioned || d.lost {
+		// Omitted: the server does not know which version this text is. A lost
+		// document's clear is for whatever the editor has now, which is newer than
+		// the last version the server applied; naming that one could get it ignored.
+		version = 0
 	}
 	return s.conn.notify("textDocument/publishDiagnostics", publishDiagnosticsParams{
 		URI:         d.uri,
@@ -375,7 +378,8 @@ func (s *server) current(uri string) *document {
 }
 
 // checkChange rejects a didChange that decodes but lacks what the protocol requires:
-// the document's URI and version, the list of changes, and the text of each change.
+// the document's URI and version, the list of changes, the text of each change, and
+// both ends, line and character, of any range.
 // Read with Go's zero values, such a message would apply no edit, or an empty one, to
 // the wrong document or under a made-up version, leaving the server's text behind the
 // editor's without a sign. Without a URI, lose cannot tell which document it was, so
@@ -387,6 +391,10 @@ func checkChange(raw json.RawMessage) error {
 			Version *int   `json:"version"`
 		} `json:"textDocument"`
 		Changes *[]struct {
+			Range *struct {
+				Start *wirePosition `json:"start"`
+				End   *wirePosition `json:"end"`
+			} `json:"range"`
 			Text *string `json:"text"`
 		} `json:"contentChanges"`
 	}
@@ -406,8 +414,23 @@ func checkChange(raw json.RawMessage) error {
 		if c.Text == nil {
 			return fmt.Errorf("didChange: change %d has no text", i)
 		}
+		// No range is the whole text; a range must say where it starts and ends.
+		if r := c.Range; r != nil && (!r.Start.complete() || !r.End.complete()) {
+			return fmt.Errorf("didChange: change %d has an incomplete range", i)
+		}
 	}
 	return nil
+}
+
+// wirePosition is a position as sent, so that a missing line or character is told
+// apart from a zero one.
+type wirePosition struct {
+	Line      *int `json:"line"`
+	Character *int `json:"character"`
+}
+
+func (p *wirePosition) complete() bool {
+	return p != nil && p.Line != nil && p.Character != nil
 }
 
 func (s *server) get(uri string) *document {
