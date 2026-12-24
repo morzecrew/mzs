@@ -157,7 +157,9 @@ func link(bs []*resolve.Binding, uses []resolve.Use) ([]*resolve.Binding, map[*r
 		switch {
 		case u.B == nil:
 		case inScope(u.B.Scope, fn):
-			if k := u.B.Kind; k != resolve.Assigned && k != resolve.Fn && k != resolve.Record {
+			// An include in a function body writes a name the file binds by the time
+			// it runs, as `=` does (§12.8).
+			if k := u.B.Kind; k != resolve.Assigned && k != resolve.Include && k != resolve.Module && k != resolve.Fn && k != resolve.Record {
 				continue
 			}
 		default:

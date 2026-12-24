@@ -101,6 +101,11 @@ func TestReferencesReachTheNamedArgumentsOfAReusedParameter(t *testing.T) {
 	if got, want := refsFor(t, text, "b", 1, false), []string{"0:27-28", "1:8-9"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("b without declarations: %v, want %v", got, want)
 	}
+	// An ordinary write in the body is still listed.
+	text = "fn f(a = (b = 1), b = 0) { b = 2; b }\nprint(f(b = 5))\n"
+	if got, want := refsFor(t, text, "b", 1, false), []string{"0:27-28", "0:34-35", "1:8-9"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("b with a write, without declarations: %v, want %v", got, want)
+	}
 }
 
 func TestReferencesJoinAFunctionsAssignmentToTheLaterBinding(t *testing.T) {
@@ -179,6 +184,12 @@ func TestRenameRewritesEveryOccurrence(t *testing.T) {
 		{"a parameter a later path include rebinds, with its named argument",
 			"fn f(lib) { include lib from \"./empty.mzs\"; 1 }\nprint(f(lib = 0))\n", "lib", 0, "dep",
 			"fn f(dep) { include dep from \"./empty.mzs\"; 1 }\nprint(f(dep = 0))\n"},
+		{"a function's assignment and path include, and the later binding they write",
+			"fn f() {\n  x = 5\n  include x from \"./empty.mzs\"\n}\nx = 0\nf()\nprint(x)\n", "x", 2, "y",
+			"fn f() {\n  y = 5\n  include y from \"./empty.mzs\"\n}\ny = 0\nf()\nprint(y)\n"},
+		{"a function's path include and the later binding it writes",
+			"fn f() {\n  include x from \"./empty.mzs\"\n}\nx = 0\nf()\nprint(x)\n", "x", 1, "y",
+			"fn f() {\n  include y from \"./empty.mzs\"\n}\ny = 0\nf()\nprint(y)\n"},
 		{"a function's assignment and the later binding it writes",
 			"fn f() { x = 1 }\nx = 0\nf()\nprint(x)\n", "x", 1, "y",
 			"fn f() { y = 1 }\ny = 0\nf()\nprint(y)\n"},
@@ -269,6 +280,7 @@ func TestRenameRefusesWhatWouldChangeTheProgram(t *testing.T) {
 		{"a built-in include that rebinds a shadowing name", "json := 1\ninclude json\nprint(json.parse(\"1\"))\n", "json", 0, "math", "built-in module"},
 		{"a built-in include that rebinds a path include", "include json from \"./empty.mzs\"\ninclude json\nprint(json.parse(\"1\"))\n", "json", 0, "time", "built-in module"},
 		{"a built-in include that rebinds a parameter", "fn f(json) { include json; json.parse(\"1\") }\nprint(f(0))\n", "json", 0, "math", "built-in module"},
+		{"a later binding a function's built-in include writes", "fn f() {\n  include json\n}\njson = 0\nf()\nprint(json)\n", "json", 1, "data", "built-in module"},
 		{"a built-in include a later path include rebinds", "include json\nprint(json.parse(\"1\"))\ninclude json from \"./empty.mzs\"\n", "json", 0, "math", "built-in module"},
 		{"a parameter that takes over a binding an earlier default assigns", "fn f(a = (b = 1), b = 0) { b }\nprint(f(b = 5))\n", "b", 1, "c", "earlier parameter's default"},
 		{"a parameter that takes over a binding, from the default's assignment", "fn f(a = (b = 1), b = 0) { b }\nprint(f(b = 5))\n", "b", 0, "c", "earlier parameter's default"},

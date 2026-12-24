@@ -463,14 +463,10 @@ func (c *compiler) bindAt(name string, pos token.Pos, kind resolve.Kind, use res
 		return
 	}
 	if b := c.scope.binds[name]; b != nil {
+		// A declaration that writes an existing binding (an include that rebinds a
+		// name, a parameter an earlier default assigned) leaves the binding's kind as
+		// it was: rename reads what the declaration is from its position.
 		c.rec.Use(resolve.Use{Pos: pos, Name: name, Kind: use, B: b, Write: true, Scope: c.scope.rs})
-		if (kind == resolve.Module || kind == resolve.Include) && b.Kind == resolve.Assigned {
-			// An include that rebinds an assigned name (include-rebinds) leaves it a
-			// module from here on. A parameter or an earlier include keeps its kind:
-			// rename still owes the parameter its named arguments and the built-in
-			// module its refusal.
-			b.Kind = kind
-		}
 		return
 	}
 	c.scope.binds[name] = c.rec.Bind(name, pos, kind, c.scope.rs, use)
