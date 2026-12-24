@@ -60,14 +60,14 @@ func (in *Interp) Compile(name, src string) (p *Program, err error) {
 	}
 	file.File = name
 
-	warns, cerr := in.compilePass(name, file)
+	warns, cerr := in.compilePass(name, src, file)
 	if cerr != nil {
 		return nil, cerr
 	}
 	warns = in.keepWarnings(name, src, warns)
 	if in.opts.StrictWarnings && len(warns) > 0 {
 		w := warns[0]
-		return nil, (&Error{Kind: ErrKindSyntax, Msg: w.Msg}).At(name, w.Line, w.Col)
+		return nil, (&Error{Kind: ErrKindSyntax, Msg: w.Msg, Fix: w.Fix}).At(name, w.Line, w.Col)
 	}
 	p = newProgram(name, src, file, warns)
 	in.progs.Add(key, p)
@@ -78,8 +78,8 @@ func (in *Interp) Compile(name, src string) (p *Program, err error) {
 // every identifier, folds constants, rejects `==` against a regex literal and records
 // the frame size of each scope. It runs before the *Program is published, which is why
 // mutating the tree here is safe; nothing mutates it afterwards.
-func (in *Interp) compilePass(name string, file *ast.Program) ([]Warning, error) {
-	c := &compiler{in: in, file: name}
+func (in *Interp) compilePass(name, src string, file *ast.Program) ([]Warning, error) {
+	c := &compiler{in: in, file: name, top: file.Stmts, src: src}
 	c.collectFields(file)
 	if in.opts.CompileIncludes {
 		c.collectImports(file)
@@ -159,7 +159,11 @@ type compiler struct {
 	discarded bool
 	warns     []Warning
 	errs      []error
-	pool      []string // method and function names, built only to make a suggestion
+	// top is the program's statements, which is where a fix-it adding an `include`
+	// finds the place to put it (includeFix).
+	top  []ast.Stmt
+	src  string   // the source text, for the same fix-it to see comments
+	pool []string // method and function names, built only to make a suggestion
 
 	// fields is every name any `record` in this unit declares (§7.8). A receiver's shape
 	// is no more known statically than its kind is, so `m.amount` survives step 2 the way
@@ -437,6 +441,57 @@ func (c *compiler) markUsed(name string) {
 // compile unless StrictWarnings.
 func (c *compiler) warnAt(pos token.Pos, code, format string, a ...any) {
 	c.warns = append(c.warns, Warning{Code: code, Msg: fmt.Sprintf(format, a...), Line: pos.Line, Col: pos.Col})
+}
+
+// fixLast attaches a fix-it to the error just reported. It does nothing when the error
+// budget dropped that error, so a fix never lands on an unrelated one.
+func (c *compiler) fixLast(before int, fix *Fix) {
+	if fix == nil || len(c.errs) != before+1 {
+		return
+	}
+	if e, ok := c.errs[before].(*Error); ok {
+		e.Fix = fix
+	}
+}
+
+// includeFix is the fix-it of "add `include time` at the top of the file": a line after
+// the program's leading includes, or ahead of its first statement when it has none, so
+// a header comment or a `#!` line stays first.
+func (c *compiler) includeFix(name string) *Fix {
+	line := "include " + name
+	// The line goes ahead of the first statement that is not an include. A statement's
+	// first line is where its first token is, which is not always where its node says it
+	// starts: `f(\n  x\n) if c` starts at the `f`, not at the modifier.
+	at := 0
+	for _, s := range c.top {
+		if _, ok := s.(*ast.IncludeDecl); ok {
+			continue
+		}
+		ast.Walk(s, func(n ast.Node) bool {
+			if p := n.Pos(); p.IsValid() && (at == 0 || p.Line < at) {
+				at = p.Line
+			}
+			return true
+		})
+		break
+	}
+	if at == 0 {
+		return nil
+	}
+	// A `##` comment directly above is that statement's documentation (§3.2), so the
+	// include goes above it, not between the two.
+	lines := sourceLines(c.src)
+	for at > 1 && at-2 < len(lines) && strings.HasPrefix(strings.TrimLeft(lines[at-2], " \t"), "##") {
+		at--
+	}
+	return &Fix{Title: "Add '" + line + "'", Edits: []Edit{{Line: at, Col: 1, New: line + "\n"}}}
+}
+
+// sourceLines splits src into lines the way the lexer counts them (§3.1): `\n`, `\r\n`
+// and a lone `\r` each end one.
+func sourceLines(src string) []string {
+	src = strings.TrimPrefix(src, "\ufeff")
+	return strings.Split(strings.ReplaceAll(strings.ReplaceAll(src, "\r\n", "\n"), "\r", "\n"), "\n")
 }
 
 // declare records a binding in the current scope and grows its frame.
@@ -832,6 +887,10 @@ func (c *compiler) warnIfAssignCond(cond ast.Expr) {
 		return
 	}
 	c.warnAt(a.OpPos, "assign-in-condition", "'=' assigns; did you mean '==' ?")
+	c.warns[len(c.warns)-1].Fix = &Fix{
+		Title: "Replace with '=='",
+		Edits: []Edit{{Line: a.OpPos.Line, Col: a.OpPos.Col, Old: "=", New: "=="}},
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -1088,7 +1147,14 @@ func (c *compiler) ident(n *ast.Ident) {
 	case c.hasFunc(n.Name):
 		n.Ref = ast.RefFunc
 	default:
-		c.errorf(n.Start, "%s", undefinedNameMessage(c.in, n.Name, c.visible()))
+		before := len(c.errs)
+		msg, fix := undefinedNameMessage(c.in, n.Name, c.visible())
+		c.errorf(n.Start, "%s", msg)
+		if fix.include != "" {
+			c.fixLast(before, c.includeFix(fix.include))
+		} else {
+			c.fixLast(before, renameFix(n.Start.Line, n.Start.Col, n.Name, fix.rename))
+		}
 	}
 }
 
@@ -1200,7 +1266,9 @@ func (c *compiler) fieldTarget(t *ast.FieldExpr) {
 	}
 	sort.Strings(fields)
 	if s := suggest(t.Name, fields); s != "" {
+		before := len(c.errs)
 		c.syntaxErrorf(t.NamePos, "cannot assign to '.%s': not a record field; did you mean '.%s'?", t.Name, s)
+		c.fixLast(before, renameFix(t.NamePos.Line, t.NamePos.Col, t.Name, s))
 		return
 	}
 	c.syntaxErrorf(t.NamePos, "cannot assign to '.%s': not a record field (a dict entry is written d[\"%s\"] = …)", t.Name, t.Name)
@@ -1492,6 +1560,8 @@ func (c *compiler) call(n *ast.CallExpr) ast.Expr {
 			err := undefinedFunctionError(id.Name, c.visible())
 			if gap := capabilityGap(c.in, id.Name); gap != "" {
 				err = nameErrorf("undefined function '%s': %s", id.Name, gap)
+			} else {
+				err.Fix = renameFix(id.Start.Line, id.Start.Col, id.Name, suggest(id.Name, namePool(c.visible())))
 			}
 			c.errs = append(c.errs, err.At(c.file, id.Start.Line, id.Start.Col))
 		}
@@ -1520,7 +1590,9 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 		// not. The name still resolves — `json` is also the §12.1 function — so say the
 		// one useful thing instead of letting it fail as `undefined method` (§12.8).
 		if !module && id.Ref == ast.RefFunc && c.missingInclude(id.Name) {
+			before := len(c.errs)
 			c.errorf(id.Start, "'%s' is a module: add `include %s` at the top of the file", id.Name, id.Name)
+			c.fixLast(before, c.includeFix(id.Name))
 			// Treat it as the module it is meant to be: one diagnostic is the fix, and
 			// `undefined method 'parse'` underneath it is only noise (§17).
 			module = true
@@ -1624,7 +1696,9 @@ func (c *compiler) undefinedMethod(name string, pos token.Pos) {
 		why = "; " + strings.Join(c.importFails, "; ")
 	}
 	if s := suggest(name, c.pool); s != "" {
+		before := len(c.errs)
 		c.errorf(pos, "undefined method '%s'; did you mean '%s'?%s", name, s, why)
+		c.fixLast(before, renameFix(pos.Line, pos.Col, name, s))
 		return
 	}
 	c.errorf(pos, "undefined method '%s'%s", name, why)
@@ -1880,13 +1954,25 @@ func syntaxErrors(name string, err error) error {
 		if file == "" {
 			file = name
 		}
-		return (&Error{Kind: ErrKindSyntax, Msg: pe.Msg}).At(file, pe.Pos.Line, pe.Pos.Col)
+		return (&Error{Kind: ErrKindSyntax, Msg: pe.Msg, Fix: parserFix(pe.Fix)}).At(file, pe.Pos.Line, pe.Pos.Col)
 	}
 	var me *Error
 	if errors.As(err, &me) {
 		return me
 	}
 	return &Error{Kind: ErrKindSyntax, Msg: err.Error(), File: name, wrapped: err}
+}
+
+// parserFix carries a parser fix-it over into the public form.
+func parserFix(f *parser.Fix) *Fix {
+	if f == nil {
+		return nil
+	}
+	out := &Fix{Title: f.Title, Edits: make([]Edit, 0, len(f.Edits))}
+	for _, e := range f.Edits {
+		out.Edits = append(out.Edits, Edit{Line: e.At.Line, Col: e.At.Col, Old: e.Old, New: e.New})
+	}
+	return out
 }
 
 // internalError converts a recovered panic. The Go stack is attached only under

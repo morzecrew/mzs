@@ -51,9 +51,35 @@ type Error struct {
 	File string
 	Msg  string
 	Pos  token.Pos
+	// Fix is the mechanical correction the message names, when there is exactly one
+	// (§17): `def` → `fn`, `...` → `..<`. Nil when the message describes a change that
+	// needs a person (`use braces: if c { … }`).
+	Fix *Fix
 }
 
 func (e *Error) Error() string { return e.Msg }
+
+// Fix is a fix-it as edits to the source. Every edit replaces text on one line, and
+// Old is that text exactly as the parser read it, so a fix applied to a copy that has
+// changed since can be recognised as stale instead of corrupting it.
+type Fix struct {
+	Title string
+	Edits []Edit
+}
+
+// Edit replaces Old, which starts at At, with New. An empty Old inserts.
+type Edit struct {
+	At       token.Pos
+	Old, New string
+}
+
+// replaceFix is the common case: the text at pos swapped for another.
+func replaceFix(pos token.Pos, old, to string) *Fix {
+	return &Fix{
+		Title: "Replace with '" + to + "'",
+		Edits: []Edit{{At: pos, Old: old, New: to}},
+	}
+}
 
 // errAbort unwinds the recursive descent once the error budget is spent. It never
 // escapes ParseTokens.
@@ -65,6 +91,12 @@ type parser struct {
 	pos   int
 	errs  []*Error
 	depth int
+
+	// elseAt is one more than the index of the token just after an `if` that ended
+	// without an `else`: where an `else` could have gone (0 when there is none). A Ruby
+	// `elsif` there is fixed by writing `else if`; anywhere else that edit would not
+	// parse.
+	elseAt int
 
 	// header counts the control-flow headers we are inside at bracket depth zero
 	// (§3.11). While it is non-zero a `{` closes the header instead of opening a
@@ -262,10 +294,15 @@ func (p *parser) skipSeps() {
 }
 
 func (p *parser) errorAt(pos token.Pos, format string, a ...any) {
+	p.errorFixAt(pos, nil, format, a...)
+}
+
+// errorFixAt is errorAt for a diagnostic that carries its fix-it as edits.
+func (p *parser) errorFixAt(pos token.Pos, fix *Fix, format string, a ...any) {
 	if n := len(p.errs); n > 0 && p.errs[n-1].Pos == pos {
 		return // one diagnostic per position; the rest is cascade
 	}
-	p.errs = append(p.errs, &Error{File: p.file, Msg: fmt.Sprintf(format, a...), Pos: pos})
+	p.errs = append(p.errs, &Error{File: p.file, Msg: fmt.Sprintf(format, a...), Pos: pos, Fix: fix})
 	if len(p.errs) >= MaxErrors {
 		panic(errAbort)
 	}
@@ -369,7 +406,8 @@ func (p *parser) parseStmtList(stops ...token.Kind) []ast.Stmt {
 		}
 		before := p.pos
 		p.stmt = before
-		if s := p.parseStmt(); s != nil {
+		s := p.parseStmt()
+		if s != nil {
 			out = append(out, s)
 		}
 		if p.pos == before {
@@ -386,7 +424,11 @@ func (p *parser) parseStmtList(stops ...token.Kind) []ast.Stmt {
 			// A Ruby word left dangling after a statement (`a and b`, `a rescue b`) is
 			// one of the §5.6 rows, and its fix-it is more useful than "unexpected".
 			if msg, ok := p.rubyWordHere(); ok {
-				p.errorAt(p.cur().Pos, "%s", msg)
+				var fix *Fix
+				if endsInValue(s) {
+					fix = p.rubyFixHere(true)
+				}
+				p.errorFixAt(p.cur().Pos, fix, "%s", msg)
 			} else {
 				p.errorAt(p.cur().Pos, "unexpected %s after statement", describe(p.cur()))
 			}
@@ -981,7 +1023,8 @@ func (p *parser) reportPredicateQuestion(q token.Token) bool {
 		p.errorAt(q.Pos, "'?' is not part of an identifier")
 		return true
 	}
-	p.errorAt(q.Pos, "'?' is not part of an identifier; did you mean '%s'?", name)
+	fix := &Fix{Title: "Remove the '?'", Edits: []Edit{{At: q.Pos, Old: "?"}}}
+	p.errorFixAt(q.Pos, fix, "'?' is not part of an identifier; did you mean '%s'?", name)
 	return true
 }
 
@@ -1149,7 +1192,7 @@ func (p *parser) parseRangeTail(lo ast.Expr) ast.Expr {
 	op := p.advance()
 	exclusive := op.Kind == token.DOTLT
 	if op.Kind == token.DOTDOT && p.kind() == token.DOT && adjacent(op, p.cur()) {
-		p.errorAt(op.Pos, "'...' is not an mzs operator; use '..<'")
+		p.errorFixAt(op.Pos, replaceFix(op.Pos, "...", "..<"), "'...' is not an mzs operator; use '..<'")
 		p.advance()
 		exclusive = true
 	}
@@ -1225,7 +1268,7 @@ func (p *parser) parsePostfix() ast.Expr {
 			if p.peekKind(1) != token.COLON || !adjacent(p.cur(), p.peek(1)) {
 				return x
 			}
-			p.errorAt(p.cur().Pos, "'::' is not an mzs operator; use '.'")
+			p.errorFixAt(p.cur().Pos, replaceFix(p.cur().Pos, "::", "."), "'::' is not an mzs operator; use '.'")
 			p.advance()
 			p.advance()
 			x = p.parseMethodTail(x, false)
@@ -1664,6 +1707,18 @@ func (p *parser) dictFollowsAt(i int) bool {
 	return p.literalKeyAt(i)
 }
 
+// DictFollows reports whether toks, the tokens after a `{`, open a dict rather than a
+// block or a closure: the rule the parser itself applies (§3.11, §3.12). The stream may
+// stop early, as an editor's text does at the cursor; the lookahead needs an EOF
+// sentinel to stop at, so one is added when the stream has none (as in ParseTokens).
+func DictFollows(toks []token.Token) bool {
+	if len(toks) == 0 || toks[len(toks)-1].Kind != token.EOF {
+		toks = append(append(make([]token.Token, 0, len(toks)+1), toks...), token.Token{Kind: token.EOF})
+	}
+	p := &parser{toks: toks}
+	return p.dictFollowsAt(0)
+}
+
 // endsDictKey reports whether k separates a dict key from its value.
 func endsDictKey(k token.Kind) bool { return k == token.COLON || k == token.ARROW }
 
@@ -2063,6 +2118,7 @@ func (p *parser) parseIf() *ast.IfExpr {
 	node.Then = p.parseBody("if body")
 	node.Stop = node.Then.Stop
 	if p.kind() != token.KW_ELSE {
+		p.elseAt = p.pos + 1
 		return node
 	}
 	p.advance()
@@ -2712,7 +2768,7 @@ func (p *parser) checkRenamedMethod(name string, pos token.Pos) {
 		return
 	}
 	if to, ok := renames[name]; ok {
-		p.errorAt(pos, "undefined method '%s'; did you mean '%s'?", name, to)
+		p.errorFixAt(pos, replaceFix(pos, name, to), "undefined method '%s'; did you mean '%s'?", name, to)
 	}
 }
 
@@ -2762,6 +2818,119 @@ func (p *parser) rubyWordHere() (string, bool) {
 	return msg, ok
 }
 
+// rubyFix is the edit for the §5.6 rows a single replacement corrects. The others need
+// a person: `do … end` and `then` become braces around a body, `rescue` and `import`
+// change the shape of the line, and `unless`/`until` wrap a condition whose extent only
+// the caller knows (reportNegatedKeyword).
+func rubyFix(t token.Token) *Fix {
+	to, ok := map[string]string{
+		"and":   "&&",
+		"or":    "||",
+		"not":   "!",
+		"elsif": "else if",
+		"def":   "fn",
+		"loop":  "while true",
+	}[t.Value]
+	if !ok {
+		return nil
+	}
+	return replaceFix(t.Pos, t.Value, to)
+}
+
+// rubyFixHere is rubyFix for the Ruby word under the cursor, offered only where the
+// edit makes code that parses. dangling says the word follows a complete statement on
+// its line; otherwise it starts an expression.
+//   - `and`/`or` are infix: after a statement they join it (`a && b`), but nothing can
+//     start with `&&`.
+//   - `not`, `def` and `loop` start something: `!x`, `fn f`, `while true {`. After a
+//     statement, `a ! b` or a trailing `fn` would still not parse.
+//   - `elsif` continues an `if` that ended without an `else`, on its line or the next
+//     (`} else if c {`), and nothing else.
+//
+// endsInValue reports whether a statement ends in an expression an infix operator could
+// continue: `x = 1 and y` becomes `x = 1 && y`, but `include m and y`, `fn f() {} and y`,
+// `record P(x) and y`, a bare `return`, `break` or `next` take no operand after them, and
+// `&&` there would still not parse.
+func endsInValue(s ast.Stmt) bool {
+	switch s := s.(type) {
+	case nil, *ast.IncludeDecl, *ast.FnDecl, *ast.RecordDecl:
+		return false
+	case *ast.ExportDecl:
+		return s.Decl != nil && endsInValue(s.Decl)
+	case *ast.ReturnStmt:
+		return s.X != nil
+	case *ast.BreakStmt:
+		return s.X != nil
+	case *ast.NextStmt:
+		return s.X != nil
+	}
+	return true
+}
+
+func (p *parser) rubyFixHere(dangling bool) *Fix {
+	t := p.cur()
+	switch t.Value {
+	case "and", "or":
+		if !dangling {
+			return nil
+		}
+	case "not", "def", "loop":
+		if dangling {
+			return nil
+		}
+	case "elsif":
+		if !p.continuesIf() {
+			return nil
+		}
+	}
+	return rubyFix(t)
+}
+
+// continuesIf reports whether the cursor stands where an `else` of the last `if` could:
+// right after it, or after nothing but line breaks.
+func (p *parser) continuesIf() bool {
+	if p.elseAt == 0 || p.elseAt-1 > p.pos {
+		return false
+	}
+	for _, t := range p.toks[p.elseAt-1 : p.pos] {
+		if t.Kind != token.NEWLINE {
+			return false
+		}
+	}
+	return true
+}
+
+// reportNegatedKeyword reports `unless c` or `until c` with the fix-it that wraps the
+// condition: `if !(c)`, `while !(c)`. errsBefore is how many errors there were before
+// the condition was parsed. A condition that itself failed to parse has no extent worth
+// wrapping, so its message comes without the edits; it is still placed ahead of the
+// condition's own errors, where the keyword is.
+func (p *parser) reportNegatedKeyword(kw token.Token, to string, cond ast.Expr, errsBefore int, msg string) {
+	var fix *Fix
+	// The condition ends where its last token does. A node's End is not that for every
+	// expression: a braced one (`if … { } else { }`, a closure) ends at its `}`, not after
+	// it, and the `)` must go after.
+	var end token.Pos
+	if p.pos > 0 {
+		end = p.toks[p.pos-1].End
+	}
+	if len(p.errs) == errsBefore && cond != nil && cond.Pos().IsValid() && end.IsValid() && cond.Pos().Offset < end.Offset {
+		fix = &Fix{
+			Title: "Replace with '" + to + " !(…)'",
+			Edits: []Edit{
+				{At: kw.Pos, Old: kw.Value, New: to},
+				{At: cond.Pos(), New: "!("},
+				{At: end, New: ")"},
+			},
+		}
+	}
+	e := &Error{File: p.file, Msg: msg, Pos: kw.Pos, Fix: fix}
+	p.errs = append(p.errs[:errsBefore], append([]*Error{e}, p.errs[errsBefore:]...)...)
+	if len(p.errs) >= MaxErrors {
+		panic(errAbort)
+	}
+}
+
 // parseRubyWord handles a Ruby keyword in expression position: it reports the §5.6
 // fix-it and then parses the construct the author meant, so one paste of Ruby costs one
 // diagnostic rather than a cascade.
@@ -2771,19 +2940,30 @@ func (p *parser) parseRubyWord() (ast.Expr, bool) {
 		return nil, false
 	}
 	t := p.cur()
-	p.errorAt(t.Pos, "%s", msg)
+	switch t.Value {
+	case "unless", "until":
+		// Reported below, once the condition's extent is known: the fix wraps it.
+	default:
+		p.errorFixAt(t.Pos, p.rubyFixHere(false), "%s", msg)
+	}
 	switch t.Value {
 	case "not":
 		p.advance()
 		return &ast.UnaryExpr{Op: token.BANG, X: p.parseUnary(), OpPos: t.Pos}, true
 	case "unless", "elsif":
 		p.advance()
+		n := len(p.errs)
 		cond := p.parseHeaderExpr()
+		if t.Value == "unless" {
+			p.reportNegatedKeyword(t, "if", cond, n, msg)
+		}
 		body := p.parseBody("if body")
 		return &ast.IfExpr{Cond: cond, Then: body, Kw: t.Pos, Stop: body.Stop}, true
 	case "until":
 		p.advance()
+		n := len(p.errs)
 		cond := p.parseHeaderExpr()
+		p.reportNegatedKeyword(t, "while", cond, n, msg)
 		body := p.parseBody("while body")
 		return &ast.WhileExpr{Cond: cond, Body: body, Kw: t.Pos, Stop: body.Stop}, true
 	case "loop":

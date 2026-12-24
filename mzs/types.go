@@ -163,8 +163,24 @@ func (p *Program) Source() string { return p.src }
 // Name returns the diagnostic name given to Compile.
 func (p *Program) Name() string { return p.name }
 
-// Warnings returns the compile-time warnings (§11.5, §17).
-func (p *Program) Warnings() []Warning { return p.warnings }
+// Warnings returns the compile-time warnings (§11.5, §17). Each call returns a fresh
+// copy, fixes included: a Program is shared and immutable, so a caller adapting one
+// warning's edits must not change what the next caller reads.
+func (p *Program) Warnings() []Warning {
+	if p.warnings == nil {
+		return nil
+	}
+	out := make([]Warning, len(p.warnings))
+	for i, w := range p.warnings {
+		if w.Fix != nil {
+			f := *w.Fix
+			f.Edits = append([]Edit(nil), f.Edits...)
+			w.Fix = &f
+		}
+		out[i] = w
+	}
+	return out
+}
 
 // String pretty-prints the AST, which is what `mzs --ast` shows.
 func (p *Program) String() string {

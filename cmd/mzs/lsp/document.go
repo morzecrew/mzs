@@ -21,11 +21,23 @@ type document struct {
 	version int
 	text    string
 	// lines holds each line without its terminator, so line i is lines[i] and a column
-	// is an index into it.
-	lines []string
+	// is an index into it. starts holds the byte offset in text where each line begins.
+	// A line ends at `\n`, `\r\n` or a lone `\r`, the three §3.1 counts as a newline.
+	lines  []string
+	starts []int
 	// roots are the workspace folders the server was given, which bound a `../`
 	// include (resolveInclude).
 	roots []string
+	// lost says a change notification for the document could not be read, so text no
+	// longer matches the editor's buffer. A ranged change would land in the wrong place,
+	// so until a change that carries the whole text arrives, ranged changes are dropped
+	// and requests about the document get no answer (server.current).
+	lost bool
+	// unversioned says the text is right but version is not: a didSave brought a lost
+	// document back, and saves carry no version. Requests are answered from the text,
+	// but no quick fix is offered and diagnostics name no version until the next
+	// didChange sets it.
+	unversioned bool
 }
 
 func newDocument(uri, text string, version int) *document {
@@ -36,7 +48,64 @@ func newDocument(uri, text string, version int) *document {
 
 func (d *document) setText(text string) {
 	d.text = text
-	d.lines = strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	d.lost = false
+	d.lines, d.starts = nil, nil
+	start := 0
+	for i := 0; i < len(text); i++ {
+		if c := text[i]; c == '\n' || c == '\r' {
+			d.lines = append(d.lines, text[start:i])
+			d.starts = append(d.starts, start)
+			if c == '\r' && i+1 < len(text) && text[i+1] == '\n' {
+				i++
+			}
+			start = i + 1
+		}
+	}
+	d.lines = append(d.lines, text[start:])
+	d.starts = append(d.starts, start)
+}
+
+// sourceLine is the zero-based line as the compiler counts its columns: the byte-order
+// mark §3.1 skips is not part of line 1 there.
+func (d *document) sourceLine(i int) string {
+	s := d.lineText(i)
+	if i == 0 {
+		s = strings.TrimPrefix(s, bom)
+	}
+	return s
+}
+
+const bom = "\ufeff"
+
+// applyChange applies one `contentChanges` entry: a span replaced, or the whole text
+// when the entry has no range (a client may send either under incremental sync).
+func (d *document) applyChange(c contentChange) {
+	if c.Range == nil {
+		d.setText(c.Text)
+		return
+	}
+	if d.lost {
+		return // the span is in text this server never saw
+	}
+	start, end := d.offset(c.Range.Start), d.offset(c.Range.End)
+	if end < start {
+		start, end = end, start
+	}
+	d.setText(d.text[:start] + c.Text + d.text[end:])
+}
+
+// offset converts a protocol position into a byte offset into the text. A position past
+// the end of its line means the end of the line, and one past the last line the end of
+// the text, as the protocol says; a character in the middle of a surrogate pair rounds
+// down to the start of the character (utf16Prefix).
+func (d *document) offset(p position) int {
+	if p.Line < 0 {
+		return 0
+	}
+	if p.Line >= len(d.lines) {
+		return len(d.text)
+	}
+	return d.starts[p.Line] + len(utf16Prefix(d.lines[p.Line], p.Character))
 }
 
 // path is the file the URI names, or "" when it names something else. Only `file:` URIs
@@ -53,7 +122,8 @@ func (d *document) name() string {
 }
 
 // lspPosition converts a one-based (line, rune column) from the compiler into the
-// protocol's zero-based, UTF-16-counted position.
+// protocol's zero-based, UTF-16-counted position. A byte-order mark the compiler did not
+// count is counted back in: the editor sees it.
 func (d *document) lspPosition(line, col int) position {
 	if line < 1 {
 		return position{}
@@ -62,7 +132,8 @@ func (d *document) lspPosition(line, col int) position {
 	if i >= len(d.lines) {
 		return position{Line: i, Character: 0}
 	}
-	return position{Line: i, Character: utf16Len(runePrefix(d.lines[i], col-1))}
+	skipped := len(d.lines[i]) - len(d.sourceLine(i))
+	return position{Line: i, Character: utf16Len(d.lines[i][:skipped] + runePrefix(d.sourceLine(i), col-1))}
 }
 
 // lineText returns the zero-based line, or "" past the end.
@@ -107,10 +178,11 @@ func utf16Prefix(s string, n int) string {
 	}
 	units := 0
 	for i, r := range s {
-		if units >= n {
+		u := utf16Units(r)
+		if units+u > n {
 			return s[:i]
 		}
-		units += utf16Units(r)
+		units += u
 	}
 	return s
 }

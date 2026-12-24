@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -133,8 +134,19 @@ func TestInitializeAdvertisesWhatIsImplemented(t *testing.T) {
 	if !c.HoverProvider || !c.DefinitionProvider || !c.DocumentFormattingProvider || !c.DocumentSymbolProvider {
 		t.Errorf("a capability is missing: %+v", c)
 	}
-	if c.TextDocumentSync.Change != 1 {
-		t.Errorf("sync kind = %d, want 1 (full)", c.TextDocumentSync.Change)
+	if c.TextDocumentSync.Change != 2 {
+		t.Errorf("sync kind = %d, want 2 (incremental)", c.TextDocumentSync.Change)
+	}
+	// The text on save is how an editor that only ever sends edits can bring back a
+	// document whose changes the server lost.
+	if !c.TextDocumentSync.Save.IncludeText {
+		t.Errorf("save = %+v, want the text included", c.TextDocumentSync.Save)
+	}
+	if !reflect.DeepEqual(c.CodeActionProvider.CodeActionKinds, []string{"quickfix"}) {
+		t.Errorf("code actions = %+v", c.CodeActionProvider)
+	}
+	if !reflect.DeepEqual(c.SignatureHelpProvider.TriggerCharacters, []string{"(", ","}) {
+		t.Errorf("signature help = %+v", c.SignatureHelpProvider)
 	}
 	if res.ServerInfo.Name != "mzs" {
 		t.Errorf("server name = %q", res.ServerInfo.Name)
@@ -973,5 +985,300 @@ func TestIncludeRootsAndLibraryLayouts(t *testing.T) {
 	}
 	if strings.Contains(got[1], "Outside.") {
 		t.Errorf("nested folders let a path out of the workspace: %q", got[1])
+	}
+}
+
+// A frame whose JSON cannot be read may have been a document change, and nothing will
+// repeat it. No part of it can rule that out — a member after the break could name
+// didChange, or an escape could spell it — so every open document is taken as behind
+// the editor until it sends the whole text.
+func TestAMalformedChangeLosesTheDocuments(t *testing.T) {
+	var in bytes.Buffer
+	send := func(v any) {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&in, "Content-Length: %d\r\n\r\n%s", len(b), b)
+	}
+	raw := func(body string) { fmt.Fprintf(&in, "Content-Length: %d\r\n\r\n%s", len(body), body) }
+	change := func(version int, changes ...any) any {
+		return msg("textDocument/didChange", nil, map[string]any{
+			"textDocument":   map[string]any{"uri": uri, "version": version},
+			"contentChanges": changes,
+		})
+	}
+	send(msg("initialize", 1, map[string]any{}))
+	send(open(uri, "x = 1\n"))
+	// It names hover first, but a later member names didChange: the document is lost.
+	raw(`{"method":"textDocument/hover","params":{,},"method":"textDocument/didChange"}`)
+	send(at("textDocument/hover", uri, 2, 0, 0))
+	send(change(2, map[string]any{"text": "x = 1\n"}))
+	send(at("textDocument/hover", uri, 5, 0, 0))
+	raw(`{"jsonrpc":"2.0","method":"textDocument/did\u0043hange","params":{,,}`)
+	// An edit away from `x`, so hover would still find it if the edit were applied.
+	send(change(3, map[string]any{
+		"range": map[string]any{"start": map[string]any{"line": 1, "character": 0}, "end": map[string]any{"line": 1, "character": 0}},
+		"text":  "y = 2\n",
+	}))
+	send(at("textDocument/hover", uri, 3, 0, 0))
+	send(change(4, map[string]any{"text": "x = 1\n"}))
+	send(at("textDocument/hover", uri, 4, 0, 0))
+	// It parses, but with no method and no id it is no message: lost again.
+	raw(`{"jsonrpc":"2.0","params":{"textDocument":{"uri":"` + uri + `","version":5},"contentChanges":[]}}`)
+	send(change(6, map[string]any{
+		"range": map[string]any{"start": map[string]any{"line": 1, "character": 0}, "end": map[string]any{"line": 1, "character": 0}},
+		"text":  "y = 2\n",
+	}))
+	send(at("textDocument/hover", uri, 6, 0, 0))
+	// A save with text brings it back, as the server asks for text on every save.
+	send(msg("textDocument/didSave", nil, map[string]any{"textDocument": map[string]any{"uri": uri}, "text": "zz = 1\n"}))
+	send(at("textDocument/hover", uri, 7, 0, 0))
+	send(at("textDocument/hover", uri, 9, 1, 0)) // where the ranged edit would have put `y`
+	// An unknown notification that names a method is ignored, not taken as a change.
+	send(msg("$/unknownNotification", nil, map[string]any{}))
+	send(at("textDocument/hover", uri, 8, 0, 0))
+	send(msg("exit", nil, nil))
+
+	var out bytes.Buffer
+	if err := Serve(&in, &out, "test"); err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+	s := &session{t: t, out: frames(t, out.Bytes())}
+	for id, wantNull := range map[float64]bool{2: true, 5: false, 3: true, 4: false, 6: true, 7: false, 8: false, 9: true} {
+		if got := string(s.reply(id)["result"]) == "null"; got != wantNull {
+			t.Errorf("hover %v: null = %v, want %v", id, got, wantNull)
+		}
+	}
+	// The save's text, not the one from before the loss or with the lost edit replayed.
+	for _, id := range []float64{7, 8} {
+		if r := hoverRange(t, s, id); r == nil || r.End.Character != 2 {
+			t.Errorf("hover %v = %+v, want the span of `zz`", id, r)
+		}
+	}
+}
+
+// A didSave that carries text brings a lost document's text back, but not its version,
+// which the change the server missed would have set. Requests are answered from the
+// text again, but until the next change names a version no quick fix is offered and
+// diagnostics are published with no version.
+func TestASaveAfterALostChangeLeavesTheVersionUnknown(t *testing.T) {
+	text := "def f(x) { x }\n" // a fixable diagnostic: `def` is `fn`
+	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(uri, "x = 1\n"),
+		msg("textDocument/didChange", nil, map[string]any{
+			"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": "not a list",
+		}),
+		msg("textDocument/didSave", nil, map[string]any{"textDocument": map[string]any{"uri": uri}, "text": text}),
+		at("textDocument/completion", uri, 2, 0, 0),
+		actionsAt(3, uri, 0, 1, 0, 1),
+		msg("textDocument/didChange", nil, map[string]any{
+			"textDocument": map[string]any{"uri": uri, "version": 5},
+			"contentChanges": []any{map[string]any{
+				"range": map[string]any{"start": map[string]any{"line": 1, "character": 0}, "end": map[string]any{"line": 1, "character": 0}},
+				"text":  "y = 2\n",
+			}},
+		}),
+		actionsAt(4, uri, 0, 1, 0, 1),
+		msg("exit", nil, nil),
+	)
+	pubs := wirePublishes(t, s)
+	// open (v1), lost (cleared), save (unversioned, the `def` diagnostic), change (v5).
+	if len(pubs) != 4 {
+		t.Fatalf("%d publishes: %+v", len(pubs), pubs)
+	}
+	if p := pubs[1]; p.Version != nil || len(p.Diagnostics) != 0 {
+		t.Errorf("the lost document's clear = %+v, want no version and no diagnostics", p)
+	}
+	if p := pubs[2]; p.Version != nil || len(p.Diagnostics) == 0 {
+		t.Errorf("after the save = %+v, want no version and the diagnostic", p)
+	}
+	if p := pubs[3]; p.Version == nil || *p.Version != 5 || len(p.Diagnostics) == 0 {
+		t.Errorf("after the change = %+v, want version 5", p)
+	}
+	if raw := string(s.reply(2)["result"]); raw == "null" || raw == "[]" {
+		t.Errorf("completion after the save = %s, want an answer from the saved text", raw)
+	}
+	var before, after []codeAction
+	into(t, s.reply(3)["result"], &before)
+	into(t, s.reply(4)["result"], &after)
+	if len(before) != 0 {
+		t.Errorf("quick fixes with the version unknown = %+v, want none", before)
+	}
+	if len(after) == 0 {
+		t.Errorf("no quick fix after the versioned change")
+	}
+}
+
+// hoverRange is the range of the hover answering id, or nil when there is none.
+func hoverRange(t *testing.T, s *session, id float64) *rng {
+	t.Helper()
+	var h *hover
+	into(t, s.reply(id)["result"], &h)
+	if h == nil {
+		return nil
+	}
+	return h.Range
+}
+
+// wirePublish is a publishDiagnostics as sent, with Version a pointer so that an
+// omitted version is told apart from 0.
+type wirePublish struct {
+	URI         string       `json:"uri"`
+	Version     *int         `json:"version"`
+	Diagnostics []diagnostic `json:"diagnostics"`
+}
+
+func wirePublishes(t *testing.T, s *session) []wirePublish {
+	t.Helper()
+	var pubs []wirePublish
+	for _, m := range s.out {
+		var method string
+		if raw, ok := m["method"]; ok && json.Unmarshal(raw, &method) == nil && method == "textDocument/publishDiagnostics" {
+			var p wirePublish
+			into(t, m["params"], &p)
+			pubs = append(pubs, p)
+		}
+	}
+	return pubs
+}
+
+// A didChange that decodes but leaves out what the protocol requires — the URI, the
+// version, the list of changes, or a change's text — is not taken as "no edit": the
+// document is lost until the editor sends the whole text, as for one that does not
+// decode. With no URI, every open document is.
+func TestAnIncompleteChangeLosesTheDocument(t *testing.T) {
+	edit := map[string]any{
+		"range": map[string]any{"start": map[string]any{"line": 1, "character": 0}, "end": map[string]any{"line": 1, "character": 0}},
+		"text":  "y = 2\n",
+	}
+	for name, params := range map[string]map[string]any{
+		"no version":        {"textDocument": map[string]any{"uri": uri}, "contentChanges": []any{edit}},
+		"no uri":            {"textDocument": map[string]any{"version": 2}, "contentChanges": []any{edit}},
+		"no contentChanges": {"textDocument": map[string]any{"uri": uri, "version": 2}},
+		"null changes":      {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": nil},
+		"a change with no text": {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
+			map[string]any{"range": edit["range"]},
+		}},
+		"a range with no start": {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
+			map[string]any{"range": map[string]any{"end": map[string]any{"line": 0, "character": 1}}, "text": "y"},
+		}},
+		"a negative line": {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
+			map[string]any{"range": map[string]any{
+				"start": map[string]any{"line": -1, "character": 0},
+				"end":   map[string]any{"line": 0, "character": 1},
+			}, "text": "y"},
+		}},
+		"a negative character": {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
+			map[string]any{"range": map[string]any{
+				"start": map[string]any{"line": 0, "character": -1},
+				"end":   map[string]any{"line": 0, "character": 1},
+			}, "text": "y"},
+		}},
+		"a range that ends before it starts": {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
+			map[string]any{"range": map[string]any{
+				"start": map[string]any{"line": 0, "character": 1},
+				"end":   map[string]any{"line": 0, "character": 0},
+			}, "text": "y"},
+		}},
+		"a character that is not a number": {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
+			map[string]any{"range": map[string]any{
+				"start": map[string]any{"line": 0, "character": "0"},
+				"end":   map[string]any{"line": 0, "character": 1},
+			}, "text": "y"},
+		}},
+		"a whole text that is not a string": {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
+			map[string]any{"text": 7},
+		}},
+		"a position with no character": {"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
+			map[string]any{"range": map[string]any{
+				"start": map[string]any{"line": 0},
+				"end":   map[string]any{"line": 0, "character": 1},
+			}, "text": "y"},
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := run(t,
+				msg("initialize", 1, map[string]any{}),
+				open(uri, "x = 1\n"),
+				msg("textDocument/didChange", nil, params),
+				at("textDocument/hover", uri, 2, 0, 0),
+				msg("textDocument/didChange", nil, map[string]any{
+					"textDocument":   map[string]any{"uri": uri, "version": 3},
+					"contentChanges": []any{map[string]any{"text": "zz = 1\n"}},
+				}),
+				at("textDocument/hover", uri, 3, 0, 0),
+				msg("exit", nil, nil),
+			)
+			if raw := string(s.reply(2)["result"]); raw != "null" {
+				t.Errorf("hover after the incomplete change = %s, want null", raw)
+			}
+			// The span is the new text's `zz`, not the old `x`.
+			if r := hoverRange(t, s, 3); r == nil || r.End.Character != 2 {
+				t.Errorf("hover after the whole text = %+v, want the span of `zz`", r)
+			}
+		})
+	}
+	// A whole-text change later in the same batch makes an invalid range before it moot.
+	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(uri, "x = 1\n"),
+		msg("textDocument/didChange", nil, map[string]any{
+			"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
+				map[string]any{"range": map[string]any{
+					"start": map[string]any{"line": -1, "character": 0},
+					"end":   map[string]any{"line": 0, "character": 1},
+				}, "text": "y"},
+				map[string]any{"text": "zz = 1\n"},
+				map[string]any{"range": map[string]any{
+					"start": map[string]any{"line": 1, "character": 0},
+					"end":   map[string]any{"line": 1, "character": 0},
+				}, "text": "w = 2\n"},
+			},
+		}),
+		at("textDocument/hover", uri, 2, 0, 0),
+		at("textDocument/hover", uri, 3, 1, 0),
+		msg("exit", nil, nil),
+	)
+	if r := hoverRange(t, s, 2); r == nil || r.End.Character != 2 {
+		t.Errorf("hover after a batch ending in the whole text = %+v, want the span of `zz`", r)
+	}
+	if r := hoverRange(t, s, 3); r == nil || r.End.Character != 1 {
+		t.Errorf("hover on the edit after the whole text = %+v, want the span of `w`", r)
+	}
+	// So does an earlier entry that does not even decode: a character sent as a string,
+	// or a change that is not an object.
+	s = run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(uri, "x = 1\n"),
+		msg("textDocument/didChange", nil, map[string]any{
+			"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{
+				map[string]any{"range": map[string]any{
+					"start": map[string]any{"line": 0, "character": "0"},
+					"end":   map[string]any{"line": 0, "character": 1},
+				}, "text": "y"},
+				42,
+				map[string]any{"text": "zz = 1\n"},
+			},
+		}),
+		at("textDocument/hover", uri, 2, 0, 0),
+		msg("exit", nil, nil),
+	)
+	if r := hoverRange(t, s, 2); r == nil || r.End.Character != 2 {
+		t.Errorf("hover after undecodable entries then the whole text = %+v, want the span of `zz`", r)
+	}
+	// An empty list is a change with no edits, which the protocol allows.
+	s = run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(uri, "x = 1\n"),
+		msg("textDocument/didChange", nil, map[string]any{
+			"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []any{},
+		}),
+		at("textDocument/hover", uri, 2, 0, 0),
+		msg("exit", nil, nil),
+	)
+	if raw := string(s.reply(2)["result"]); raw == "null" {
+		t.Errorf("hover after an empty change list = null")
 	}
 }

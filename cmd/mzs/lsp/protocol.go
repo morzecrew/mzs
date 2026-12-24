@@ -39,16 +39,10 @@ type didOpenParams struct {
 }
 
 type contentChange struct {
-	// Range is absent for a full-document change, which is the only kind this server
-	// asks for: `TextDocumentSyncKind.Full`. Whole-file compilation is what produces the
-	// diagnostics anyway, so an incremental update would be bookkeeping with nothing
-	// downstream to spend it on.
-	Text string `json:"text"`
-}
-
-type didChangeParams struct {
-	TextDocument versionedTextDocumentIdentifier `json:"textDocument"`
-	Changes      []contentChange                 `json:"contentChanges"`
+	// Range is the span Text replaces. It is absent when Text is the whole document,
+	// which a client may still send under incremental sync.
+	Range *rng   `json:"range,omitempty"`
+	Text  string `json:"text"`
 }
 
 type didCloseParams struct {
@@ -128,8 +122,20 @@ type textEdit struct {
 // which bounds what an include may reach. workspaceFolders supersedes rootUri, and both
 // may be absent — an editor with a single loose file open has no workspace.
 type initializeParams struct {
-	RootURI          string            `json:"rootUri"`
-	WorkspaceFolders []workspaceFolder `json:"workspaceFolders"`
+	RootURI          string             `json:"rootUri"`
+	WorkspaceFolders []workspaceFolder  `json:"workspaceFolders"`
+	Capabilities     clientCapabilities `json:"capabilities"`
+}
+
+// clientCapabilities is the part of what the client can do that changes an answer: a
+// client that applies versioned edits gets quick fixes it will refuse to apply to a
+// document that has changed since.
+type clientCapabilities struct {
+	Workspace struct {
+		WorkspaceEdit struct {
+			DocumentChanges bool `json:"documentChanges"`
+		} `json:"workspaceEdit"`
+	} `json:"workspace"`
 }
 
 type workspaceFolder struct {
@@ -155,12 +161,81 @@ type serverCapabilities struct {
 	DocumentFormattingProvider bool                    `json:"documentFormattingProvider"`
 	CompletionProvider         completionOptions       `json:"completionProvider"`
 	DocumentSymbolProvider     bool                    `json:"documentSymbolProvider"`
+	CodeActionProvider         codeActionOptions       `json:"codeActionProvider"`
+	SignatureHelpProvider      signatureHelpOptions    `json:"signatureHelpProvider"`
 }
 
 type textDocumentSyncOptions struct {
-	OpenClose bool `json:"openClose"`
-	Change    int  `json:"change"` // 1 = full text on every change
-	Save      bool `json:"save"`
+	OpenClose bool        `json:"openClose"`
+	Change    int         `json:"change"` // 2 = only the edited spans on each change
+	Save      saveOptions `json:"save"`
+}
+
+// saveOptions asks for the text on every save, so that a document whose changes the
+// server lost can be brought back by a save as well as by a whole-text change.
+type saveOptions struct {
+	IncludeText bool `json:"includeText"`
+}
+
+type codeActionOptions struct {
+	CodeActionKinds []string `json:"codeActionKinds"`
+}
+
+type signatureHelpOptions struct {
+	TriggerCharacters   []string `json:"triggerCharacters"`
+	RetriggerCharacters []string `json:"retriggerCharacters,omitempty"`
+}
+
+// codeActionParams is a request for the actions available over a range. The client
+// sends the diagnostics it shows there; the server answers from its own compile of the
+// text instead, which is what the fix-its belong to.
+type codeActionParams struct {
+	TextDocument textDocumentIdentifier `json:"textDocument"`
+	Range        rng                    `json:"range"`
+	Context      codeActionContext      `json:"context"`
+}
+
+type codeActionContext struct {
+	// Only is the kinds the client asked for, or nothing for every kind.
+	Only []string `json:"only,omitempty"`
+}
+
+type codeAction struct {
+	Title       string        `json:"title"`
+	Kind        string        `json:"kind"`
+	Diagnostics []diagnostic  `json:"diagnostics"`
+	IsPreferred bool          `json:"isPreferred"`
+	Edit        workspaceEdit `json:"edit"`
+}
+
+// workspaceEdit is one of two shapes. documentChanges names the document's version, so
+// a client applies the edits only to the text they were computed for; changes is the
+// plain form, for a client that cannot check a version.
+type workspaceEdit struct {
+	Changes         map[string][]textEdit `json:"changes,omitempty"`
+	DocumentChanges []textDocumentEdit    `json:"documentChanges,omitempty"`
+}
+
+type textDocumentEdit struct {
+	TextDocument versionedTextDocumentIdentifier `json:"textDocument"`
+	Edits        []textEdit                      `json:"edits"`
+}
+
+type signatureHelp struct {
+	Signatures      []signatureInformation `json:"signatures"`
+	ActiveSignature int                    `json:"activeSignature"`
+	ActiveParameter int                    `json:"activeParameter"`
+}
+
+type signatureInformation struct {
+	Label         string                 `json:"label"`
+	Documentation *markupContent         `json:"documentation,omitempty"`
+	Parameters    []parameterInformation `json:"parameters"`
+}
+
+// parameterInformation names a parameter by the text it has in the signature's label.
+type parameterInformation struct {
+	Label string `json:"label"`
 }
 
 type completionOptions struct {

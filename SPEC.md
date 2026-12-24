@@ -4833,6 +4833,11 @@ else" (I1) cannot buy a client for that.
 | `textDocument/completion` | members after a `.` — a script module's exports, with their doc comments, after its include name — and names, modules and keywords elsewhere |
 | `textDocument/formatting` | the whole document through §15.1 |
 | `textDocument/documentSymbol` | the outline: what the file declares, in source order |
+| `textDocument/codeAction` | a `quickfix` for each diagnostic in the range that carries a fix-it (§17), its edits checked against the text first. A client that applies versioned edits gets them as `documentChanges` naming the document's version, so it refuses a fix the text has since moved past |
+| `textDocument/signatureHelp` | the parameters of the call the cursor is inside, with the active one marked by position or by `name =`: a builtin's, a method's or a module member's from the §12 table, and a `fn` or `record` of the file or of an `include … from` module with the first line of its doc comment (§3.2). A `.` call of a script function passes the receiver as the first parameter (§4.3) |
+
+Changes are synchronised incrementally: after opening a file the client sends the edited
+spans, which the server applies in order.
 
 Two decisions worth stating. **Every capability is installed while checking** — `include
 time` is not an error in an editor, because which flags the program will be run with is not
@@ -5165,6 +5170,25 @@ Rules:
   back.
 * Every row of §5.6 is a diagnostic with a fixed message, produced by the lexer or parser
   before any other error can cascade from it.
+* A compile diagnostic whose message names **one mechanical change** carries it as a
+  fix-it, `Error.Fix` or `Warning.Fix`: a title and edits, each replacing text on one line
+  that it quotes exactly (`Old`), so a tool holding a changed copy can tell it no longer
+  applies. These carry one:
+  - these §5.6 rows, where the edit leaves code that parses: `def` → `fn`, `not` → `!`
+    and `loop` → `while true` where the word starts an expression; `and`/`or` →
+    `&&`/`||` where it follows an operand; `elsif` → `else if` right after an `if` with
+    no `else`, on its line or the next; `...` → `..<`; `::` → `.`; a `?` ending a name
+    removed; and `unless c`/`until c` → `if !(c)`/`while !(c)`;
+  - every "did you mean" of a compile error, which replaces the name with the suggestion;
+  - a module used without its `include` (§12.8), which adds the line ahead of the first
+    statement that is not an include, and ahead of that statement's `##` documentation
+    (§3.2), so a `#!` line and a header comment stay first;
+  - the `assign-in-condition` warning, which writes `==`.
+
+  A message that asks a person to restructure code (`do … end`, `rescue`, `import`, the
+  `to_*` conversions) carries none, and neither does a runtime error. Like messages,
+  which diagnostics carry a fix and what it says may change (§21.2); the shape of `Fix`
+  and `Edit` is API (§21.1).
 * Warnings never fail a compile unless `StrictWarnings`. Each has a **code**, printed in
   brackets after the message (`… never used [unused-variable]`). The code is stable
   (§21.1) and the message is not (§21.2), so the code is what a program, a host and an

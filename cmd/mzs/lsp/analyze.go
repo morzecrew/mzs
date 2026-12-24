@@ -62,27 +62,43 @@ var errNoFS = errors.New("mzs lsp: the language server does not read files")
 // diagnostics: the errors of §17 and the warnings of §11.5, each pointing where the
 // compiler pointed.
 func diagnose(d *document) []diagnostic {
+	found := analyze(d)
+	out := make([]diagnostic, len(found))
+	for i, f := range found {
+		out[i] = f.diag
+	}
+	return out
+}
+
+// finding is one diagnostic with the fix-it the compiler attached to it, if any.
+type finding struct {
+	diag diagnostic
+	fix  *mzs.Fix
+}
+
+// analyze is diagnose keeping each diagnostic's fix-it, for the code actions.
+func analyze(d *document) []finding {
 	in := mzs.New(checkOptions())
 	prog, err := in.Compile(d.name(), d.text)
-	out := []diagnostic{}
+	out := []finding{}
 	for _, e := range flatten(err) {
-		out = append(out, diagnostic{
+		out = append(out, finding{diagnostic{
 			Range:    d.spanAt(e.Line, e.Col),
 			Severity: severityError,
 			Source:   "mzs",
 			Code:     e.Kind,
 			Message:  e.Msg,
-		})
+		}, e.Fix})
 	}
 	if prog != nil {
 		for _, w := range prog.Warnings() {
-			out = append(out, diagnostic{
+			out = append(out, finding{diagnostic{
 				Range:    d.spanAt(w.Line, w.Col),
 				Severity: severityWarning,
 				Source:   "mzs",
 				Code:     w.Code,
 				Message:  w.Msg,
-			})
+			}, w.Fix})
 		}
 	}
 	return out
@@ -113,7 +129,7 @@ func flatten(err error) []*mzs.Error {
 // caret under its first letter, and it is what the terminal renderer already does.
 func (d *document) spanAt(line, col int) rng {
 	start := d.lspPosition(line, col)
-	text := d.lineText(line - 1)
+	text := d.sourceLine(line - 1) // compiler columns, which do not count a BOM
 	n := 0
 	for _, r := range runeSuffix(text, col-1) {
 		if !token.IsIdentPart(r) {
@@ -816,14 +832,29 @@ func isFileIn(dir, rel string) bool {
 	return err == nil && !info.IsDir()
 }
 
-// readIn reads rel inside dir through os.Root.
+// readIn reads rel inside dir through os.Root. Only a regular file is read: a FIFO or
+// a device could block the serial dispatcher, and every request behind it. The file is
+// opened once, without waiting, and checked through the handle it is read from, so it
+// cannot be swapped for something else between the check and the read.
 func readIn(dir, rel string) ([]byte, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
-	return root.ReadFile(rel)
+	f, err := root.OpenFile(rel, os.O_RDONLY|openNonblock, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: not a regular file", rel)
+	}
+	return io.ReadAll(f)
 }
 
 // libDirs is the CLI's library search path: $MZSPATH when it is set, `~/.mzs/lib` when

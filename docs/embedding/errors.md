@@ -17,6 +17,7 @@ type Error struct {
 	Col   int
 	Stack []Frame  // innermost first; Frame{Fn, File string; Line, Col int}
 	Data  Value    // payload of raise(dict)
+	Fix   *Fix     // the fix-it, on a compile error whose message names one; else nil
 }
 
 func (e *Error) Error() string      // "script.mzs:3:12: type: cannot add string to int"
@@ -25,6 +26,40 @@ func (e *Error) Catchable() bool    // whether `try … else …` may swallow it
 func (e *Error) ErrorValue() Value  // the dict a `try X else (e) -> …` arm binds
 
 func FormatTrace(stack []Frame) []string // the CLI's lines for a stack; diagnostic text
+```
+
+A `Fix` is the change a message such as `use 'fn'` or `did you mean 'lower'?` asks for,
+as edits a tool can apply. `Warning` carries one too.
+
+```go
+type Fix struct {
+	Title string // "Replace with 'lower'"
+	Edits []Edit // in source order, never overlapping
+}
+
+type Edit struct {
+	Line, Col int    // where Old starts: lines from 1, columns in runes from 1
+	Old, New  string // Old is on one line, exactly as compiled; "" inserts
+}
+```
+
+Apply the edits last first, so the positions of the ones still to come stay true. A fix
+belongs to the exact text that was compiled: apply it to that text, and if the buffer may
+have changed since, compare it with what you compiled (or its revision) first, and
+compile again when it differs. `Old` is a last check, not a substitute: a host that finds
+`Old` missing where it says drops the fix, but an insertion has an empty `Old`, and a
+replaced word can also stand at the same place in changed code. Positions count the source as the lexer reads it, without a leading byte-order
+mark: on line 1 of a buffer that starts with U+FEFF, column 1 is the character after the
+mark, so an insertion there goes after it. Only a mechanical change gets a `Fix`. A message that asks a person to restructure
+code (`use braces: if c { … }`) has none, and neither does a runtime error, which points
+at an expression that ran rather than at text to change.
+
+```go
+_, err := in.Compile("f.mzs", `s = "A"`+"\n"+`t = s.downcase`)
+var e *mzs.Error
+errors.As(err, &e)
+fmt.Println(e.Fix.Title)    // Replace with 'lower'
+fmt.Println(e.Fix.Edits[0]) // {2 7 downcase lower}
 ```
 
 A `Frame` is a call site: `Fn` was called from `File:Line:Col`, innermost first. The error's
@@ -196,6 +231,7 @@ lists them), and `Options.AllowWarnings` drops the codes a host does not want be
 p, _ := in.Compile("w.mzs", "x = 1\nif x = 2 { 3 }")
 fmt.Println(p.Warnings())          // [2:6: warning: '=' assigns; did you mean '==' ? [assign-in-condition]]
 fmt.Println(p.Warnings()[0].Code)  // assign-in-condition
+fmt.Println(p.Warnings()[0].Fix)   // &{Replace with '==' [{2 6 = ==}]}
 ```
 
 ## See also

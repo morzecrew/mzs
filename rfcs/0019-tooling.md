@@ -1,6 +1,6 @@
 # RFC 0019 — Tooling: lint, doc comments, coverage, profile, and the rest of the LSP
 
-**Status:** Partly landed: §1 (#37), §2 (#38), §3 (#39), §4 (#40) · **Area:** tools · **Depends on:** 0009 (frames carry files) · **Audit:** T1–T4
+**Status:** Draft (partially landed): §1 (#37), §2 (#38), §3 (#39), §4 (#40), §5 code actions, signature help and incremental sync (#43) · **Area:** tools · **Depends on:** 0009 (frames carry files) · **Audit:** T1–T4
 
 ## Summary
 
@@ -309,3 +309,60 @@ Decisions:
     longer keeps every compiled tree.
   * **Linked test files:** `mzs test --cover` resolves symbolic links before it leaves
     test files out.
+
+### Part 5a: code actions, signature help, incremental sync (#43)
+
+Three of §5's six items landed in `mzs/errors.go`, `mzs/interp.go`, `internal/parser`
+and `cmd/mzs/lsp`, with SPEC §15.3 and §17, `docs/cli/tools.md` and
+`docs/embedding/errors.md`. Still to come in part 5b: `textDocument/references`,
+`textDocument/rename` and `workspace/didChangeWatchedFiles`. Decisions:
+
+* **Fix-its are part of the diagnostic, not a table in the server.**
+  * `Error.Fix` and `Warning.Fix` carry a title and edits. Each edit is a line, a rune
+    column, the exact text it replaces (`Old`) and the new text.
+  * The parser and the compiler attach them where the message is made, from the same
+    tables (§5.6, §19.2), so a message and its fix cannot drift apart.
+  * `Old` makes a stale fix detectable. The server checks every edit against the
+    document before offering it, and a host can do the same.
+* **Only mechanical changes.** Each of these gets a fix:
+  - a §5.6 row with one answer, where that answer parses in place: `not`, `def` and
+    `loop` where they start an expression, `and`/`or` after an operand, `elsif` right
+    after an `if` with no `else`, `...`, `::`, a trailing `?`. `:name` has one answer
+    too but carries no fix in this part;
+  - every compile-time "did you mean";
+  - a missing `include`, added above the first statement after the includes and above
+    that statement's `##` documentation, so a `#!` line and a header comment stay first
+    and a doc comment stays attached. A statement starts at its first token, which for
+    `f(…) if c` is the `f`, not the modifier;
+  - `assign-in-condition`.
+
+  `do … end`, `then`, `rescue`, `import`/`require`/`use` and the `to_*` conversions need
+  a person and get nothing.
+  * `unless c`/`until c` become `if !(c)`/`while !(c)`, as three edits that wrap the
+    condition the parser read.
+  * A condition that itself failed to parse gets no fix.
+* **No fix on a runtime error.** It points at an expression that ran. The name it
+  complains about is not necessarily spelled at that position.
+* **Code actions recompile.** `textDocument/codeAction` compiles the document again and
+  answers from that compile, not from the diagnostics the client sends back. A fix
+  belongs to the text the server holds, and a compile is cheap next to a keystroke.
+  The edit names the version of that text (`documentChanges`) when the client says it
+  can check one, so a fix offered before a keystroke is refused after it rather than
+  applied to a span that moved. A client without that capability gets plain `changes`.
+* **Signature help reads tokens, not a tree.**
+  * A call being typed does not parse. The server walks the tokens before the cursor
+    back to the innermost unclosed `name(`, counting that call's commas.
+  * A `[` or a nameless `(` starts the count over: the commas inside it are not the
+    call's.
+  * A `{` ends the search: the cursor is in a block, not typing an argument.
+  * The file's `fn`s and `record`s come from `internal/doccomment` when the file parses.
+    Otherwise they are read off the tokens: `fn name(` outside braces, signature as
+    written, `##` comment above.
+  * Parameters are labelled by their text in the signature.
+  * `name =` marks the parameter of that name, and a `*rest` takes every argument past it.
+  * A `.` call of a script function passes the receiver as the first parameter (UFCS).
+* **Incremental sync applies changes in order**, each against the text the previous one
+  left, converting UTF-16 positions to byte offsets. A change without a range replaces
+  the whole text, as the protocol allows.
+* **Open question, answered for now:** `mzs fmt --fix` does not land here. The fixes now
+  exist as data, so it is a small follow-up if bulk application is wanted.
