@@ -123,6 +123,12 @@ func TestEnvConstGuard(t *testing.T) {
 	if outer.IsConst("other") {
 		t.Fatal("IsConst of an unbound name = true, want false")
 	}
+	// The flag belongs to the binding, not the name: a later binding of the name in the
+	// same scope, which a host may make, is not a const.
+	outer.Define("rate", Nil())
+	if outer.IsConst("rate") || outer.constHere("rate") {
+		t.Fatal("a later binding of the name in the const's scope is taken for the const")
+	}
 }
 
 // TestConstRunTimeGuard pins the writes only the run-time flag can refuse: a function whose

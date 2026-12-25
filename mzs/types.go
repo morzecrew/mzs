@@ -258,9 +258,10 @@ type Env struct {
 	parent *Env
 	names  []string
 	slots  []Value
-	// consts holds the names a `const` bound in this scope (RFC 0004). It stays nil for
-	// a scope without one.
-	consts map[string]bool
+	// consts holds the slots a `const` bound in this scope (RFC 0004), by slot rather
+	// than by name, so a later binding of the same name here is not taken for it. It
+	// stays nil for a scope without one.
+	consts map[int]bool
 }
 
 // newEnv creates a scope with room for size locals.
@@ -309,25 +310,44 @@ func (e *Env) Define(name string, v Value) int {
 	return len(e.slots) - 1
 }
 
-// MarkConst records that name, just bound in this scope, is a const.
+// MarkConst records that the binding of name just made in this scope is a const.
 func (e *Env) MarkConst(name string) {
-	if e.consts == nil {
-		e.consts = map[string]bool{}
+	i := e.slotOf(name)
+	if i < 0 {
+		return
 	}
-	e.consts[name] = true
+	if e.consts == nil {
+		e.consts = map[int]bool{}
+	}
+	e.consts[i] = true
 }
 
 // IsConst reports whether the nearest binding of name is a const, which is the binding
 // `=` would write.
 func (e *Env) IsConst(name string) bool {
 	for s := e; s != nil; s = s.parent {
-		for i := len(s.names) - 1; i >= 0; i-- {
-			if s.names[i] == name {
-				return s.consts[name]
-			}
+		if i := s.slotOf(name); i >= 0 {
+			return s.consts[i]
 		}
 	}
 	return false
+}
+
+// constHere reports whether this scope's own binding of name is a const, which is what
+// `:=` would shadow.
+func (e *Env) constHere(name string) bool {
+	i := e.slotOf(name)
+	return i >= 0 && e.consts[i]
+}
+
+// slotOf is the slot of this scope's latest binding of name, or -1.
+func (e *Env) slotOf(name string) int {
+	for i := len(e.names) - 1; i >= 0; i-- {
+		if e.names[i] == name {
+			return i
+		}
+	}
+	return -1
 }
 
 // Set is `=`: assign where the name already lives, otherwise create it here.

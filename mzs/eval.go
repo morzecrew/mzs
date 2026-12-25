@@ -1394,7 +1394,7 @@ func (e ev) assignName(n *ast.AssignExpr, t *ast.Ident) (Value, error) {
 // cannot.
 func (e ev) guardConst(name string, op token.Kind, pos token.Pos) error {
 	if op == token.DECLARE {
-		if !e.env.consts[name] {
+		if !e.env.constHere(name) {
 			return nil
 		}
 	} else if !e.env.IsConst(name) {
