@@ -90,7 +90,7 @@ not allow network access calls `Unregister("http")`, see
 
 | Field | Default | Notes |
 |---|---|---|
-| `StrictWarnings` | `false` | promotes `Program.Warnings()` to a compile error |
+| `StrictWarnings` | `false` | promotes `Program.Warnings()` to a compile error (in 0.7.0, all but `assign-to-declaration` and `assign-outward`) |
 | `Timeout` | `1s` | wall clock per Run; negative disables the deadline |
 | `StepBudget` | `5000000` | `-1` disables |
 | `MaxDepth` | `200` | call/recursion depth; cannot be disabled |

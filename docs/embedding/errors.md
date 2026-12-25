@@ -223,7 +223,9 @@ try fatal() else "caught"   => eval:1:5: raise: cannot continue: mzs: fatal
 ## Warnings
 
 `Compile` succeeds with warnings; `Options.StrictWarnings` turns the first one into a
-syntax error. Each `Warning` has a `Code`, the stable name of its rule (CLI diagnostics
+syntax error. In 0.7.0 it skips `assign-to-declaration` and `assign-outward`, the first
+step of a staged break (RFC 0004): a strict host that must refuse those now checks
+`Program.Warnings()` for their codes. Each `Warning` has a `Code`, the stable name of its rule (CLI diagnostics
 lists them), and `Options.AllowWarnings` drops the codes a host does not want before
 `StrictWarnings` sees them.
 
