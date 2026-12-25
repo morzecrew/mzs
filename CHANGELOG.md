@@ -40,8 +40,9 @@ Nothing yet.
   later. `assign-outward` fires on a plain `=` in a named function's body that writes a
   binding outside the function without reading it first in that body: `rate = 1; fn set() {
   rate = 2 }` says `'=' assigns to 'rate' declared outside this function; use ':=' for a
-  local`. A counter (`n = n + 1`, `n += 1`) reads first and is not reported, and neither is
-  a closure setting a variable of the function it is in. SPEC §17;
+  local`, and a `fn` or `record` declared inside a named function that replaces such a
+  binding is reported the same way. A counter (`n = n + 1`, `n += 1`) reads first and is
+  not reported, and neither is a closure setting a variable of the function it is in. SPEC §17;
   [docs/cli/diagnostics.md](docs/cli/diagnostics.md).
 
 ### Changed

@@ -118,12 +118,18 @@ this one MINOR:
   for every write the const check refuses, aimed at a name a named `fn` or a `record`
   bound. That includes a second `fn` or `record` of the name and a `:=` of it in the same
   scope; an inner scope's `:=` and a parameter stay new bindings. A function body that runs
-  later counts, as it does for a const. A `fn` or `record` inside a function body that
-  binds a name outside the function is taken as that binding's declaration for the writes
-  from function bodies decided after it, whichever is called first: the compiler cannot see
-  call order, and the const check makes the same choice.
-* `assign-outward`: a plain `=` (or a destructuring `=`) in a named `fn`'s body writing a
-  binding outside that function, with no read of the name earlier in the body. The design
+  later counts, as it does for a const. A `fn` or `record` is a declaration only for a
+  binding in its own function. One inside a function body that writes a binding outside
+  that function is not: which binding it writes, and which writes come after it, depend on
+  when the body is called, which the compiler cannot see. Part 2 first tried carrying such
+  a site to the outer binding, and each attempt left a case where source order or call
+  order picked the wrong code. That write is reported as `assign-outward` instead, the
+  conservative choice: the warning sits on the declaration that reaches outward, and
+  renaming it is the fix.
+* `assign-outward`: a plain `=` (or a destructuring `=`, or a nested named `fn` or
+  `record`) in a named `fn`'s body writing a binding outside that function, with no read of
+  the name earlier in the body. A compound operator reads its target before its value
+  runs. The design
   says "a function body"; part 2 takes the narrower reading: a **closure** inside a function
   is part of that function's body, so `xs.each { (x) -> found = true }` setting a flag of
   the function it is in is not reported, nor is a closure at file scope writing a file

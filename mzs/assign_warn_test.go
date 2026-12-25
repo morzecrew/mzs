@@ -29,13 +29,18 @@ func TestAssignWarnings(t *testing.T) {
 		{"a nested fn reusing a binding", "fn outer() {\n  f := 0\n  fn f() { 1 }\n  f = 2\n  f\n}\nouter()", []string{"4:assign-to-declaration"}},
 		{"a nested record reusing a binding", "fn outer() {\n  R := 0\n  record R(a)\n  R = 2\n  R\n}\nouter()", []string{"4:assign-to-declaration"}},
 		{"through an include mark, the declaration warning only", "fn json() { 1 }\nfn outer() {\n  include json\n  fn inner() { json = 1 }\n  inner()\n}\nouter()", []string{"3:assign-to-declaration", "4:assign-to-declaration"}},
-		{"a nested fn writing a file binding", "x = 0\nfn f() {\n  fn x() { 1 }\n  x = 1\n}\nf()", []string{"4:assign-to-declaration"}},
-		{"a nested fn before its function's own :=", "x = 0\nfn f() {\n  fn x() { 1 }\n  x := 2\n  x\n}\nfn g() { x = 3 }\nf()\ng()", []string{"7:assign-to-declaration"}},
+		{"a nested fn writing a file binding", "x = 0\nfn f() {\n  fn x() { 1 }\n  x = 1\n}\nf()", []string{"3:assign-outward", "4:assign-outward"}},
+		{"a nested fn before its function's own :=", "x = 0\nfn f() {\n  fn x() { 1 }\n  x := 2\n  x\n}\nfn g() { x = 3 }\nf()\ng()", []string{"7:assign-outward"}},
 		{"a later local the nested fn ran before", "x = 0\nfn f(flag) {\n  if flag { fn x() { 1 } }\n  x := 2\n  cb = { x = 3 }\n  cb()\n  x\n}\nf(true)", nil},
-		{"a same-scope write after a carried site", "fn outer() {\n  x := 0\n  fn inner() { fn x() { 1 } }\n  inner()\n  x = 1\n}\nouter()", []string{"5:assign-to-declaration"}},
-		{"a carried site before a later declaration", "fn outer() {\n  x := 0\n  fn inner() { fn x() { 1 } }\n  inner()\n  x = 1\n  fn x() { 2 }\n}\nouter()", []string{"3:assign-to-declaration", "5:assign-to-declaration", "6:assign-to-declaration"}},
-		{"a nested fn of a name bound later", "fn f() { fn x() { 1 } }\nx = 0\nfn g() { x = 2 }\nf()\ng()", []string{"3:assign-to-declaration"}},
-		{"a nested record of a name bound later", "fn f() { record x(a) }\nx = 0\nfn g() { x = 2 }\nf()\ng()", []string{"3:assign-to-declaration"}},
+		{"a nested fn writing its caller's binding", "fn outer() {\n  x := 0\n  fn inner() { fn x() { 1 } }\n  inner()\n  x = 1\n}\nouter()", []string{"3:assign-outward"}},
+		{"a nested fn writing its caller's binding, then :=", "fn outer() {\n  x := 0\n  fn inner() { fn x() { 1 } }\n  inner()\n  x := 1\n  x\n}\nouter()", []string{"3:assign-outward"}},
+		{"sibling order does not change the codes", "fn outer() {\n  x := 0\n  fn a() { x = 1 }\n  fn b() { fn x() { 2 } }\n  a()\n  b()\n}\nouter()", []string{"3:assign-outward", "4:assign-outward"}},
+		{"sibling order does not change the codes, swapped", "fn outer() {\n  x := 0\n  fn b() { fn x() { 2 } }\n  fn a() { x = 1 }\n  a()\n  b()\n}\nouter()", []string{"3:assign-outward", "4:assign-outward"}},
+		{"a compound target is read before its value", "n = 1\nfn f() { n += (n = 2) }\nf()", nil},
+		{"a ??= target is read before its value", "n = nil\nfn f() { n ??= (n = 2) }\nf()", nil},
+		{"a nested fn writing a binding a later fn declares", "fn outer() {\n  x := 0\n  fn inner() { fn x() { 1 } }\n  inner()\n  x = 1\n  fn x() { 2 }\n}\nouter()", []string{"3:assign-to-declaration"}},
+		{"a nested fn of a name bound later", "fn f() { fn x() { 1 } }\nx = 0\nfn g() { x = 2 }\nf()\ng()", []string{"1:assign-outward", "3:assign-outward"}},
+		{"a nested record of a name bound later", "fn f() { record x(a) }\nx = 0\nfn g() { x = 2 }\nf()\ng()", []string{"1:assign-outward", "3:assign-outward"}},
 		{"a := in an inner scope shadows", "fn f() { 1 }\nfn g() {\n  f := 2\n  f\n}\ng()", nil},
 		{"a parameter shadows", "fn f() { 1 }\nfn g(f) {\n  f = 2\n  f\n}\ng(1)", nil},
 		{"calling a fn is not a write", "fn f() { 1 }\nf()", nil},
@@ -79,7 +84,7 @@ func TestAssignWarnings(t *testing.T) {
 
 func TestAssignWarningMessages(t *testing.T) {
 	t.Parallel()
-	prog, err := New(DefaultOptions()).Compile("w.mzs", "fn f() { 1 }\nf = 2\nrate = 1\nfn set() { rate = 2 }\n[f, set]")
+	prog, err := New(DefaultOptions()).Compile("w.mzs", "fn f() { 1 }\nf = 2\nrate = 1\nfn set() { rate = 2 }\nfn reset() { record rate(a) }\n[f, set, reset]")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,6 +95,7 @@ func TestAssignWarningMessages(t *testing.T) {
 	want := []string{
 		"'f' is a function declared at 1:4; assigning to it replaces it",
 		"'=' assigns to 'rate' declared outside this function; use ':=' for a local",
+		"this record replaces 'rate' declared outside this function; rename it for a local",
 	}
 	if !slices.Equal(msgs, want) {
 		t.Errorf("messages = %q, want %q", msgs, want)

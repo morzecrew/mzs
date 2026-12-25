@@ -224,9 +224,9 @@ type pendingWrite struct {
 	outFn   *cscope
 	read    bool
 	outside bool
-	// decl is set for a named `fn` or a `record` writing a binding across a function
-	// boundary: the binding it settles on records the site, for later writes there.
-	decl *declSite
+	// kind is "function" or "record" for the write a named `fn` or a `record` makes to a
+	// binding outside it, "" for an assignment; it only words assign-outward.
+	kind string
 }
 
 type compiler struct {
@@ -666,8 +666,12 @@ func (c *compiler) declWarn(name string, pos token.Pos, d declSite) {
 // write is decided where it settles (settlePending), once every scope it passes is known:
 // a binding the function itself makes later may receive it, an include mark does not, and
 // a write the assign-to-declaration warning covers is left to it.
-func (c *compiler) warnOutward(name string, pos token.Pos) {
-	c.warnAt(pos, "assign-outward", "'=' assigns to '%s' declared outside this function; use ':=' for a local", name)
+func (c *compiler) warnOutward(w *pendingWrite) {
+	if w.kind != "" {
+		c.warnAt(w.pos, "assign-outward", "this %s replaces '%s' declared outside this function; rename it for a local", w.kind, w.name)
+		return
+	}
+	c.warnAt(w.pos, "assign-outward", "'=' assigns to '%s' declared outside this function; use ':=' for a local", w.name)
 }
 
 // inFunc reports whether the code being compiled runs when a function is called rather
@@ -711,18 +715,6 @@ func (c *compiler) notePending(name string, pos token.Pos, own bool) {
 func (c *compiler) settlePending() {
 	s := c.scope
 	var up []*pendingWrite
-	// carried holds the sites of declarations whose writes settled on this scope's
-	// bindings in this pass: a write here that comes after one reaches that declaration,
-	// deferred or not.
-	var carried map[string]declSite
-	carry := func(w *pendingWrite) {
-		if carried == nil {
-			carried = map[string]declSite{}
-		}
-		if _, ok := carried[w.name]; !ok {
-			carried[w.name] = *w.decl
-		}
-	}
 	for _, w := range s.pending {
 		if decl, ok := s.consts[w.name]; ok && w.deferred {
 			c.constError(w.name, w.pos, decl)
@@ -730,31 +722,11 @@ func (c *compiler) settlePending() {
 		}
 		if d, ok := s.decls[w.name]; ok && w.deferred {
 			c.declWarn(w.name, w.pos, d)
-			if w.decl != nil && s.names[w.name] && !s.marks[w.name] {
-				carry(w)
-			}
 			continue
 		}
-		// A declaration's write that meets a binding before crossing a function boundary
-		// met one made after it ran (noteDeclAt checked those scopes and found none): it
-		// wrote further out.
-		later := w.decl != nil && !w.deferred
-		if s.names[w.name] && !s.marks[w.name] && (s != w.scope || !w.own) && !later {
-			if d, ok := carried[w.name]; ok {
-				c.declWarn(w.name, w.pos, d)
-				continue
-			}
+		if s.names[w.name] && !s.marks[w.name] && (s != w.scope || !w.own) {
 			if _, decl := s.decls[w.name]; w.outside && !w.read && !decl {
-				c.warnOutward(w.name, w.pos)
-			}
-			if w.decl != nil {
-				if s.decls == nil {
-					s.decls = map[string]declSite{}
-				}
-				if _, ok := s.decls[w.name]; !ok {
-					s.decls[w.name] = *w.decl
-				}
-				carry(w)
+				c.warnOutward(w)
 			}
 			continue
 		}
@@ -1240,18 +1212,19 @@ func (c *compiler) fnName(n *ast.FnDecl) {
 		c.bindAt(n.Name, n.NamePos, resolve.Fn, resolve.Name)
 		c.noteDecl(n.Name, n.NamePos, "function")
 		c.notePending(n.Name, n.NamePos, true)
-		c.carryDecl(n.Name, n.NamePos, "function")
+		c.declWrite(n.Name, n.NamePos, "function")
 		return
 	}
 	c.writeKnown(n.Name, n.NamePos)
 	c.useAt(n.Name, n.NamePos, resolve.Name, true)
 	c.noteDeclAt(n.Name, n.NamePos, "function")
+	c.declWrite(n.Name, n.NamePos, "function")
 }
 
 // noteDeclAt records a named `fn` or a `record` that writes a binding already there,
-// on the binding it writes, keeping a site recorded first. Across a function boundary
-// the binding a declaration writes depends on when the body runs, so its pending write
-// carries the site and the scope it settles in records it (settlePending).
+// on the binding it writes, keeping a site recorded first. A binding outside the
+// function is not given the site: which binding the declaration writes depends on when
+// the body runs, so its write is an outward one instead (declWrite).
 func (c *compiler) noteDeclAt(name string, pos token.Pos, kind string) {
 	for s := c.scope; s != nil; s = s.parent {
 		if s.names[name] && !s.marks[name] {
@@ -1264,18 +1237,28 @@ func (c *compiler) noteDeclAt(name string, pos token.Pos, kind string) {
 			return
 		}
 		if s.fn {
-			break
+			return
 		}
 	}
-	c.carryDecl(name, pos, kind)
 }
 
-// carryDecl puts a declaration's site on the pending write it just recorded, so the
-// binding that write settles on records it (settlePending).
-func (c *compiler) carryDecl(name string, pos token.Pos, kind string) {
-	if n := len(c.scope.pending); n > 0 {
-		if w := c.scope.pending[n-1]; w.name == name && w.pos == pos {
-			w.decl = &declSite{pos: pos, kind: kind}
+// declWrite makes the pending write a named `fn` or a `record` just recorded a candidate
+// for assign-outward, as a plain `=` is: one that reaches a binding outside the nearest
+// named function replaces it (RFC 0004).
+func (c *compiler) declWrite(name string, pos token.Pos, kind string) {
+	n := len(c.scope.pending)
+	if n == 0 {
+		return
+	}
+	w := c.scope.pending[n-1]
+	if w.name != name || w.pos != pos {
+		return
+	}
+	w.kind = kind
+	for s := c.scope; s != nil; s = s.parent {
+		if s.named {
+			w.outFn, w.read = s, s.reads[name]
+			return
 		}
 	}
 }
@@ -1348,11 +1331,12 @@ func (c *compiler) record(n *ast.RecordDecl) {
 		c.bindAt(n.Name, n.NamePos, resolve.Record, resolve.Name)
 		c.noteDecl(n.Name, n.NamePos, "record")
 		c.notePending(n.Name, n.NamePos, true)
-		c.carryDecl(n.Name, n.NamePos, "record")
+		c.declWrite(n.Name, n.NamePos, "record")
 	} else {
 		c.writeKnown(n.Name, n.NamePos)
 		c.useAt(n.Name, n.NamePos, resolve.Name, true)
 		c.noteDeclAt(n.Name, n.NamePos, "record")
+		c.declWrite(n.Name, n.NamePos, "record")
 	}
 	c.declareRecord(n)
 	c.funcScope(n.Fields, nil, false, resolve.Field)
@@ -1756,6 +1740,11 @@ func (c *compiler) assign(n *ast.AssignExpr) {
 		n.Target = c.expr(t)
 	case *ast.FieldExpr:
 		c.fieldTarget(t)
+	}
+	if t, ok := n.Target.(*ast.Ident); ok && n.Op != token.ASSIGN && n.Op != token.DECLARE && c.known(t.Name) {
+		// A compound operator reads its target before the value runs, so a write in the
+		// value comes after that read (assign-outward).
+		c.markUsed(t.Name)
 	}
 	switch n.Op {
 	case token.OR_EQ, token.AND_EQ, token.NIL_EQ:
