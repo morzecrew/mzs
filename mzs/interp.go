@@ -16,6 +16,7 @@ import (
 	"mzs/internal/ast"
 	"mzs/internal/lexer"
 	"mzs/internal/parser"
+	"mzs/internal/resolve"
 	"mzs/internal/rx"
 	"mzs/internal/token"
 )
@@ -79,7 +80,13 @@ func (in *Interp) Compile(name, src string) (p *Program, err error) {
 // the frame size of each scope. It runs before the *Program is published, which is why
 // mutating the tree here is safe; nothing mutates it afterwards.
 func (in *Interp) compilePass(name, src string, file *ast.Program) ([]Warning, error) {
-	c := &compiler{in: in, file: name, top: file.Stmts, src: src}
+	return in.compileRecorded(name, src, file, nil)
+}
+
+// compileRecorded is compilePass telling rec, when it is not nil, which binding each
+// name reaches (internal/resolve).
+func (in *Interp) compileRecorded(name, src string, file *ast.Program, rec *resolve.Recorder) ([]Warning, error) {
+	c := &compiler{in: in, file: name, top: file.Stmts, src: src, rec: rec}
 	c.collectFields(file)
 	if in.opts.CompileIncludes {
 		c.collectImports(file)
@@ -94,9 +101,14 @@ func (in *Interp) compilePass(name, src string, file *ast.Program) ([]Warning, e
 		case *ast.FnDecl:
 			if d.Name != "" {
 				c.declare(d.Name)
+				c.bindAt(d.Name, d.NamePos, resolve.Fn, resolve.Name)
 			}
 		case *ast.RecordDecl:
 			if d.Name != "" {
+				if !c.known(d.Name) {
+					c.declare(d.Name)
+					c.bindAt(d.Name, d.NamePos, resolve.Record, resolve.Name)
+				}
 				c.declareRecord(d)
 			}
 		}
@@ -141,6 +153,13 @@ type cscope struct {
 	// where each was first written: the candidates for `unused-variable` (RFC 0019).
 	vars map[string]token.Pos
 	size int
+	// rs and binds are this scope as a Recorder sees it, set only when one is attached:
+	// binds maps each name declared here to its one binding.
+	rs    *resolve.Scope
+	binds map[string]*resolve.Binding
+	// maybe is the compiler's maybe as it stood when this scope opened, put back when it
+	// closes.
+	maybe int
 }
 
 type compiler struct {
@@ -157,8 +176,12 @@ type compiler struct {
 	// and the group or `if` it is taken by, which then knows its own last statement is
 	// thrown away too: `(a = 1); 0` is a dead store, not the group's result.
 	discarded bool
-	warns     []Warning
-	errs      []error
+	// maybe counts the enclosing expressions that might not run the one being compiled
+	// in this scope (resolve.Binding.Maybe). A new scope starts at zero: a declaration at
+	// the top of a block runs before anything after it in that block.
+	maybe int
+	warns []Warning
+	errs  []error
 	// top is the program's statements, which is where a fix-it adding an `include`
 	// finds the place to put it (includeFix).
 	top  []ast.Stmt
@@ -193,6 +216,13 @@ type compiler struct {
 	// loop or `try` variable. It is what lets a method call compiled before the binding
 	// still try it at run time (§8.7), the way a prefix call reaches it by name.
 	bound map[string]bool
+
+	// rec, when set, is told which binding every name reaches (internal/resolve), for
+	// the language server's references and rename. A normal compile leaves it nil.
+	rec *resolve.Recorder
+	// loopHeader is set while a `for` header's pattern is bound, so the names it binds
+	// are recorded as loop variables.
+	loopHeader bool
 }
 
 // collectFields gathers the record field names of the whole unit. Scope does not come
@@ -421,10 +451,97 @@ func readExports(load ModuleLoader, from, path string) (map[string][]string, err
 }
 
 func (c *compiler) push() {
-	c.scope = &cscope{parent: c.scope, names: map[string]bool{}, used: map[string]bool{}, mods: map[string]bool{}}
+	s := &cscope{parent: c.scope, names: map[string]bool{}, used: map[string]bool{}, mods: map[string]bool{}, maybe: c.maybe}
+	c.maybe = 0
+	if c.rec != nil {
+		s.rs = &resolve.Scope{}
+		if c.scope != nil {
+			s.rs.Parent = c.scope.rs
+		}
+		s.binds = map[string]*resolve.Binding{}
+	}
+	c.scope = s
 }
 
-func (c *compiler) pop() { c.scope = c.scope.parent }
+// bindAt tells the Recorder, if there is one, that name was just declared in the current
+// scope at pos. A second declaration of a name in one scope writes the same variable,
+// so it is an occurrence of the binding already there rather than a new one.
+func (c *compiler) bindAt(name string, pos token.Pos, kind resolve.Kind, use resolve.UseKind) {
+	if c.rec == nil || name == "" {
+		return
+	}
+	if b := c.scope.binds[name]; b != nil && b.Scope == c.scope.rs {
+		// A declaration that writes an existing binding (an include that rebinds a
+		// name, a parameter an earlier default assigned) leaves the binding's kind as
+		// it was: rename reads what the declaration is from its position.
+		c.rec.Use(resolve.Use{Pos: pos, Name: name, Kind: use, B: b, Write: true, Scope: c.scope.rs})
+		// The compile pass visits an expression's parts in the order they run, so the
+		// first such declaration it meets is the first to run.
+		if c.maybe == 0 && !b.Sure.IsValid() {
+			b.Sure = pos
+		}
+		return
+	}
+	// A binding of an enclosing scope that an include here wrote is not this scope's:
+	// a declaration after it creates the scope's own, as `:=` does at run time.
+	b := c.rec.Bind(name, pos, kind, c.scope.rs, use)
+	b.Maybe = c.maybe > 0
+	if !b.Maybe {
+		b.Sure = pos
+	}
+	c.scope.binds[name] = b
+}
+
+// useAt tells the Recorder, if there is one, that the name at pos reaches the nearest
+// binding of name in scope, or none. A MethodLocal `.name` with no binding in scope is
+// recorded only because a method, field or imported field has the name, and that answers
+// it until a binding exists (§8.7), so it is marked as answered too.
+func (c *compiler) useAt(name string, pos token.Pos, kind resolve.UseKind, write bool) {
+	if c.rec == nil || name == "" {
+		return
+	}
+	var b *resolve.Binding
+	if kind != resolve.MethodFree {
+		// No binding answers a `.name` that is MethodFree, whatever is in scope.
+		b = c.nearest(name)
+	}
+	answered := kind == resolve.MethodLocal || c.hasFunc(name)
+	c.rec.Use(resolve.Use{Pos: pos, Name: name, Kind: kind, B: b, Write: write, Scope: c.scope.rs, Builtin: b == nil && answered})
+}
+
+// calleeAt is useAt for the name a prefix call calls. With a first argument, a stdlib
+// row of that name answers the call too while no binding does (§12: `first(xs)` is
+// `xs.first()`), so the use is marked as one a builtin answers, as for a builtin function.
+func (c *compiler) calleeAt(name string, pos token.Pos, recv bool) {
+	if c.rec == nil || name == "" {
+		return
+	}
+	b := c.nearest(name)
+	answered := c.hasFunc(name) || recv && c.hasMethod(name)
+	c.rec.Use(resolve.Use{Pos: pos, Name: name, Kind: resolve.Name, B: b, Scope: c.scope.rs, Builtin: b == nil && answered})
+}
+
+// nearest is the binding of name in scope, or nil; only with a Recorder attached.
+func (c *compiler) nearest(name string) *resolve.Binding {
+	for s := c.scope; s != nil; s = s.parent {
+		if s.names[name] {
+			return s.binds[name]
+		}
+	}
+	return nil
+}
+
+func (c *compiler) pop() {
+	c.maybe = c.scope.maybe
+	c.scope = c.scope.parent
+}
+
+// maybeExpr compiles x where it might not run (resolve.Binding.Maybe).
+func (c *compiler) maybeExpr(x ast.Expr) ast.Expr {
+	c.maybe++
+	defer func() { c.maybe-- }()
+	return c.expr(x)
+}
 
 // markUsed records a read of name against the scope that declares it, which is what the
 // unused-closure-parameter warning of §17 reads back.
@@ -774,10 +891,8 @@ func (c *compiler) stmt(s ast.Stmt) ast.Stmt {
 		c.export(n)
 		return n
 	case *ast.FnDecl:
-		if !c.known(n.Name) {
-			c.declare(n.Name)
-		}
-		c.funcScope(n.Params, n.Body, false)
+		c.fnName(n)
+		c.funcScope(n.Params, n.Body, false, resolve.Param)
 		return n
 	case *ast.RecordDecl:
 		c.record(n)
@@ -793,6 +908,18 @@ func (c *compiler) stmt(s ast.Stmt) ast.Stmt {
 		return &ast.ExprStmt{X: x}
 	}
 	return s
+}
+
+// fnName binds a `fn` declaration's name where it is compiled. Like `=`, it writes the
+// nearest binding of the name when there is one (§8.2) — a top-level `fn` was declared
+// ahead, to hoist — and declares one here otherwise. The anonymous form binds nothing.
+func (c *compiler) fnName(n *ast.FnDecl) {
+	if !c.known(n.Name) {
+		c.declare(n.Name)
+		c.bindAt(n.Name, n.NamePos, resolve.Fn, resolve.Name)
+		return
+	}
+	c.useAt(n.Name, n.NamePos, resolve.Name, true)
 }
 
 // block walks a body block in a scope of its own and records the frame it needs.
@@ -814,13 +941,18 @@ func (c *compiler) blockValued(b *ast.BlockStmt, valued bool) {
 // own scope, because the braces the parameters belong to are the body's braces. warnUnused
 // is set for a closure literal, whose unused parameter is one of §17's warnings — a named
 // `fn` is an interface and may legitimately ignore an argument.
-func (c *compiler) funcScope(params []ast.Param, body *ast.BlockStmt, warnUnused bool) {
+func (c *compiler) funcScope(params []ast.Param, body *ast.BlockStmt, warnUnused bool, kind resolve.Kind) {
 	c.push()
+	if c.scope.rs != nil {
+		c.scope.rs.Func = true
+	}
 	for i := range params {
 		if params[i].Default != nil {
-			params[i].Default = c.expr(params[i].Default)
+			// A default runs only for a call that leaves its parameter out.
+			params[i].Default = c.maybeExpr(params[i].Default)
 		}
 		c.declare(params[i].Name)
+		c.bindAt(params[i].Name, params[i].NamePos, kind, resolve.Name)
 	}
 	c.fnDepth++
 	if body != nil {
@@ -853,9 +985,12 @@ func (c *compiler) record(n *ast.RecordDecl) {
 	}
 	if !c.known(n.Name) {
 		c.declare(n.Name)
+		c.bindAt(n.Name, n.NamePos, resolve.Record, resolve.Name)
+	} else {
+		c.useAt(n.Name, n.NamePos, resolve.Name, true)
 	}
 	c.declareRecord(n)
-	c.funcScope(n.Fields, nil, false)
+	c.funcScope(n.Fields, nil, false, resolve.Field)
 	n.Type = newRecordType(n)
 	for _, f := range n.Fields {
 		if methodExists(f.Name) {
@@ -952,10 +1087,10 @@ func (c *compiler) expr(x ast.Expr) ast.Expr {
 		c.checkRegexEquality(n)
 		return foldBinary(n)
 	case *ast.LogicalExpr:
-		n.L, n.R = c.expr(n.L), c.expr(n.R)
+		n.L, n.R = c.expr(n.L), c.maybeExpr(n.R)
 		return n
 	case *ast.TernaryExpr:
-		n.Cond, n.Then, n.Else = c.expr(n.Cond), c.expr(n.Then), c.expr(n.Else)
+		n.Cond, n.Then, n.Else = c.expr(n.Cond), c.maybeExpr(n.Then), c.maybeExpr(n.Else)
 		return n
 	case *ast.RangeExpr:
 		n.Lo, n.Hi = c.expr(n.Lo), c.expr(n.Hi)
@@ -980,13 +1115,15 @@ func (c *compiler) expr(x ast.Expr) ast.Expr {
 	case *ast.MethodCall:
 		return c.methodCall(n)
 	case *ast.FuncLit:
-		c.funcScope(n.Params, n.Body, !n.ImplicitIt)
+		kind := resolve.Param
+		if n.ImplicitIt {
+			kind = resolve.It
+		}
+		c.funcScope(n.Params, n.Body, !n.ImplicitIt, kind)
 		return n
 	case *ast.FnDecl:
-		if !c.known(n.Name) {
-			c.declare(n.Name)
-		}
-		c.funcScope(n.Params, n.Body, false)
+		c.fnName(n)
+		c.funcScope(n.Params, n.Body, false, resolve.Param)
 		return n
 	case *ast.GroupExpr:
 		// Parentheses group statements without opening a scope: only a brace does that.
@@ -1023,14 +1160,16 @@ func (c *compiler) expr(x ast.Expr) ast.Expr {
 		n.Iter = c.expr(n.Iter)
 		c.push()
 		c.declare(n.KeyVar)
+		c.bindAt(n.KeyVar, n.KeyPos, resolve.Loop, resolve.Name)
 		c.declare(n.ValVar)
+		c.bindAt(n.ValVar, n.ValPos, resolve.Loop, resolve.Name)
 		// A pattern in the header binds fresh names for each item, which is `:=` (RFC
 		// 0002): the loop scope is new, so nothing outside it is written.
-		prev := c.trackTargets
-		c.trackTargets = false
+		prev, prevHeader := c.trackTargets, c.loopHeader
+		c.trackTargets, c.loopHeader = false, true
 		c.targets(n.KeyPat, token.DECLARE)
 		c.targets(n.ValPat, token.DECLARE)
-		c.trackTargets = prev
+		c.trackTargets, c.loopHeader = prev, prevHeader
 		if n.Body != nil {
 			c.stmtsValued(n.Body.Stmts, false)
 			n.Body.FrameSize = c.scope.size
@@ -1048,9 +1187,9 @@ func (c *compiler) expr(x ast.Expr) ast.Expr {
 				continue
 			}
 			for j := range arm.Pats {
-				arm.Pats[j] = c.expr(arm.Pats[j])
+				arm.Pats[j] = c.maybeExpr(arm.Pats[j])
 			}
-			arm.Guard = c.expr(arm.Guard)
+			arm.Guard = c.maybeExpr(arm.Guard)
 			c.block(arm.Body)
 		}
 		return n
@@ -1058,6 +1197,10 @@ func (c *compiler) expr(x ast.Expr) ast.Expr {
 		// The value of a `try` is its body's or its fallback's, so both are thrown away
 		// when it is.
 		valued := !c.takeDiscarded()
+		// The body stops where it raises and the fallback runs only then, so neither
+		// is sure to run to its end (a braced one opens its own scope anyway).
+		c.maybe++
+		defer func() { c.maybe-- }()
 		n.X = c.exprValued(n.X, valued)
 		if n.Var == "" {
 			n.Fallback = c.exprValued(n.Fallback, valued)
@@ -1066,6 +1209,7 @@ func (c *compiler) expr(x ast.Expr) ast.Expr {
 			// own so that a braced fallback still opens its own on top of it.
 			c.push()
 			c.declare(n.Var)
+			c.bindAt(n.Var, n.VarPos, resolve.Rescue, resolve.Name)
 			n.Fallback = c.exprValued(n.Fallback, valued)
 			c.warnUnusedVars()
 			c.pop()
@@ -1136,6 +1280,7 @@ func (c *compiler) ident(n *ast.Ident) {
 	n.Slot = -1
 	switch {
 	case c.known(n.Name):
+		c.useAt(n.Name, n.Start, resolve.Name, false)
 		// An included name is an ordinary binding — the include statement assigns it —
 		// but the receiver of a `.` must read members rather than dispatch a method.
 		if c.knownModule(n.Name) {
@@ -1146,6 +1291,7 @@ func (c *compiler) ident(n *ast.Ident) {
 		c.markUsed(n.Name)
 	case c.hasFunc(n.Name):
 		n.Ref = ast.RefFunc
+		c.useAt(n.Name, n.Start, resolve.Name, false)
 	default:
 		before := len(c.errs)
 		msg, fix := undefinedNameMessage(c.in, n.Name, c.visible())
@@ -1177,10 +1323,26 @@ func (c *compiler) include(n *ast.IncludeDecl) {
 			c.errorf(n.NamePos, "%s", unknownModuleMessage(c.in, n.Name))
 		}
 	}
-	if c.known(n.Name) {
+	rebinds := c.known(n.Name)
+	if rebinds {
 		c.warnAt(n.NamePos, "include-rebinds", "'%s' is already bound; the include replaces it", n.Name)
+		// The include writes the name as `=` does (Env.Set): where it already lives,
+		// in this scope or an enclosing one, so it is an occurrence of that binding,
+		// and so are the reads after it in this scope.
+		c.useAt(n.Name, n.NamePos, resolve.Name, true)
+		b := c.nearest(n.Name)
+		c.declareModule(n.Name)
+		if c.rec != nil {
+			c.scope.binds[n.Name] = b
+		}
+	} else {
+		c.declareModule(n.Name)
+		kind := resolve.Module
+		if n.HasPath {
+			kind = resolve.Include
+		}
+		c.bindAt(n.Name, n.NamePos, kind, resolve.Name)
 	}
-	c.declareModule(n.Name)
 	if n.HasPath {
 		delete(c.scope.builtin, n.Name)
 	} else {
@@ -1199,12 +1361,15 @@ func (c *compiler) export(n *ast.ExportDecl) {
 		n.Decl = c.stmt(n.Decl)
 		return
 	}
-	for _, name := range n.Names {
+	for i, name := range n.Names {
 		if !c.known(name) {
 			c.errorf(n.Kw, "cannot export '%s': it is not defined", name)
 			continue
 		}
 		c.markUsed(name)
+		if i < len(n.NamePos) {
+			c.useAt(name, n.NamePos[i], resolve.Name, false)
+		}
 	}
 }
 
@@ -1212,7 +1377,23 @@ func (c *compiler) export(n *ast.ExportDecl) {
 // binding; every other compound operator reads the current value first and therefore
 // needs one to exist (§8.5).
 func (c *compiler) assign(n *ast.AssignExpr) {
-	n.Value = c.expr(n.Value)
+	// An index or field target's receiver and key run before the value (§8.8), so they
+	// are compiled first: a `:=` in the index binds before the value's names resolve.
+	switch t := n.Target.(type) {
+	case *ast.IndexExpr:
+		n.Target = c.expr(t)
+	case *ast.FieldExpr:
+		c.fieldTarget(t)
+	}
+	switch n.Op {
+	case token.OR_EQ, token.AND_EQ, token.NIL_EQ:
+		// The value runs only when the target's current value asks for it. A target
+		// nothing binds yet at compile time may still be bound when this runs (a
+		// function body looks names up at run time), so the value stays conditional.
+		n.Value = c.maybeExpr(n.Value)
+	default:
+		n.Value = c.expr(n.Value)
+	}
 	switch t := n.Target.(type) {
 	case *ast.Ident:
 		t.Slot = -1
@@ -1220,14 +1401,19 @@ func (c *compiler) assign(n *ast.AssignExpr) {
 		switch n.Op {
 		case token.DECLARE:
 			c.declare(t.Name)
+			c.bindAt(t.Name, t.Start, resolve.Declared, resolve.Name)
 			c.noteLocal(t)
 		case token.ASSIGN, token.OR_EQ, token.NIL_EQ:
 			if !c.known(t.Name) {
 				c.declare(t.Name)
+				c.bindAt(t.Name, t.Start, resolve.Assigned, resolve.Name)
 				c.noteLocal(t)
-			} else if n.Op != token.ASSIGN {
-				// `||=` and `??=` read the binding to decide whether to write it.
-				c.markUsed(t.Name)
+			} else {
+				c.useAt(t.Name, t.Start, resolve.Name, true)
+				if n.Op != token.ASSIGN {
+					// `||=` and `??=` read the binding to decide whether to write it.
+					c.markUsed(t.Name)
+				}
 			}
 		default:
 			// Every other compound operator reads the target before writing it, so it
@@ -1235,12 +1421,11 @@ func (c *compiler) assign(n *ast.AssignExpr) {
 			if !c.known(t.Name) {
 				c.errorf(t.Start, "undefined variable '%s'", t.Name)
 			}
+			c.useAt(t.Name, t.Start, resolve.Name, true)
 			c.markUsed(t.Name)
 		}
-	case *ast.IndexExpr:
-		n.Target = c.expr(t)
-	case *ast.FieldExpr:
-		c.fieldTarget(t)
+	case *ast.IndexExpr, *ast.FieldExpr:
+		// Compiled before the value.
 	case *ast.GlobalVar:
 		// A $var needs no declaration: writing one inserts into the globals table (§10).
 	default:
@@ -1285,7 +1470,7 @@ func (c *compiler) targets(x ast.Expr, op token.Kind) {
 			en := &pat.Entries[i]
 			switch t := en.Value.(type) {
 			case *ast.Ident:
-				c.target(t, op)
+				c.target(t, op, shortUse(en.Short))
 			case *ast.IndexExpr:
 				en.Value = c.expr(t)
 			case *ast.FieldExpr:
@@ -1295,7 +1480,7 @@ func (c *compiler) targets(x ast.Expr, op token.Kind) {
 			}
 		}
 		if pat.Rest != nil {
-			c.target(pat.Rest, op)
+			c.target(pat.Rest, op, resolve.Name)
 		}
 	}
 }
@@ -1306,10 +1491,10 @@ func (c *compiler) arrayTargets(pat *ast.ArrayPattern, op token.Kind) {
 		case *ast.ArrayPattern, *ast.DictPattern:
 			c.targets(t, op)
 		case *ast.Ident:
-			c.target(t, op)
+			c.target(t, op, resolve.Name)
 		case *ast.Splat:
 			if id, ok := t.X.(*ast.Ident); ok {
-				c.target(id, op)
+				c.target(id, op, resolve.Name)
 			}
 		case *ast.IndexExpr:
 			pat.Elems[i] = c.expr(t)
@@ -1323,14 +1508,33 @@ func (c *compiler) arrayTargets(pat *ast.ArrayPattern, op token.Kind) {
 
 // target resolves one name a destructuring writes: `:=` declares it, and `=` declares it
 // only where no enclosing scope already has it, exactly as a single `=` does (§8.2).
-func (c *compiler) target(t *ast.Ident, op token.Kind) {
+func (c *compiler) target(t *ast.Ident, op token.Kind, use resolve.UseKind) {
 	t.Slot, t.Ref = -1, ast.RefLocal
 	if op == token.DECLARE || !c.known(t.Name) {
 		c.declare(t.Name)
+		kind := resolve.Assigned
+		switch {
+		case c.loopHeader:
+			kind = resolve.Loop
+		case op == token.DECLARE:
+			kind = resolve.Declared
+		}
+		c.bindAt(t.Name, t.Start, kind, use)
 		if c.trackTargets {
 			c.noteLocal(t)
 		}
+		return
 	}
+	c.useAt(t.Name, t.Start, use, true)
+}
+
+// shortUse is how a dict pattern entry's binding is recorded: a `{name}` entry spells the
+// key and the binding once (internal/resolve).
+func shortUse(short bool) resolve.UseKind {
+	if short {
+		return resolve.Short
+	}
+	return resolve.Name
 }
 
 // recordArm settles each `Name {…}` the parser left in a value arm (RFC 0002). When Name
@@ -1455,6 +1659,7 @@ func (c *compiler) bindings(x ast.Expr) {
 				}
 				t.Slot, t.Ref = -1, ast.RefLocal
 				c.declare(t.Name)
+				c.bindAt(t.Name, t.Start, resolve.Arm, shortUse(en.Short))
 			case *ast.ArrayPattern, *ast.DictPattern:
 				en.Value = c.nestedPattern(t)
 			default:
@@ -1464,6 +1669,7 @@ func (c *compiler) bindings(x ast.Expr) {
 		if pat.Rest != nil {
 			pat.Rest.Slot, pat.Rest.Ref = -1, ast.RefLocal
 			c.declare(pat.Rest.Name)
+			c.bindAt(pat.Rest.Name, pat.Rest.Start, resolve.Arm, resolve.Name)
 		}
 	}
 }
@@ -1490,11 +1696,13 @@ func (c *compiler) arrayBindings(pat *ast.ArrayPattern) {
 		case *ast.Ident:
 			t.Slot, t.Ref = -1, ast.RefLocal
 			c.declare(t.Name)
+			c.bindAt(t.Name, t.Start, resolve.Arm, resolve.Name)
 		case *ast.Splat:
 			// `*rest` binds the tail; the anonymous `*` binds nothing (RFC 0001).
 			if id, ok := t.X.(*ast.Ident); ok {
 				id.Slot, id.Ref = -1, ast.RefLocal
 				c.declare(id.Name)
+				c.bindAt(id.Name, id.Start, resolve.Arm, resolve.Name)
 			}
 		default:
 			pat.Elems[i] = c.expr(el)
@@ -1508,8 +1716,15 @@ func (c *compiler) call(n *ast.CallExpr) ast.Expr {
 	if isName && id.Name == definedName && !c.known(id.Name) {
 		// `defined(x)` takes a name, not a value, so its argument is not resolved.
 		if len(n.Args) == 1 {
-			switch n.Args[0].(type) {
-			case *ast.Ident, *ast.GlobalVar:
+			switch a := n.Args[0].(type) {
+			case *ast.Ident:
+				// The name is asked about, not read; it still names the binding it asks
+				// about, which a rename has to follow.
+				c.useAt(id.Name, id.Start, resolve.Name, false)
+				c.useAt(a.Name, a.Start, resolve.Name, false)
+				return n
+			case *ast.GlobalVar:
+				c.useAt(id.Name, id.Start, resolve.Name, false)
 				return n
 			}
 		}
@@ -1525,6 +1740,7 @@ func (c *compiler) call(n *ast.CallExpr) ast.Expr {
 		return n
 	}
 	id.Slot = -1
+	c.calleeAt(id.Name, id.Start, len(n.Args) > 0)
 	switch {
 	case c.knownModule(id.Name):
 		// A module is a dict of names; calling it means nothing. `include json` used to
@@ -1600,11 +1816,18 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 	} else {
 		n.Recv = c.expr(n.Recv)
 	}
+	if n.Safe {
+		// `?.` on nil evaluates none of its arguments.
+		c.maybe++
+	}
 	for i := range n.Args {
 		n.Args[i] = c.expr(n.Args[i])
 	}
 	for i := range n.Named {
 		n.Named[i].Value = c.expr(n.Named[i].Value)
+	}
+	if n.Safe {
+		c.maybe--
 	}
 	if module || c.hasMethod(n.Name) || c.recordField(n.Name) {
 		// A module member, a real method and a record's field are all resolved by the
@@ -1620,10 +1843,24 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 		if !module && c.localCandidate(n.Name) {
 			n.Local = true
 			c.markUsed(n.Name)
+			c.useAt(n.Name, n.NamePos, resolve.MethodLocal, false)
+		} else if !module {
+			c.useAt(n.Name, n.NamePos, resolve.MethodFree, false)
 		}
 		return n
 	}
 	if (c.known(n.Name) && !c.knownModule(n.Name)) || c.hasFunc(n.Name) {
+		kind := resolve.Method
+		if n.Safe && !module && c.localCandidate(n.Name) {
+			// `?.` keeps the dispatch for run time (below), where the receiver's own
+			// field is read before the binding, as for MethodLocal.
+			kind = resolve.MethodLocal
+		}
+		if c.known(n.Name) && !c.knownModule(n.Name) {
+			c.useAt(n.Name, n.NamePos, kind, false)
+		} else if c.rec != nil {
+			c.rec.Use(resolve.Use{Pos: n.NamePos, Name: n.Name, Kind: kind, Scope: c.scope.rs, Builtin: c.hasFunc(n.Name)})
+		}
 		if r := c.importedFields[n.Name]; r != "" {
 			// A field another module's record declares never takes a call away from a
 			// function this unit can see (RFC 0003): the call stays what it compiled to
@@ -1659,9 +1896,13 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 		if c.localCandidate(n.Name) {
 			n.Local = true
 			c.markUsed(n.Name)
+			c.useAt(n.Name, n.NamePos, resolve.MethodLocal, false)
+		} else {
+			c.useAt(n.Name, n.NamePos, resolve.MethodFree, false)
 		}
 		return n
 	}
+	c.useAt(n.Name, n.NamePos, resolve.MethodFree, false)
 	c.undefinedMethod(n.Name, n.NamePos)
 	return n
 }

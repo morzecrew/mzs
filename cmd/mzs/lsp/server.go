@@ -32,6 +32,9 @@ type server struct {
 	// versionedEdits says the client applies a workspace edit that names a document
 	// version, and refuses one whose version is stale.
 	versionedEdits bool
+	// prepareRename says the client asks whether a rename is possible before asking
+	// for the new name.
+	prepareRename bool
 
 	// shutdown records the client's `shutdown` request. The protocol says a server must
 	// refuse work after it and wait for `exit`, which is the difference between "we are
@@ -93,6 +96,11 @@ func (s *server) handle(req *request) error {
 		if unmarshal(req.Params, &p) == nil {
 			s.setRoots(p)
 			s.versionedEdits = p.Capabilities.Workspace.WorkspaceEdit.DocumentChanges
+			s.prepareRename = p.Capabilities.TextDocument.Rename.PrepareSupport
+		}
+		var renameProvider any = true
+		if s.prepareRename {
+			renameProvider = renameOptions{PrepareProvider: true}
 		}
 		return s.conn.reply(req.ID, initializeResult{
 			Capabilities: serverCapabilities{
@@ -111,6 +119,8 @@ func (s *server) handle(req *request) error {
 					TriggerCharacters:   []string{"(", ","},
 					RetriggerCharacters: []string{")"},
 				},
+				ReferencesProvider: true,
+				RenameProvider:     renameProvider,
 			},
 			ServerInfo: serverInfo{Name: "mzs", Version: s.version},
 		})
@@ -247,6 +257,55 @@ func (s *server) handle(req *request) error {
 			return s.conn.reply(req.ID, []documentSymbol{})
 		}
 		return s.conn.reply(req.ID, symbolsOf(d))
+
+	case "textDocument/references":
+		var p referenceParams
+		if err := unmarshal(req.Params, &p); err != nil {
+			return s.badParams(req, err)
+		}
+		d := s.current(p.TextDocument.URI)
+		if d == nil {
+			return s.conn.reply(req.ID, nil)
+		}
+		if locs := references(d, p.Position, p.Context.IncludeDeclaration); locs != nil {
+			return s.conn.reply(req.ID, locs)
+		}
+		return s.conn.reply(req.ID, nil)
+
+	case "textDocument/prepareRename":
+		var p textDocumentPositionParams
+		if err := unmarshal(req.Params, &p); err != nil {
+			return s.badParams(req, err)
+		}
+		d := s.current(p.TextDocument.URI)
+		if d == nil {
+			return s.conn.reply(req.ID, nil)
+		}
+		r, rerr := prepareRename(d, p.Position)
+		if rerr != nil {
+			return s.conn.replyError(req.ID, codeRequestFailed, rerr.msg)
+		}
+		return s.conn.reply(req.ID, r)
+
+	case "textDocument/rename":
+		var p renameParams
+		if err := unmarshal(req.Params, &p); err != nil {
+			return s.badParams(req, err)
+		}
+		d := s.current(p.TextDocument.URI)
+		if d == nil {
+			return s.conn.replyError(req.ID, codeRequestFailed, "the server does not have this file's text: save it or make an edit, then try again")
+		}
+		if d.unversioned && s.versionedEdits {
+			// The edits would name a version, and the one the server holds is not the
+			// editor's: a save brought the text back without one.
+			return s.conn.replyError(req.ID, codeRequestFailed, "the server does not know which version of the file it holds: make an edit, then try again")
+		}
+		edits, rerr := rename(d, p.Position, p.NewName)
+		if rerr != nil {
+			return s.conn.replyError(req.ID, codeRequestFailed, rerr.msg)
+		}
+		return s.conn.reply(req.ID, d.workspaceEdit(edits, s.versionedEdits))
 
 	case "textDocument/codeAction":
 		var p codeActionParams

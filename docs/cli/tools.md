@@ -211,6 +211,8 @@ Language Server Protocol on stdin and stdout.
 | outline | what the file declares, in source order |
 | quick fix | the fix-it a diagnostic names, applied: `'def' is not an mzs keyword; use 'fn'` offers "Replace with 'fn'", and `did you mean 'lower'?` offers "Replace with 'lower'" |
 | signature help | while a call is typed, its parameters with the one being typed marked, and the first line of the doc comment of a `fn` written in mzs |
+| find references | every place in the file that names the same binding as the name under the cursor, with its declarations when the editor asks for them; a `.name` that a method or field may answer instead is listed as a possible reference |
+| rename | those same places, renamed, after checking that the program still means what it meant |
 
 Quick fixes are offered where the change is mechanical:
 - the Ruby spellings with one answer, where the edit leaves code that parses (`def`,
@@ -222,6 +224,62 @@ Quick fixes are offered where the change is mechanical:
 - `=` where `==` was meant.
 
 A message that asks you to restructure code, such as `do … end`, has no quick fix.
+
+References and rename follow the compiler's scopes, not the spelling. In
+`x = 1; fn f(x) { x }` the parameter is a different name from the file's `x`, and renaming
+one leaves the other alone. What rename also changes:
+- `.name` where it calls a `fn` of the file: `3.double` when `double` is renamed;
+- a named argument where the call names a `fn` the file declares: `area(3, h = 5)` when
+  `h` is renamed;
+- the key of a `{name}` pattern, which becomes `{name: new}` so it still reads the same key;
+- a name in a function body that the function does not bind for itself (as a parameter, a
+  `:=`, a `for` variable, a `match` arm's or a `rescue`'s name), and that the surrounding
+  code binds after the function: when the body runs once that binding exists, it reaches
+  it (SPEC §8.2) — its `x = 1` writes it, its `defined(x)` finds it — so the two are
+  renamed together.
+
+Rename refuses, with the reason, when the result would mean something else: the new name
+is a keyword, another binding or a builtin already answers it where an occurrence stands
+(in a function body, also one bound after the function), a record field has it while the
+name is called as `.name` (the field would be read instead), or the file has errors. A name in
+a function body that a builtin, a host function or a stdlib method (`first(xs)`,
+`(1).band(2)`) answers until a later binding exists is not renamed, nor renamed to. The
+server knows the builtins and stdlib of a full `mzs`, not the functions a program that
+embeds mzs registers itself, so it cannot guard against those. It also refuses a name it
+cannot follow everywhere:
+- a built-in module's name;
+- a record field, which is read through values (`m.amount`);
+- the implicit `it`;
+- a name the file exports, or a parameter of an exported function;
+- a parameter some call passes with `**`, whose keys rename cannot change;
+- a parameter an earlier parameter's default assigns before it is declared, as `b` in
+  `fn f(a = (b = 1), b = 0)`;
+- a new variable declared where the declaration might not run, as `x` in a block's
+  `false && (x := 1)`, and a name that would reach such a variable, or the variable
+  around it, depending on whether it ran: until it runs, the uses after it reach the
+  outer variable. Renaming another variable to the name such a declaration uses is
+  refused too when a later use reaches the declaration and the declaration is inside
+  the renamed variable's scope, as renaming `y` to `x` in `y = 0` followed by a block's
+  `false && (x := 1)` and a read of `x`, since until it runs those reads would reach
+  the renamed variable. A declaration that writes a variable already in its scope creates
+  none and is not refused. The places are the right of `&&`, `||` and `??`, the value of
+  `||=`, `&&=` and `??=`, a ternary's arm, a `try` clause that is not a block, a match
+  arm's pattern or guard, the arguments of a `?.` call, and a parameter's default.
+  References list the occurrences of both variables there;
+- a parameter renamed to a name a call that may reach its function already passes by
+  name: that argument names none of the function's parameters now, or reaches another
+  function through a call the server cannot tie, and could name the renamed one after;
+- a `.name` that may be the method or field of that name or may call the binding,
+  depending on the value; in a file that includes another script or exports names,
+  where records the server does not read may reach it, that is every `.name` that is
+  also a method, and every `?.name`, which reads the receiver's own field first;
+- a parameter passed by name, or with `**`, in a call that may reach its function without
+  naming it: through a value, or after a later assignment gives the function's name to
+  another function. While the file exports anything or includes another script, such a
+  parameter is refused even when no call in this file passes its name, because the other
+  file may pass it by name.
+
+A `$name` is the host global, inside a string too, and is never renamed with a local.
 
 The editor sends only what changed on each keystroke, so a long file is not re-sent whole.
 

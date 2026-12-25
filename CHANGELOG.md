@@ -28,6 +28,69 @@ everything since.
 
 Nothing yet.
 
+## 0.5.0 — 2026-12-25
+
+### Added
+
+- **Find references and rename in the editor** (RFC 0019, part 5). `mzs lsp` answers
+  `textDocument/references`, `textDocument/rename` and, for a client that supports it,
+  `textDocument/prepareRename`. Both follow the compiler's scopes rather than the spelling:
+  in `x = 1; fn f(x) { x }` the parameter and the file's `x` are different names, and
+  renaming one leaves the other alone. A rename also changes:
+  - a `.name` call of a `fn` the file declares: `3.double` when `double` is renamed;
+  - a named argument of a call to a `fn` the file declares: `area(3, h = 5)`;
+  - the key of a `{name}` pattern, which becomes `{name: new}`;
+  - a name in a function body that the surrounding code binds after the function, which
+    the body reaches if it runs once that binding exists (SPEC §8.2): its `x = 1` writes
+    it, its `defined(x)` finds it.
+
+  Every rename is checked by compiling the renamed text: if any name in it would reach a
+  different binding, a builtin it did not reach before, or nothing, the rename is refused
+  with the line where that happens. It also refuses what it cannot follow to every use:
+  - a built-in module's name;
+  - a record field;
+  - the implicit `it`;
+  - an exported name or a parameter of an exported function;
+  - a parameter some call passes with `**`, or one renamed to a name a call that may
+    reach its function already passes by name, or one an earlier parameter's default
+    assigns before it is declared;
+  - a new variable declared where the declaration might not run, as `x` in a block's
+    `false && (x := 1)`, a name whose uses may reach it or the variable around it, or a
+    variable renamed to the name of such a declaration when a later use reaches that
+    declaration and the declaration is inside the renamed variable's scope;
+  - a `.name` that may be a method or field as well as the binding, which in a file that
+    includes another script or exports names is every `.name` that is also a method and every `?.name`;
+  - a parameter passed by name, or with `**`, in a call that may reach its function
+    without naming it, which in a file that exports names or includes another script is
+    any parameter of a function used as a value;
+  - a name in a function body that a builtin, a host function or a stdlib method
+    (`first(xs)`, `(1).band(2)`) answers until a later binding exists, or a rename to such
+    a name;
+  - a rename that would join two names the run time keeps apart;
+  - a rename of a name called as `.name` to the name of a record field;
+  - anything in a file with errors.
+
+  SPEC §15.3 and `docs/cli/tools.md` describe both.
+
+### Changed
+
+- **An assignment's index is compiled before its value**, the order it runs in (§8.8), so
+  names resolve the way the run binds them (SPEC §9.3). A destructuring assignment still
+  runs and compiles its value first (§8.15). `xs[x := 0] = x + 1`, which 0.4.0 refused
+  with `undefined variable 'x'`, now compiles and reads the `x` the index declares. This
+  is a deliberate break under SPEC §21.4 for programs whose index uses a name that only
+  the value binds, which 0.4.0 compiled:
+  - `xs[x] = (x = 0)` in a function, where a variable bound later outside it once
+    answered the index, and a function created in the index, as in
+    `xs[(f = fn() { x }; 0)] = (x = 1)`, are now `undefined variable 'x'`, as
+    `f = fn() { x }; x = 1` already was;
+  - an index that declares a name a builtin also has, as in
+    `xs[len := 0] = len(ys)`, now makes the value call that variable, as a later
+    statement would, and fails with `not a function`.
+
+  Bind the name before the assignment, or give the index's variable another name, to keep
+  such a program working.
+
 ## 0.4.0 — 2026-12-24
 
 ### Added

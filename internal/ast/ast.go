@@ -200,9 +200,11 @@ type IncludeDecl struct {
 // in declaration order (§12.8).
 type ExportDecl struct {
 	Names []string
-	Decl  Stmt
-	Kw    token.Pos
-	Stop  token.Pos
+	// NamePos is where each of Names stands, in the same order.
+	NamePos []token.Pos
+	Decl    Stmt
+	Kw      token.Pos
+	Stop    token.Pos
 }
 
 // FnDecl is `fn name(...) { body }`. It is both a statement (hoisted, §8.2) and an
@@ -299,6 +301,11 @@ type WhileExpr struct {
 type ForExpr struct {
 	KeyVar string
 	ValVar string
+	// KeyPos and ValPos are where KeyVar and ValVar stand, the zero Pos for a pattern or
+	// an absent second variable, so a tool can point at a loop variable (references,
+	// rename).
+	KeyPos token.Pos
+	ValPos token.Pos
 	KeyPat Expr
 	ValPat Expr
 	Iter   Expr
@@ -329,6 +336,7 @@ type MatchExpr struct {
 type TryExpr struct {
 	X        Expr
 	Var      string
+	VarPos   token.Pos // where Var stands; the zero Pos when there is none
 	Fallback Expr
 	Ensure   *BlockStmt
 	Kw       token.Pos

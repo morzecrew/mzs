@@ -1781,8 +1781,10 @@ Calling a non-function (`5(…)`) is `not a function: int`.
 | Regex | error | error | error |
 | nil | error `cannot index nil` | error | — |
 
-`x[i] += 1` works: the target is evaluated once. A record's field is also written
-`m.f = v` (§7.8), which is `m["f"] = v` except that it never adds a key.
+`x[i] += 1` works: the target is evaluated once. An ordinary assignment evaluates the
+receiver, then the index, then the value, so `xs[i()] = v()` calls `i` before `v`; a
+destructuring assignment evaluates its right side first (§8.15). A record's field is also
+written `m.f = v` (§7.8), which is `m["f"] = v` except that it never adds a key.
 
 Indexing `nil` is an error rather than `nil`, because a silently-nil chain hides the real
 failure. Use `?.get(k)` for one nil-safe step or `.dig(k1, k2, …)` for a nil-safe path — the
@@ -2278,6 +2280,14 @@ parameter, a declared `fn`, a builtin or a module. There is no bareword-to-strin
 plain-text answer template is not a program, and the host must not evaluate it as one. The
 `String` entry point of §13.6 returns the literal text when compilation fails, which is
 where that behaviour belongs.
+
+A name counts as bound where the code that binds it has run, in evaluation order. An
+ordinary assignment's index or field target runs before its value (§8.8), so
+`xs[x := 0] = x + 1` reads the `x` the index declares, and the index does not see a name
+only the value binds: in `xs[x] = (x = 0)` the index's `x` is undefined, and so is the
+body's `x` in `xs[(f = fn() { x }; 0)] = (x = 1)`, as it is in `f = fn() { x }; x = 1`. A
+destructuring assignment runs its value first and then its targets in order (§8.15), so a
+name its value binds is bound in every target.
 
 ---
 
@@ -4835,9 +4845,36 @@ else" (I1) cannot buy a client for that.
 | `textDocument/documentSymbol` | the outline: what the file declares, in source order |
 | `textDocument/codeAction` | a `quickfix` for each diagnostic in the range that carries a fix-it (§17), its edits checked against the text first. A client that applies versioned edits gets them as `documentChanges` naming the document's version, so it refuses a fix the text has since moved past |
 | `textDocument/signatureHelp` | the parameters of the call the cursor is inside, with the active one marked by position or by `name =`: a builtin's, a method's or a module member's from the §12 table, and a `fn` or `record` of the file or of an `include … from` module with the first line of its doc comment (§3.2). A `.` call of a script function passes the receiver as the first parameter (§4.3) |
+| `textDocument/references` | every occurrence of the binding the name under the cursor reaches, by the compiler's scopes (§8.2): the names, the `.name` calls that may reach it (§4.3) — a `.name` that a method or field of the value may answer instead is listed too, as a possible reference — and the named arguments of a call whose callee is surely a `fn` or `record` the file declares (§8.7), which in a file that includes another script or exports names excludes a `.name` call of a method's name |
+| `textDocument/rename` | the same occurrences, renamed, once the renamed text has been compiled and every name in it reaches what it reached before; otherwise an error naming the occurrence that would change. `prepareRename` is offered to a client that supports it |
 
 Changes are synchronised incrementally: after opening a file the client sends the edited
 spans, which the server applies in order.
+
+References and rename ask the compiler which binding each name reaches, so they follow §8.2
+exactly. Two things are added because the run time, not the compile pass, settles them. A
+name in a function body is looked up when the body runs (§8.2), so a binding the enclosing
+code makes after the function may answer it, if the body runs once that binding exists: the
+body's `x = 1` then writes it, its `defined(x)` finds it, its `len(xs)` calls it if it holds
+a function. Such a name is joined to that later binding, conservatively, since it may reach
+it. A name there that a builtin, a host function or a stdlib method row (`first(xs)`)
+answers until then is not renamed, nor renamed to; a host function only an embedding
+program registers is beyond what the server can see. And a named argument names a parameter
+of its callee, where the
+callee is a `fn` or `record` of the file that nothing writes again. A rename is refused for
+a name it cannot follow to every use: a built-in module's name, a record field, the implicit
+`it`, an exported name or a parameter of an exported function, a `.name` that is a method or
+field as well as a binding in scope (in a file that includes another script or exports names, where
+records the server does not see may have any field, every `.name` that is a method and a binding, and every `?.name` that is
+a binding: `?.` dispatches at run time, reading the receiver's own field first), a parameter passed with `**`, a parameter an earlier parameter's default assigns before it is declared, a new variable declared where the declaration might not run (the right of `&&`, `||` or `??`, the value of `||=`, `&&=` or `??=`, a ternary's arm, a `try` clause that is not a block, a match arm's pattern or guard, a `?.` call's arguments, a parameter's default; a declaration that writes a variable already in its scope creates none) and any name that would reach it or the variable around it depending on whether it ran, whose references list both, and a parameter of a
+function some call may reach indirectly while passing that name (in a file that exports
+names or includes another script, any function used as a value). It is refused too when it
+would join two names the run time keeps apart, or part two it joins, when a parameter would
+take a name some call that may reach its function already passes by name (the argument
+names none of that function's parameters now, or reaches another function through a call
+the server cannot tie, and could name the renamed one after), and when a name called
+as `.name` would take the name of a record field, which that record's values read first. A file with errors is
+not renamed in.
 
 Two decisions worth stating. **Every capability is installed while checking** — `include
 time` is not an error in an editor, because which flags the program will be run with is not
