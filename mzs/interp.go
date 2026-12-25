@@ -109,13 +109,11 @@ func (in *Interp) compileRecorded(name, src string, file *ast.Program, rec *reso
 		switch d := s.(type) {
 		case *ast.FnDecl:
 			if d.Name != "" {
-				prev, had := c.scope.decls[d.Name]
 				c.declare(d.Name)
 				c.bindAt(d.Name, d.NamePos, resolve.Fn, resolve.Name)
-				if had {
-					// A second declaration of the name writes the first one's binding.
-					c.scope.decls[d.Name] = prev
-				} else {
+				// A second declaration of the name writes the first one's binding, so
+				// the first one's site is kept.
+				if _, had := c.scope.decls[d.Name]; !had {
 					c.noteDecl(d.Name, d.NamePos, "function")
 				}
 			}
@@ -190,8 +188,9 @@ type cscope struct {
 	// that no scope has settled yet (pendingWrite).
 	pending []*pendingWrite
 	// decls maps each name a named `fn` or a `record` declared in this scope to where,
-	// for the assign-to-declaration warning (RFC 0004). A later `:=` of the name here
-	// makes an ordinary binding and drops it.
+	// for the assign-to-declaration warning (RFC 0004). A `:=` of the name here is itself
+	// reported and keeps the entry, as a const's is kept: a body that runs before it still
+	// writes the declaration, and from 0.8.0 that `:=` is refused.
 	decls map[string]declSite
 	// named marks the scope of a named `fn`'s body, which the assign-outward warning
 	// measures from; a closure inside it is part of that body (RFC 0004).
@@ -779,16 +778,20 @@ func (c *compiler) maybeExpr(x ast.Expr) ast.Expr {
 // markUsed records a read of name against the scope that declares it, which is what the
 // unused-closure-parameter warning of §17 reads back.
 func (c *compiler) markUsed(name string) {
+	credited := false
 	for s := c.scope; s != nil; s = s.parent {
 		if s.names[name] {
 			s.used[name] = true
 			return
 		}
-		if s.named {
+		if s.named && !credited {
+			// The read is the nearest named function's: an enclosing named function
+			// has not read the name just because one written inside it did.
 			if s.reads == nil {
 				s.reads = map[string]bool{}
 			}
 			s.reads[name] = true
+			credited = true
 		}
 	}
 }
@@ -857,7 +860,6 @@ func (c *compiler) declare(name string) {
 	}
 	c.scope.names[name] = true
 	delete(c.scope.marks, name)
-	delete(c.scope.decls, name)
 	c.scope.size++
 	c.countBinding(name)
 	// A new binding of the name is not the record any more, even in the record's own
