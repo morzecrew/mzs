@@ -81,6 +81,27 @@ func TestProgramResult(t *testing.T) {
 // TestScopes is §8.2, and E16 is the rule that changed: every `{ … }` is a closure and
 // therefore a scope, so `=` reaches out to an existing binding but a name first created
 // inside a block does not survive it.
+// TestUnreservedWordsAreNames pins SPEC §20 as audit B4 settled it: `class`, `module`,
+// `yield` and `defer` are not reserved. Each is an ordinary name a program may bind, so a
+// later feature spelled with one has to be read positionally (§3.5) or name its break.
+func TestUnreservedWordsAreNames(t *testing.T) {
+	in := evInterp()
+	src := "class = 1; yield = 2; defer = 3; module = 4; class + yield + defer + module"
+	if got := evOK(t, in, src, nil).Str(); got != "10" {
+		t.Errorf("Eval(%s) = %s, want 10", src, got)
+	}
+	src = "fn defer(f) { f.call() }; defer { 7 }"
+	if got := evOK(t, in, src, nil).Str(); got != "7" {
+		t.Errorf("Eval(%s) = %s, want 7", src, got)
+	}
+	for _, kw := range Keywords() {
+		switch kw {
+		case "class", "module", "yield", "defer":
+			t.Errorf("%q reached the keyword table; §20 does not reserve it", kw)
+		}
+	}
+}
+
 func TestScopes(t *testing.T) {
 	tests := []struct {
 		name string

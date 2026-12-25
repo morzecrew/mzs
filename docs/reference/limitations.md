@@ -30,12 +30,16 @@ Each of these is a diagnostic today so that the lexeme is free later.
 | Written | Diagnostic |
 |---|---|
 | `@ivar = 1` | `syntax: '@' is reserved; instance variables do not exist in v0.1` |
-| `class Foo { }` | `syntax: unexpected 'Foo' after statement` |
-| `yield 1` | `syntax: unexpected 1 after statement` |
 | `1 << 3` | `syntax: unexpected '<'` — the shifts are `shl` / `shr` |
 | `x \|> f` | `syntax: '\|' is not an mzs operator; use bor(a, b), or '\|\|' for logical or` |
 | `fn f(**kw) { }` | `syntax: expected a parameter name, found '**'` |
 | `s = "ab"; s[0] = "c"` | `type: cannot assign to an index of string` |
+
+`class`, `module`, `yield` and `defer` are not on this list: each is an ordinary name, so
+`class = 1` binds a variable and `defer { 1 }` calls a function named `defer`. `class Foo { }`
+is still an error, but only because two names side by side are not a statement. Nothing
+promises these words a future meaning, and a feature that ever spends one is read by its
+position, as `record` and `async` are, or names its break in the CHANGELOG.
 
 `**kw` as a parameter stays reserved: collecting the named arguments a function did not
 declare would turn every misspelled argument name into a silent entry. The rest element
