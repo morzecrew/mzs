@@ -25,6 +25,9 @@ func TestConstBinds(t *testing.T) {
 		{"a function's own := comes first", "fn outer() { fn inner() { r = 2 }; r := 5; inner(); r }; const r = 1; [outer(), r]", "[2,1]"},
 		{"a function's parameter comes first", "fn outer(r) { fn inner() { r = 2 }; inner(); r }; const r = 1; [outer(0), r]", "[2,1]"},
 		{"a block before the const made its own", "if true { w = 1; w += 1 }; const w = 5; w", "5"},
+		{"a function's later := comes first, const before it", "const r = 1; fn outer() { fn inner() { r = 2 }; r := 5; inner(); r }; [outer(), r]", "[2,1]"},
+		{"a write to a function's own local", "const r = 1; fn f() { r := 2; r = 3; r += 1; r }; [f(), r]", "[4,1]"},
+		{"a write to a local in between", "const r = 1; fn f() { r := 0; g = { r = 7 }; g(); r }; [f(), r]", "[7,1]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -56,6 +59,12 @@ func TestConstRefusesWrites(t *testing.T) {
 		{"an include", "const json = 1; include json", "cannot assign to const 'json'"},
 		{"an earlier function's include", "fn g() { include json }; const json = 1", "cannot assign to const 'json' (declared at 1:32)"},
 		{"a second const", "const x = 1; const x = 2", "'x' is already bound in this scope"},
+		{"a parameter default", "fn f(a = (x = 2)) { a }; const x = 1", "cannot assign to const 'x' (declared at 1:32)"},
+		{"a field default", "record P(a = (x = 2)); const x = 1", "cannot assign to const 'x'"},
+		{"a const that shadows what the body wrote", "r = 0; fn outer() { fn inner() { r = 2 }; const r = 1; inner() }", "cannot assign to const 'r' (declared at 1:49)"},
+		{"its own initializer binds it", "const x = (x = 1)", "'x' is bound more than once by this const"},
+		{"a repeated target", "const y, y = [1, 2]", "'y' is bound more than once by this const"},
+		{"a nested const's target", "const z = (const z = 1)", "cannot assign to const 'z'"},
 		{"a name already bound", "x = 1; const x = 2", "'x' is already bound in this scope; a const must be the first binding of its name here"},
 		{"a hoisted fn", "fn f() { 1 }; const f = 2", "'f' is already bound in this scope"},
 		{":= is not the spelling", "const x := 1", "a const is bound with '=', not ':='"},
@@ -136,5 +145,14 @@ func TestConstIncludeRefusedBeforeLoading(t *testing.T) {
 	}
 	if len(src.asked) != 0 {
 		t.Errorf("loader asked for %v, want nothing", src.asked)
+	}
+}
+
+// TestConstRefusedRecordLeavesNoType pins that a record declaration the run-time guard
+// refuses registers no type: `is` then calls the name unknown rather than answering false.
+func TestConstRefusedRecordLeavesNoType(t *testing.T) {
+	src := `fn outer() { fn inner() { record r(a) }; x = try inner() else (e) -> e["kind"]; r := 5; [x, try is(0, "r") else (e) -> e["kind"], r] }; const r = 1; outer()`
+	if got, want := evStr(t, evInterp(), src), `["syntax","argument",5]`; got != want {
+		t.Errorf("got %s, want %s", got, want)
 	}
 }

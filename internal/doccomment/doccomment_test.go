@@ -138,3 +138,23 @@ func TestReassignmentDeclaresNothing(t *testing.T) {
 		t.Errorf("items =\n%+v\nwant\n%+v", items, want)
 	}
 }
+
+// A const is documented like any binding (RFC 0004): every name it binds, with the
+// comment above it, and behind `export` each is an export.
+func TestConstIsDocumented(t *testing.T) {
+	src := "## The rate.\nconst rate = 0.2\nexport const lo, *rest = [1, 2]\n## Ends.\nexport const {a, **more} = {a: 1}\nconst quiet = 0\n"
+	items, err := Parse("t.mzs", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Item{
+		{Name: "rate", Kind: KindValue, Sig: "const rate", Doc: "The rate.", Line: 2},
+		{Name: "lo", Kind: KindValue, Sig: "const lo", Exported: true, Line: 3},
+		{Name: "rest", Kind: KindValue, Sig: "const rest", Exported: true, Line: 3},
+		{Name: "a", Kind: KindValue, Sig: "const a", Doc: "Ends.", Exported: true, Line: 5},
+		{Name: "more", Kind: KindValue, Sig: "const more", Doc: "Ends.", Exported: true, Line: 5},
+	}
+	if !reflect.DeepEqual(items, want) {
+		t.Errorf("items =\n%+v\nwant\n%+v", items, want)
+	}
+}

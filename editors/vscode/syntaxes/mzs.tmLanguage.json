@@ -87,8 +87,8 @@
     },
 
     "const-decl": {
-      "comment": "RFC 0004: `const name = …`. 'const' is positional, so it only highlights in front of a name, a '{' pattern or a '$'; `const = 3` and `const [i] = 7` stay a variable.",
-      "match": "\\b(const)(?=\\s+[A-Za-z_\\p{L}{$])",
+      "comment": "RFC 0004: `const name = …`. 'const' is positional, so it only highlights in the shapes the parser takes: a name then '=' or ',', a '{' pattern, or a '$' name then '='; `const = 3`, `const [i] = 7` and `for const in xs` stay a variable.",
+      "match": "\\b(const)(?=\\s+(?:[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}]*\\s*(?:,|:?=(?!=))|\\{|\\$[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}]*\\s*=(?!=)))",
       "captures": {
         "1": { "name": "storage.modifier.mzs" }
       }

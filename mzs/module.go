@@ -147,6 +147,11 @@ func (e ev) evalInclude(n *ast.IncludeDecl) (Value, error) {
 	if err != nil {
 		return Nil(), e.at(err, n.Kw)
 	}
+	// Loading a script module can suspend this task, and another may create a const
+	// of the name meanwhile: the binding that receives the module is checked again.
+	if err := e.guardConst(n.Name, token.ASSIGN, n.NamePos); err != nil {
+		return Nil(), err
+	}
 	e.env.Set(n.Name, mod)
 	return mod, nil
 }

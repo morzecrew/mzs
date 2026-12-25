@@ -645,7 +645,7 @@ BareStmt       = IncludeStmt | ExportStmt | ConstStmt | FnDecl | RecordDecl | Re
 
 IncludeStmt    = "include" IDENT [ "from" STRING ] ;   (* §12.8; "from" is positional *)
 ExportStmt     = "export" ( FnDecl | RecordDecl | Assignment | ConstStmt | IDENT ) ;
-ConstStmt      = "const" ConstTarget { "," ConstTarget } "=" Expr ;   (* §8.17; positional *)
+ConstStmt      = "const" ( DictTarget | IDENT { "," ConstTarget } ) "=" Expr ;  (* §8.17; positional *)
 ConstTarget    = IDENT | "*" IDENT | DictTarget ;     (* every leaf an IDENT: no array pattern *)
 
 (* ---------- destructuring (§8.15) ---------- *)
@@ -2268,16 +2268,20 @@ export const limit = 10            # §12.8: every name it binds is exported
   destructuring (§8.15), a `fn` or `record` declaration of the name, an `include` of it, and a
   `:=` of the name in the same scope. A function or closure body written **before** the
   `const` counts too, because it runs later and its `=` then finds the const (§8.2): in
-  `fn set() { rate = 2 }; const rate = 1` the error stands at `rate = 2`. A body that binds
-  the name first — a parameter, a `:=` or a `const` in a scope between — writes its own and
-  is not refused. The message is the same everywhere:
+  `fn set() { rate = 2 }; const rate = 1` the error stands at `rate = 2`. A parameter's or a
+  field's default is such a body too. So is a const that shadows the binding a body
+  resolved to: in `r = 0; fn outer() { fn inner() { r = 2 }; const r = 1; inner() }` the
+  body's `=` reaches `outer`'s const once it runs. A body that binds the name first — a
+  parameter, a `:=` or a `const` in a scope between, wherever in that scope it stands —
+  writes its own and is not refused. The message is the same everywhere:
 
   ```
   syntax: cannot assign to const 'rate' (declared at 1:7); use ':=' for a new local
   ```
 * A const must be the **first** binding of its name in its scope: `x = 1; const x = 2` and
   `fn f() { 1 }; const f = 2` are compile errors, since something already writes that
-  binding.
+  binding. It must be the **only** one its own statement makes, too: `const x = (x = 1)` and
+  `const y, y = pair` are compile errors.
 * A `:=` in an inner scope, or a parameter of the same name, makes a new binding and is
   allowed. That is the spelling the message recommends.
 * The binding also carries the flag at run time, and a write that reaches it raises the same

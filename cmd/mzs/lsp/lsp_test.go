@@ -1286,18 +1286,18 @@ func TestAnIncompleteChangeLosesTheDocument(t *testing.T) {
 // A const shows as one (RFC 0004): `const name` on hover, a constant in the outline, and
 // every name a destructuring const binds, including from behind `export`.
 func TestConstInHoverAndOutline(t *testing.T) {
-	src := "const rate = 0.2\nexport const lo, hi = [1, 9]\nx = rate * lo\n"
+	src := "## The rate.\nconst rate = 0.2\nexport const lo, hi = [1, 9]\nx = rate * lo\n"
 	s := run(t,
 		msg("initialize", 1, map[string]any{}),
 		open(uri, src),
-		at("textDocument/hover", uri, 2, 2, 5),
+		at("textDocument/hover", uri, 2, 3, 5),
 		msg("textDocument/documentSymbol", 3, map[string]any{"textDocument": map[string]any{"uri": uri}}),
 		msg("exit", nil, nil),
 	)
 	var h hover
 	into(t, s.reply(2)["result"], &h)
-	if !strings.Contains(h.Contents.Value, "const rate") {
-		t.Errorf("hover = %q, want it to say const rate", h.Contents.Value)
+	if !strings.Contains(h.Contents.Value, "const rate") || !strings.Contains(h.Contents.Value, "The rate.") {
+		t.Errorf("hover = %q, want it to say const rate with its doc comment", h.Contents.Value)
 	}
 	var syms []documentSymbol
 	into(t, s.reply(3)["result"], &syms)
