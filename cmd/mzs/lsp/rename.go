@@ -644,12 +644,22 @@ func (n *names) maybeShadow(group map[*resolve.Binding]bool, name string) *resol
 }
 
 // reachedPast reports whether an occurrence other than b's own declaration reaches b's
-// group: a declaration that never runs changes nothing if nothing else uses the name.
+// group while b may not exist: a declaration that never runs changes nothing if nothing
+// else uses the name, and an occurrence in b's scope from where b surely exists (Sure)
+// reaches b whatever ran before.
 func (n *names) reachedPast(b *resolve.Binding) bool {
+	sure := -1
+	if b.Sure.IsValid() {
+		sure = n.activeAt(b.Sure)
+	}
 	for i, u := range n.uses {
-		if u.Pos != b.Pos && n.inGroup(i, b) {
-			return true
+		if u.Pos == b.Pos || u.Pos == b.Sure || !n.inGroup(i, b) {
+			continue
 		}
+		if sure >= 0 && u.Scope == b.Scope && u.Pos.Offset > sure {
+			continue
+		}
+		return true
 	}
 	return false
 }
@@ -686,9 +696,10 @@ func (n *names) mayReach(b *resolve.Binding) []*resolve.Binding {
 // assignSpan is an assignment: its target runs from start to target, its value ends at end.
 type assignSpan struct{ start, target, end int }
 
-// activeAt is the offset from which binding b exists: past the value of the assignment
-// whose target declares it, which runs before the name is bound, or else its name.
-func (n *names) activeAt(b *resolve.Binding) int {
+// activeAt is the offset from which a binding declared at pos exists: past the value of
+// the assignment whose target declares it, which runs before the name is bound, or else
+// the name itself.
+func (n *names) activeAt(pos token.Pos) int {
 	if n.assigns == nil {
 		n.assigns = []assignSpan{}
 		ast.Walk(n.tree, func(x ast.Node) bool {
@@ -701,23 +712,23 @@ func (n *names) activeAt(b *resolve.Binding) int {
 			return true
 		})
 	}
-	at := b.Pos.Offset
+	at := pos.Offset
 	for _, a := range n.assigns {
-		if a.start <= b.Pos.Offset && b.Pos.Offset <= a.target && a.end > at {
+		if a.start <= pos.Offset && pos.Offset <= a.target && a.end > at {
 			at = a.end
 		}
 	}
 	return at
 }
 
-// shadowed reports whether a binding that always exists stands between inner, which
+// shadowed reports whether a binding that surely exists stands between inner, which
 // may not have been made, and outer, whose scope encloses inner's: one spelled the same,
-// in a scope strictly between the two, that exists before inner is declared (its own
-// value, still running, does not count). Until inner's declaration runs, its name then
+// in a scope strictly between the two, surely declared before inner is (a declaration
+// whose value is still running does not count, nor one that might not run). Until inner's declaration runs, its name then
 // reaches that binding, never outer.
 func (n *names) shadowed(inner, outer *resolve.Binding) bool {
 	for _, k := range n.res.Bindings {
-		if k.Name == inner.Name && !k.Maybe && n.activeAt(k) < inner.Pos.Offset &&
+		if k.Name == inner.Name && k.Sure.IsValid() && n.activeAt(k.Sure) < inner.Pos.Offset &&
 			k.Scope != inner.Scope && k.Scope != outer.Scope &&
 			inScope(inner.Scope, k.Scope) && inScope(k.Scope, outer.Scope) {
 			return true

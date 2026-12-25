@@ -68,6 +68,10 @@ type Binding struct {
 	// it has not run, the name reaches whatever binding it reached before, so which
 	// binding a later occurrence reaches is known only at run time.
 	Maybe bool
+	// Sure is where the binding surely exists from: its own name when its declaration
+	// always runs, or else the first later declaration of it in its scope that always
+	// runs (`x := 2` after `false && (x := 1)`). It is not valid when there is none.
+	Sure token.Pos
 }
 
 // UseKind says what an occurrence of a name is.

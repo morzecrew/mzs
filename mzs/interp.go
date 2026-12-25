@@ -475,12 +475,18 @@ func (c *compiler) bindAt(name string, pos token.Pos, kind resolve.Kind, use res
 		// name, a parameter an earlier default assigned) leaves the binding's kind as
 		// it was: rename reads what the declaration is from its position.
 		c.rec.Use(resolve.Use{Pos: pos, Name: name, Kind: use, B: b, Write: true, Scope: c.scope.rs})
+		if c.maybe == 0 && !b.Sure.IsValid() {
+			b.Sure = pos
+		}
 		return
 	}
 	// A binding of an enclosing scope that an include here wrote is not this scope's:
 	// a declaration after it creates the scope's own, as `:=` does at run time.
 	b := c.rec.Bind(name, pos, kind, c.scope.rs, use)
 	b.Maybe = c.maybe > 0
+	if !b.Maybe {
+		b.Sure = pos
+	}
 	c.scope.binds[name] = b
 }
 

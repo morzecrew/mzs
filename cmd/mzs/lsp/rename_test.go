@@ -160,6 +160,12 @@ func TestReferencesListWhatADeclarationThatMayNotRunLeavesToTheOuterVariable(t *
 	if got, want := refsFor(t, own, "x", 0, true), []string{"0:0-1", "3:14-15", "4:10-11", "7:6-7"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("inside a block's own x's value: %v, want %v", got, want)
 	}
+	// Declared first where it might not run, the block's x surely exists once a later
+	// `:=` of it in the block has run, and stands between from there.
+	later := "x = 0\nif true {\n  false && (x := 1)\n  x := 2\n  if true {\n    false && (x := 3)\n    print(x)\n  }\n}\nprint(x)\n"
+	if got, want := refsFor(t, later, "x", 0, true), []string{"0:0-1", "9:6-7"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("past a block's x surely declared later: %v, want %v", got, want)
+	}
 	// Declared after the inner block, the block's x does not yet stand between.
 	late := "x = 0\nif true {\n  if true {\n    false && (x := 2)\n    print(x)\n  }\n  x := 1\n}\nprint(x)\n"
 	if got, want := refsFor(t, late, "x", 0, true), []string{"0:0-1", "3:14-15", "4:10-11", "8:6-7"}; !reflect.DeepEqual(got, want) {
@@ -256,6 +262,9 @@ func TestRenameRewritesEveryOccurrence(t *testing.T) {
 		{"the file binding, past a declaration that may not run in a block that uses nothing after it",
 			"x = 0\nif false { false && (x := 1) }\nprint(x)\n", "x", 0, "y",
 			"y = 0\nif false { false && (x := 1) }\nprint(y)\n"},
+		{"a variable whose name a block declares where it might not run, then surely, before any read",
+			"x = 0\nif true {\n  false && (x := 1)\n  x := 2\n  print(x)\n}\nprint(x)\n", "x", 0, "y",
+			"y = 0\nif true {\n  false && (x := 1)\n  x := 2\n  print(x)\n}\nprint(y)\n"},
 		{"a nested block's path include and the parameter it writes",
 			"fn f(x) {\n  if true { include x from \"./empty.mzs\" }\n  x\n}\nprint(f(x = 0))\n", "x", 0, "y",
 			"fn f(y) {\n  if true { include y from \"./empty.mzs\" }\n  y\n}\nprint(f(y = 0))\n"},
@@ -363,6 +372,7 @@ func TestRenameRefusesWhatWouldChangeTheProgram(t *testing.T) {
 		{"a declaration in a try's body", "x = 0\nif true {\n  r = try (x := raise(\"no\")) else 0\n  x = 2\n  print(r)\n}\nprint(x)\n", "x", 0, "y", "might not run"},
 		{"a declaration in the arguments of ?.", "a = nil\nx = 0\nif true {\n  r = a?.push(x := 1)\n  x = 2\n  print(r)\n}\nprint(x)\n", "x", 0, "y", "might not run"},
 		{"a rename to a name declared where the declaration may not run", "y = 0\nif true {\n  false && (x := 1)\n  x = 2\n}\nprint(y)\n", "y", 0, "x", "might not run"},
+		{"a read in the value of the `:=` that surely declares a variable first declared where it might not run", "x = 0\nif true {\n  false && (x := 1)\n  x := x + 1\n  print(x)\n}\nprint(x)\n", "x", 0, "y", "might not run"},
 		{"a declaration in the value of ||= whose target a later file binding supplies", "fn f() { a ||= (x := 1); x = 2 }\na = true\nx = 0\nf()\nprint(x)\n", "x", 3, "y", "might not run"},
 		{"a declaration in the value of ??= whose target a later file binding supplies", "fn f() { a ??= (x := 1); x = 2 }\na = 1\nx = 0\nf()\nprint(x)\n", "x", 3, "y", "might not run"},
 		{"a declaration in the value of ||=", "x = 0\nif true {\n  a = true\n  a ||= (x := 1)\n  x = 2\n}\nprint(x)\n", "x", 0, "y", "might not run"},
