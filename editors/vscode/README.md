@@ -121,5 +121,5 @@ To rebuild the data after a change to the stdlib, see `editors/vscode/data/READM
 * Every limit above is about the **built-in** analysis, which reads the buffer with regexes.
   `mzs.lsp.enable` replaces it with `mzs lsp`, which parses: there the receiver of a `.` is
   still untyped — the language has no type annotations — but go to definition, the outline
-  and the diagnostics come from the compiler itself. Rename is in neither, and needs the
-  server to learn it first.
+  and the diagnostics come from the compiler itself. `mzs lsp` also answers find
+  references, rename and quick fixes, which this client does not ask for yet.

@@ -639,12 +639,37 @@ func (n *names) renamable(p position) (*resolve.Binding, occurrence, *renameErro
 // that binding does not exist yet, so the read reaches whatever variable of that name
 // exists then while the write reaches the new one: one token stands for two variables.
 type earlyReadSite struct {
-	at    token.Pos
-	use   resolve.Use        // the target, recorded against the binding the value declares
-	reads []*resolve.Binding // the bindings the read may reach, innermost first
-	// stop is the scope of the binding the read surely reaches, or nil if it may reach
-	// none: a binding beyond it is never read there.
+	at     token.Pos
+	use    resolve.Use        // the target, recorded against the binding the value declares
+	lo, hi int                // the value's offsets
+	reads  []*resolve.Binding // the bindings the read may reach, innermost first
+	// stop is the scope of the binding the read surely reaches, or nil when none surely
+	// stands in front: a binding beyond it is never read there.
 	stop *resolve.Scope
+	read runKey
+	// path is the scopes the read looks through, innermost first, up to stop; deferred
+	// marks those past a function body, whose bindings may exist whenever it runs.
+	path []earlyScope
+}
+
+type earlyScope struct {
+	s        *resolve.Scope
+	deferred bool
+}
+
+// reaches reports whether the early read at e could reach binding k, were k named as the
+// target is: k's scope is one it looks through, and k is declared before the read runs or
+// past a function body.
+func (n *names) reaches(e earlyReadSite, k *resolve.Binding) bool {
+	if e.lo <= k.Pos.Offset && k.Pos.Offset < e.hi {
+		return false
+	}
+	for _, p := range e.path {
+		if p.s == k.Scope {
+			return p.deferred || later(e.read, n.activeAt(k.Pos))
+		}
+	}
+	return false
 }
 
 // earlyReads lists the file's early-read sites.
@@ -671,16 +696,24 @@ func (n *names) earlyReads() []earlyReadSite {
 		if d := u.B.Pos.Offset; d < lo || hi <= d {
 			return true
 		}
-		site := earlyReadSite{at: t.Start, use: u}
+		site := earlyReadSite{at: t.Start, use: u, lo: lo, hi: hi}
 		read := n.activeAt(t.Start)
-		deferred := false // past a function body, whose code runs when it is called
+		site.read = read
+		// Past a function body the code runs when the function is called, which may be
+		// before or after any declaration there: every binding of the name may be read,
+		// and none surely stands in front of the ones beyond it.
+		deferred := false
 		for s := u.Scope; s != nil && site.stop == nil; s = s.Parent {
+			site.path = append(site.path, earlyScope{s, deferred})
 			for _, k := range n.res.Bindings {
 				if k.Name != u.Name || k.Scope != s || (lo <= k.Pos.Offset && k.Pos.Offset < hi) {
 					continue
 				}
+				if !deferred && !later(read, n.activeAt(k.Pos)) {
+					continue // declared only after the read has run
+				}
 				site.reads = append(site.reads, k)
-				if deferred || (k.Sure.IsValid() && later(read, n.activeAt(k.Sure))) {
+				if !deferred && k.Sure.IsValid() && later(read, n.activeAt(k.Sure)) {
 					site.stop = s
 				}
 			}
@@ -696,20 +729,14 @@ func (n *names) earlyReads() []earlyReadSite {
 
 // earlyRead is the line of an early-read site of name where a rename of group would
 // change what the target reads or writes, or 0: group holds the binding the value
-// declares, a binding the read may reach, or a binding of a scope around the target that
-// no binding the read surely reaches stands in front of.
+// declares, or a binding the read could reach under that name.
 func (n *names) earlyRead(name string, group map[*resolve.Binding]bool) int {
 	for _, e := range n.earlyReads() {
 		if e.use.Name != name {
 			continue
 		}
 		for o := range group {
-			reached := o == e.use.B
-			for _, k := range e.reads {
-				reached = reached || k == o
-			}
-			hidden := e.stop != nil && e.stop != o.Scope && inScope(e.stop, o.Scope)
-			if reached || (inScope(e.use.Scope, o.Scope) && !hidden) {
+			if o == e.use.B || n.reaches(e, o) {
 				return e.at.Line
 			}
 		}

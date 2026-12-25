@@ -243,6 +243,19 @@ func TestReferencesLeaveAnUndefinedMethodOfTheModulesName(t *testing.T) {
 	}
 }
 
+func TestReferencesOfACompoundTargetFollowWhenItRuns(t *testing.T) {
+	// The file's x is declared after the block has run: the target never reads it.
+	text := "if true { x += (x := 1) }\nx = 5\nprint(x)\n"
+	if got, want := refsFor(t, text, "x", 2, false), []string{"2:6-7"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("a later x: %v, want %v", got, want)
+	}
+	// inner may run before outer's x exists, so its target may read the file's x.
+	text = "fn outer() {\n  fn inner() { if true { x += (x := 1) } }\n  inner()\n  x := 5\n}\nx = 2\nouter()\nprint(x)\n"
+	if got, want := refsFor(t, text, "x", 4, false), []string{"1:25-26", "7:6-7"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the file's x: %v, want %v", got, want)
+	}
+}
+
 func TestReferencesOfABuiltinAreNull(t *testing.T) {
 	line, char := spot(t, "print(len([1]))\n", "len", 0)
 	s := run(t, msg("initialize", 1, map[string]any{}), open(uri, "print(len([1]))\n"),
@@ -383,6 +396,9 @@ func TestRenameRewritesEveryOccurrence(t *testing.T) {
 		{"to a name a block's surely declared one hides from a compound target",
 			"z = 0\nif true {\n  x := 2\n  if true { x += (x := 1) }\n  print(x)\n}\nprint(z)\n", "z", 0, "x",
 			"x = 0\nif true {\n  x := 2\n  if true { x += (x := 1) }\n  print(x)\n}\nprint(x)\n"},
+		{"a variable declared after a compound target that reads before its value declares",
+			"if true { x += (x := 1) }\nx = 5\nprint(x)\n", "x", 2, "y",
+			"if true { x += (x := 1) }\ny = 5\nprint(y)\n"},
 		{"the same name is no change",
 			"x = 1\nprint(x)\n", "x", 0, "x",
 			"x = 1\nprint(x)\n"},
@@ -468,6 +484,7 @@ func TestRenameRefusesWhatWouldChangeTheProgram(t *testing.T) {
 		{"a rename to the name a compound assignment reads before its value declares it", "z = 2\nif true { x += (x := 1) }\nprint(z)\n", "z", 0, "x", "before its value declares"},
 		{"a variable a compound target reads past a block's declaration that might not run", "x = 0\nif true {\n  false && (x := 2)\n  if true { x += (x := 1) }\n}\nprint(x)\n", "x", 0, "y", "line"},
 		{"the middle variable a compound target reads before its value declares its own", "x = 0\nif true {\n  x := 2\n  if true { x += (x := 1) }\n  print(x)\n}\nprint(x)\n", "x", 1, "y", "before its value declares"},
+		{"a file variable a function's compound target may read before the enclosing function's own binding exists", "fn outer() {\n  fn inner() { if true { x += (x := 1) } }\n  inner()\n  x := 5\n}\nx = 2\nouter()\nprint(x)\n", "x", 4, "y", "before its value declares"},
 		{"a parameter that takes over a binding an earlier default assigns", "fn f(a = (b = 1), b = 0) { b }\nprint(f(b = 5))\n", "b", 1, "c", "earlier parameter's default"},
 		{"a parameter that takes over a binding, from the default's assignment", "fn f(a = (b = 1), b = 0) { b }\nprint(f(b = 5))\n", "b", 0, "c", "earlier parameter's default"},
 		{"a named argument that names no parameter yet", "fn f(a, b = 1) { [a, b] }\nprint(f(0, c = 5))\n", "b", 0, "c", "would name this one"},
