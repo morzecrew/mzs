@@ -1,0 +1,100 @@
+package mzs
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+// RFC 0004 part 2: the two staged warnings. assign-to-declaration fires on a write to a
+// name a named `fn` or a `record` bound; assign-outward on a plain `=` in a named
+// function's body that writes a binding outside it the body has not read first.
+
+func TestAssignWarnings(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, src string
+		want      []string // "line:code", in source order
+	}{
+		{"= to a fn", "fn f() { 1 }\nf = 2\nf", []string{"2:assign-to-declaration"}},
+		{"= to a record", "record P(x)\nP = 3\nP", []string{"2:assign-to-declaration"}},
+		{"a compound operator", "fn f() { 1 }\nf += 1\nf", []string{"2:assign-to-declaration"}},
+		{"a destructuring", "fn f() { 1 }\nf, g = [1, 2]\n[f, g]", []string{"2:assign-to-declaration"}},
+		{"a second fn of the name", "fn g() { 1 }\nfn g() { 2 }\ng()", []string{"2:assign-to-declaration"}},
+		{"a := of the name in its scope", "fn h() { 1 }\nh := 5\nh", []string{"2:assign-to-declaration"}},
+		{"a body that runs later", "fn f() { 1 }\nfn later() { f = 9 }\nlater()", []string{"2:assign-to-declaration"}},
+		{"a write before a hoisted fn", "f = 1\nfn f() { 2 }\nf()", []string{"1:assign-to-declaration"}},
+		{"a nested fn's own name", "fn outer() {\n  fn inner() { 1 }\n  inner = 2\n  inner\n}\nouter()", []string{"3:assign-to-declaration"}},
+		{"a := in an inner scope shadows", "fn f() { 1 }\nfn g() {\n  f := 2\n  f\n}\ng()", nil},
+		{"a parameter shadows", "fn f() { 1 }\nfn g(f) {\n  f = 2\n  f\n}\ng(1)", nil},
+		{"calling a fn is not a write", "fn f() { 1 }\nf()", nil},
+
+		{"= outward without a read", "rate = 1\nfn set() { rate = 2 }\nset()", []string{"2:assign-outward"}},
+		{"a counter reads first", "count = 0\nfn inc() { count = count + 1 }\ninc()", nil},
+		{"+= reads", "count = 0\nfn bump() { count += 1 }\nbump()", nil},
+		{"an earlier read in the body", "seen = 0\nfn f() {\n  if seen > 0 { return 1 }\n  seen = 1\n}\nf()", nil},
+		{"a destructuring outward", "a = 0\nb = 0\nfn f() { a, b = [1, 2] }\nf()", []string{"3:assign-outward", "3:assign-outward"}},
+		{"a closure setting its function's flag", "fn scan(xs) {\n  flag = false\n  xs.each { (x) -> flag = x }\n  flag\n}\nscan([true])", nil},
+		{"a closure at file scope", "hit = false\n[1].each { (x) -> hit = x > 0 }\nhit", nil},
+		{"a named fn inside a named fn", "fn outer() {\n  n = 0\n  fn inner() { n = 1 }\n  inner()\n  n\n}\nouter()", []string{"3:assign-outward"}},
+		{"a closure inside a named fn writing a file name", "total = 0\nfn f(xs) {\n  xs.each { (x) -> total = x }\n}\nf([1])", []string{"3:assign-outward"}},
+		{"a local of the function itself", "fn f() {\n  x = 1\n  x = 2\n  x\n}\nf()", nil},
+		{"a for header is a loop variable", "i = 0\nfn f(xs) {\n  for i in xs { 0 }\n}\nf([1])", nil},
+		{"||= reads", "cache = nil\nfn f() { cache ||= 1 }\nf()", nil},
+		{"a write to a fn is the declaration warning only", "fn f() { 1 }\nfn g() { f = 2 }\ng()", []string{"2:assign-to-declaration"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var got []string
+			for _, c := range codesOf(t, DefaultOptions(), tc.src) {
+				if strings.HasSuffix(c, ":assign-to-declaration") || strings.HasSuffix(c, ":assign-outward") {
+					got = append(got, c)
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("warnings = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAssignWarningMessages(t *testing.T) {
+	t.Parallel()
+	prog, err := New(DefaultOptions()).Compile("w.mzs", "fn f() { 1 }\nf = 2\nrate = 1\nfn set() { rate = 2 }\n[f, set]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var msgs []string
+	for _, w := range prog.Warnings() {
+		msgs = append(msgs, w.Msg)
+	}
+	want := []string{
+		"'f' is a function declared at 1:4; assigning to it replaces it",
+		"'=' assigns to 'rate' declared outside this function; use ':=' for a local",
+	}
+	if !slices.Equal(msgs, want) {
+		t.Errorf("messages = %q, want %q", msgs, want)
+	}
+}
+
+// TestAssignWarningsAreStaged pins the compatibility step of RFC 0004: for one MINOR,
+// StrictWarnings leaves the two new codes alone, so a strict host's programs keep
+// compiling; any other warning still fails the compile.
+func TestAssignWarningsAreStaged(t *testing.T) {
+	t.Parallel()
+	o := DefaultOptions()
+	o.StrictWarnings = true
+	in := New(o)
+	src := "fn f() { 1 }\nf = 2\nrate = 1\nfn set() { rate = 2 }\nset()\nf"
+	p, err := in.Compile("w.mzs", src)
+	if err != nil {
+		t.Fatalf("StrictWarnings promoted a staged warning: %v", err)
+	}
+	if len(p.Warnings()) != 2 {
+		t.Errorf("warnings = %v, want the two staged ones", p.Warnings())
+	}
+	if _, err := in.Compile("w.mzs", src+"\nfn g() {\n  dead = 1\n  0\n}"); err == nil {
+		t.Error("StrictWarnings: an unused-variable warning after the staged ones compiled")
+	}
+}

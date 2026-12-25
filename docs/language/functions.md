@@ -315,6 +315,12 @@ A function body sees the bindings that exist where the `fn` is written, not the 
 later: `fn f() { x }; x = 10; f()` fails to compile with `undefined variable 'x'`, while
 `x = 10; fn f() { x }; f()` is `10`.
 
+Because `=` reaches outward, a named function that means a local but reuses a file's name
+rewrites the file's variable. `mzs --check` warns when a named function's `=` writes a
+binding outside it that its body has not read first (`assign-outward`): use `:=` for the
+local. A counter (`n = n + 1`, `n += 1`) reads first and is not reported, and neither is a
+closure setting a variable of the function it is in.
+
 ## `const`
 
 `=` reaching an outer binding is what makes `total += i` in a loop work, and it is also how
@@ -351,6 +357,10 @@ rate = 0.1
 * `const` is about the binding, not the value: `const xs = []; xs.push(1)` is fine.
 * It binds names only. `const a, b = pair` and `const {host, port} = config` make every
   name constant; `const $x = 1` and `const d["k"] = 1` are syntax errors.
+
+A name a named `fn` or a `record` declared is treated the same way, in two steps: writing
+it (`f = 2`, a second `fn f`, or `f := 2` in the same scope) is the `assign-to-declaration`
+warning in 0.7.0, and a compile error from 0.8.0.
 
 `const` is not a keyword. It is read positionally, at the start of a statement, and only
 in a declaration's shape: a name then `=` or `,`, or a `{…}` pattern then `=`. A name

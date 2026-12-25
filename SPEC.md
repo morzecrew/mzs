@@ -5310,11 +5310,19 @@ Rules:
   | `self-compare` | `x == x` or `x != x` on one name: true (or false) for every value but NaN, so a typo or a NaN test, which is `is_nan` (§12.5) |
   | `empty-else` | `try { … } else { }`, which discards every error and answers `{}`; `else nil` says that on purpose. The expression form `try x else {}` is a default value and is not warned about |
   | `empty-ensure` | an `ensure { }` with nothing in it |
+  | `assign-to-declaration` | a write to a name a named `fn` or a `record` bound: `=`, a compound operator, a destructuring, a second `fn` or `record` of the name, or a `:=` of it in the same scope. A `:=` in an inner scope and a parameter make new bindings and are not writes (RFC 0004) |
+  | `assign-outward` | a plain `=`, or a destructuring `=`, in a named `fn`'s body that writes a binding outside that function which the body has not read first. A counter reads first (`n = n + 1`, `n += 1`) and is not reported; a closure inside the function is part of its body, and a `for` header's names are loop variables. A write `assign-to-declaration` reports is left to it (RFC 0004) |
 
   A comment `# mzs:allow code[, code…]` allows those codes on its own line when it follows
   code there, and on the next line when it stands alone. `Options.AllowWarnings` allows a
   code everywhere. Both act before `StrictWarnings`, so an allowed rule never fails a
   compile. Warnings are reported in source order.
+
+  `assign-to-declaration` and `assign-outward` are the first step of a staged change
+  (§21.4): for the MINOR that adds them, `StrictWarnings` does not promote these two codes,
+  so a strict host's programs keep compiling. The next MINOR promotes them like any other
+  code, and makes a write `assign-to-declaration` reports a compile error, as a write to a
+  `const` is (§8.17).
 
 ---
 

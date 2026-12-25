@@ -28,6 +28,34 @@ everything since.
 
 Nothing yet.
 
+## 0.7.0 — 2026-12-25
+
+### Added
+
+- **Two warnings for writes that are usually accidents** (RFC 0004, part 2; audit L9).
+  `assign-to-declaration` fires on a write to a name a named `fn` or a `record` bound:
+  `f = 2` after `fn f() { … }` says `'f' is a function declared at 1:4; assigning to it
+  replaces it`, and so do a compound operator, a destructuring, a second `fn` or `record` of
+  the name, a `:=` of it in the same scope, and such a write in a function body that runs
+  later. `assign-outward` fires on a plain `=` in a named function's body that writes a
+  binding outside the function without reading it first in that body: `rate = 1; fn set() {
+  rate = 2 }` says `'=' assigns to 'rate' declared outside this function; use ':=' for a
+  local`. A counter (`n = n + 1`, `n += 1`) reads first and is not reported, and neither is
+  a closure setting a variable of the function it is in. SPEC §17;
+  [docs/cli/diagnostics.md](docs/cli/diagnostics.md).
+
+### Changed
+
+- `examples/33_destructuring.mzs`: the calculator's `step` popped into `a` and `b` with `=`,
+  which rewrote the file's `a` and `b` from earlier in the example; it binds locals with
+  `:=`. The new warning found it.
+
+**Staged break (SPEC §21.4), step one.** Both warnings change nothing a program means, and
+for this MINOR `StrictWarnings` does not promote these two codes, so a strict host's
+programs keep compiling. 0.8.0 promotes them like any other code, and makes a write that
+`assign-to-declaration` reports a compile error, as a write to a `const` is. To get ready,
+write `:=` where a function means a local, and give a replaced function a name of its own.
+
 ## 0.6.0 — 2026-12-25
 
 ### Added

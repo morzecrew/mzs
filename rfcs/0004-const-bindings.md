@@ -111,9 +111,26 @@ conservative side:
 `ConstTarget` also takes `*IDENT`, so `const head, *rest = xs` works: a rest element binds a
 name like any other leaf.
 
-**Still to come (part 2):** the warning, then the error, for assigning to a name a `fn` or
-`record` declared, and the companion warning for `=` that writes outward without reading,
-both with warning codes that `StrictWarnings` leaves alone for one MINOR.
+**Part 2 (#47, 0.7.0)** is the two warnings, with codes `StrictWarnings` leaves alone for
+this one MINOR:
+
+* `assign-to-declaration`: `'f' is a function declared at 1:4; assigning to it replaces it`,
+  for every write the const check refuses, aimed at a name a named `fn` or a `record`
+  bound. That includes a second `fn` or `record` of the name and a `:=` of it in the same
+  scope; an inner scope's `:=` and a parameter stay new bindings. A function body that runs
+  later counts, as it does for a const.
+* `assign-outward`: a plain `=` (or a destructuring `=`) in a named `fn`'s body writing a
+  binding outside that function, with no read of the name earlier in the body. The design
+  says "a function body"; part 2 takes the narrower reading: a **closure** inside a function
+  is part of that function's body, so `xs.each { (x) -> found = true }` setting a flag of
+  the function it is in is not reported, nor is a closure at file scope writing a file
+  name. A closure is how mzs spells a callback, and writing the enclosing function's
+  variables is what it is for; the accident this warning is about is a named function
+  reusing a name it meant as a local. A `for` header's names are loop variables and are not
+  reported either.
+
+**Still to come (part 3, in 0.8.0):** promote both codes under `StrictWarnings`, and make
+a write `assign-to-declaration` reports a compile error, as a write to a `const` is.
 
 ## Alternatives
 

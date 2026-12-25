@@ -66,14 +66,23 @@ func (in *Interp) Compile(name, src string) (p *Program, err error) {
 		return nil, cerr
 	}
 	warns = in.keepWarnings(name, src, warns)
-	if in.opts.StrictWarnings && len(warns) > 0 {
-		w := warns[0]
-		return nil, (&Error{Kind: ErrKindSyntax, Msg: w.Msg, Fix: w.Fix}).At(name, w.Line, w.Col)
+	if in.opts.StrictWarnings {
+		for _, w := range warns {
+			if !stagedWarnings[w.Code] {
+				return nil, (&Error{Kind: ErrKindSyntax, Msg: w.Msg, Fix: w.Fix}).At(name, w.Line, w.Col)
+			}
+		}
 	}
 	p = newProgram(name, src, file, warns)
 	in.progs.Add(key, p)
 	return p, nil
 }
+
+// stagedWarnings are the warning codes StrictWarnings does not promote yet (§17). Each is
+// the first step of a staged break (§21.4, RFC 0004): a host running strict would
+// otherwise see programs stop compiling in the very release meant to be the gentle step.
+// The next MINOR promotes them like any other code.
+var stagedWarnings = map[string]bool{"assign-to-declaration": true, "assign-outward": true}
 
 // compilePass is §6.3. One walk compiles every regex literal, resolves UFCS, resolves
 // every identifier, folds constants, rejects `==` against a regex literal and records
@@ -100,14 +109,22 @@ func (in *Interp) compileRecorded(name, src string, file *ast.Program, rec *reso
 		switch d := s.(type) {
 		case *ast.FnDecl:
 			if d.Name != "" {
+				prev, had := c.scope.decls[d.Name]
 				c.declare(d.Name)
 				c.bindAt(d.Name, d.NamePos, resolve.Fn, resolve.Name)
+				if had {
+					// A second declaration of the name writes the first one's binding.
+					c.scope.decls[d.Name] = prev
+				} else {
+					c.noteDecl(d.Name, d.NamePos, "function")
+				}
 			}
 		case *ast.RecordDecl:
 			if d.Name != "" {
 				if !c.known(d.Name) {
 					c.declare(d.Name)
 					c.bindAt(d.Name, d.NamePos, resolve.Record, resolve.Name)
+					c.noteDecl(d.Name, d.NamePos, "record")
 				}
 				c.declareRecord(d)
 			}
@@ -172,6 +189,22 @@ type cscope struct {
 	// pending holds the writes inside function bodies in this scope or one it encloses
 	// that no scope has settled yet (pendingWrite).
 	pending []*pendingWrite
+	// decls maps each name a named `fn` or a `record` declared in this scope to where,
+	// for the assign-to-declaration warning (RFC 0004). A later `:=` of the name here
+	// makes an ordinary binding and drops it.
+	decls map[string]declSite
+	// named marks the scope of a named `fn`'s body, which the assign-outward warning
+	// measures from; a closure inside it is part of that body (RFC 0004).
+	named bool
+	// reads holds, for a named `fn`'s scope, the names its body has read that are bound
+	// outside it: a write after such a read is a counter, not a stray local.
+	reads map[string]bool
+}
+
+// declSite is where a named `fn` or a `record` bound a name, and which of the two it is.
+type declSite struct {
+	pos  token.Pos
+	kind string
 }
 
 // pendingWrite is a write inside a function body. The body runs when it is called, so
@@ -192,6 +225,9 @@ type compiler struct {
 	in    *Interp
 	file  string
 	scope *cscope
+	// namedFn is set while a named `fn` is about to open its body, so funcScope can mark
+	// the scope (cscope.named).
+	namedFn bool
 	// fnDepth counts the function bodies being compiled. A variable is a local only in
 	// one; at file scope a name is the program's, and a one-liner's `x = 1` is not dead.
 	fnDepth int
@@ -579,6 +615,10 @@ func (c *compiler) writeKnown(name string, pos token.Pos) {
 				c.constError(name, pos, d)
 				return
 			}
+			if d, ok := s.decls[name]; ok && !crossed {
+				c.declWarn(name, pos, d)
+				return
+			}
 			break
 		}
 		crossed = crossed || s.fn
@@ -588,6 +628,48 @@ func (c *compiler) writeKnown(name string, pos token.Pos) {
 
 func (c *compiler) constError(name string, pos, decl token.Pos) {
 	c.syntaxErrorf(pos, "cannot assign to const '%s' (declared at %d:%d); use ':=' for a new local", name, decl.Line, decl.Col)
+}
+
+// noteDecl records that a named `fn` or a `record` bound name in the current scope.
+func (c *compiler) noteDecl(name string, pos token.Pos, kind string) {
+	if c.scope.decls == nil {
+		c.scope.decls = map[string]declSite{}
+	}
+	c.scope.decls[name] = declSite{pos: pos, kind: kind}
+}
+
+// declWarn is assign-to-declaration (RFC 0004): a write to a name a named `fn` or a
+// `record` bound. The declaration's own write, a hoisted one reaching its binding, is
+// not one. The warning is the first step of a staged break: the next MINOR refuses it.
+func (c *compiler) declWarn(name string, pos token.Pos, d declSite) {
+	if pos == d.pos {
+		return
+	}
+	c.warnAt(pos, "assign-to-declaration", "'%s' is a %s declared at %d:%d; assigning to it replaces it", name, d.kind, d.pos.Line, d.pos.Col)
+}
+
+// warnOutward is assign-outward (RFC 0004): a plain `=` in a named function's body that
+// writes a binding outside that function which the body has not read first. A counter
+// (`n = n + 1`, `n += 1`) reads first and stays quiet; a closure inside the function is
+// part of its body, so one setting a flag of the function it is in is not reported. A
+// write the assign-to-declaration warning covers is left to it.
+func (c *compiler) warnOutward(name string, pos token.Pos) {
+	var fn *cscope
+	for s := c.scope; s != nil; s = s.parent {
+		if s.names[name] {
+			if fn == nil || fn.reads[name] {
+				return
+			}
+			if _, ok := s.decls[name]; ok {
+				return
+			}
+			c.warnAt(pos, "assign-outward", "'=' assigns to '%s' declared outside this function; use ':=' for a local", name)
+			return
+		}
+		if s.named && fn == nil {
+			fn = s
+		}
+	}
 }
 
 // inFunc reports whether the code being compiled runs when a function is called rather
@@ -624,6 +706,10 @@ func (c *compiler) settlePending() {
 	for _, w := range s.pending {
 		if decl, ok := s.consts[w.name]; ok && w.deferred {
 			c.constError(w.name, w.pos, decl)
+			continue
+		}
+		if d, ok := s.decls[w.name]; ok && w.deferred {
+			c.declWarn(w.name, w.pos, d)
 			continue
 		}
 		if s.names[w.name] && !s.marks[w.name] && (s != w.scope || !w.own) {
@@ -698,6 +784,12 @@ func (c *compiler) markUsed(name string) {
 			s.used[name] = true
 			return
 		}
+		if s.named {
+			if s.reads == nil {
+				s.reads = map[string]bool{}
+			}
+			s.reads[name] = true
+		}
 	}
 }
 
@@ -765,6 +857,7 @@ func (c *compiler) declare(name string) {
 	}
 	c.scope.names[name] = true
 	delete(c.scope.marks, name)
+	delete(c.scope.decls, name)
 	c.scope.size++
 	c.countBinding(name)
 	// A new binding of the name is not the record any more, even in the record's own
@@ -1068,6 +1161,7 @@ func (c *compiler) stmt(s ast.Stmt) ast.Stmt {
 		return n
 	case *ast.FnDecl:
 		c.fnName(n)
+		c.namedFn = n.Name != ""
 		c.funcScope(n.Params, n.Body, false, resolve.Param)
 		return n
 	case *ast.RecordDecl:
@@ -1093,6 +1187,7 @@ func (c *compiler) fnName(n *ast.FnDecl) {
 	if !c.known(n.Name) {
 		c.declare(n.Name)
 		c.bindAt(n.Name, n.NamePos, resolve.Fn, resolve.Name)
+		c.noteDecl(n.Name, n.NamePos, "function")
 		c.notePending(n.Name, n.NamePos, true)
 		return
 	}
@@ -1125,6 +1220,7 @@ func (c *compiler) funcScope(params []ast.Param, body *ast.BlockStmt, warnUnused
 		c.scope.rs.Func = true
 	}
 	c.scope.fn = true
+	c.scope.named, c.namedFn = c.namedFn, false
 	for i := range params {
 		if params[i].Default != nil {
 			// A default runs only for a call that leaves its parameter out.
@@ -1165,6 +1261,7 @@ func (c *compiler) record(n *ast.RecordDecl) {
 	if !c.known(n.Name) {
 		c.declare(n.Name)
 		c.bindAt(n.Name, n.NamePos, resolve.Record, resolve.Name)
+		c.noteDecl(n.Name, n.NamePos, "record")
 		c.notePending(n.Name, n.NamePos, true)
 	} else {
 		c.writeKnown(n.Name, n.NamePos)
@@ -1304,6 +1401,7 @@ func (c *compiler) expr(x ast.Expr) ast.Expr {
 		return n
 	case *ast.FnDecl:
 		c.fnName(n)
+		c.namedFn = n.Name != ""
 		c.funcScope(n.Params, n.Body, false, resolve.Param)
 		return n
 	case *ast.GroupExpr:
@@ -1590,6 +1688,9 @@ func (c *compiler) assign(n *ast.AssignExpr) {
 			if d, ok := c.scope.consts[t.Name]; ok {
 				c.constError(t.Name, t.Start, d)
 			}
+			if d, ok := c.scope.decls[t.Name]; ok {
+				c.declWarn(t.Name, t.Start, d)
+			}
 			c.declare(t.Name)
 			c.bindAt(t.Name, t.Start, resolve.Declared, resolve.Name)
 			c.noteLocal(t)
@@ -1602,6 +1703,9 @@ func (c *compiler) assign(n *ast.AssignExpr) {
 			} else {
 				c.writeKnown(t.Name, t.Start)
 				c.useAt(t.Name, t.Start, resolve.Name, true)
+				if n.Op == token.ASSIGN {
+					c.warnOutward(t.Name, t.Start)
+				}
 				if n.Op != token.ASSIGN {
 					// `||=` and `??=` read the binding to decide whether to write it.
 					c.markUsed(t.Name)
@@ -1707,6 +1811,9 @@ func (c *compiler) target(t *ast.Ident, op token.Kind, use resolve.UseKind) {
 		if d, ok := c.scope.consts[t.Name]; ok {
 			c.constError(t.Name, t.Start, d)
 		}
+		if d, ok := c.scope.decls[t.Name]; ok && !c.loopHeader {
+			c.declWarn(t.Name, t.Start, d)
+		}
 	}
 	if op == token.DECLARE || !c.known(t.Name) {
 		if op != token.DECLARE {
@@ -1728,6 +1835,9 @@ func (c *compiler) target(t *ast.Ident, op token.Kind, use resolve.UseKind) {
 	}
 	c.writeKnown(t.Name, t.Start)
 	c.useAt(t.Name, t.Start, use, true)
+	if op == token.ASSIGN && !c.loopHeader {
+		c.warnOutward(t.Name, t.Start)
+	}
 }
 
 // shortUse is how a dict pattern entry's binding is recorded: a `{name}` entry spells the
