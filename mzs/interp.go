@@ -1463,6 +1463,7 @@ func (c *compiler) include(n *ast.IncludeDecl) {
 			kind = resolve.Include
 		}
 		c.bindAt(n.Name, n.NamePos, kind, resolve.Name)
+		c.notePending(n.Name, n.NamePos)
 	}
 	if n.HasPath {
 		delete(c.scope.builtin, n.Name)

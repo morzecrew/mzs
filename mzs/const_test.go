@@ -53,6 +53,7 @@ func TestConstRefusesWrites(t *testing.T) {
 		{"a later fn declaration", "const f = 1; if true { fn f() { 2 } }", "cannot assign to const 'f'"},
 		{"a later record", "const R = 1; if true { record R(a) }", "cannot assign to const 'R'"},
 		{"an include", "const json = 1; include json", "cannot assign to const 'json'"},
+		{"an earlier function's include", "fn g() { include json }; const json = 1", "cannot assign to const 'json' (declared at 1:32)"},
 		{"a second const", "const x = 1; const x = 2", "'x' is already bound in this scope"},
 		{"a name already bound", "x = 1; const x = 2", "'x' is already bound in this scope; a const must be the first binding of its name here"},
 		{"a hoisted fn", "fn f() { 1 }; const f = 2", "'f' is already bound in this scope"},
@@ -98,5 +99,27 @@ func TestEnvConstGuard(t *testing.T) {
 	}
 	if outer.IsConst("other") {
 		t.Fatal("IsConst of an unbound name = true, want false")
+	}
+}
+
+// TestConstRunTimeGuard pins the writes only the run-time flag can refuse: a function whose
+// own `:=` of the name has not run yet calls a body that writes it, so the write reaches
+// the const. The compile pass sees the `:=` in between and lets each of these through.
+func TestConstRunTimeGuard(t *testing.T) {
+	const tail = "; inner(); r := 5 }; const r = 1; outer()"
+	tests := []struct{ name, src string }{
+		{"=", "fn outer() { fn inner() { r = 2 }" + tail},
+		{"a destructuring", "fn outer() { fn inner() { r, q = [1, 2] }" + tail},
+		{"a fn", "fn outer() { fn inner() { fn r() { 1 } }" + tail},
+		{"a record", "fn outer() { fn inner() { record r(a) }" + tail},
+		{"an include", "fn outer() { fn inner() { include json }; inner(); json := 5 }; const json = 1; outer()"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := evErr(t, evInterp(), tt.src, nil)
+			if !strings.Contains(e.Error(), "cannot assign to const") || !strings.Contains(e.Error(), "use ':=' for a new local") {
+				t.Errorf("%s: %v, want the const error", tt.src, e)
+			}
+		})
 	}
 }
