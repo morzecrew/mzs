@@ -697,8 +697,8 @@ func (n *names) mayReach(b *resolve.Binding) []*resolve.Binding {
 type assignSpan struct{ start, target, end int }
 
 // activeAt is the offset from which a binding declared at pos exists: past the value of
-// the innermost assignment whose target declares it, which runs before the name is
-// bound, or else the name itself.
+// the innermost assignment whose target declares it, or the default of the parameter it
+// names, which runs before the name is bound, or else the name itself.
 func (n *names) activeAt(pos token.Pos) int {
 	if n.assigns == nil {
 		n.assigns = []assignSpan{}
@@ -708,6 +708,10 @@ func (n *names) activeAt(pos token.Pos) int {
 				n.assigns = append(n.assigns, assignSpan{a.Pos().Offset, a.Target.End().Offset, a.End().Offset})
 			case *ast.DestructureAssign:
 				n.assigns = append(n.assigns, assignSpan{a.Pos().Offset, a.Pattern.End().Offset, a.End().Offset})
+			case *ast.FnDecl:
+				n.defaultSpans(a.Params)
+			case *ast.FuncLit:
+				n.defaultSpans(a.Params)
 			}
 			return true
 		})
@@ -724,6 +728,16 @@ func (n *names) activeAt(pos token.Pos) int {
 		return n.assigns[inner].end
 	}
 	return pos.Offset
+}
+
+// defaultSpans adds a span for each parameter with a default: the call binds the
+// parameter only once its default has run.
+func (n *names) defaultSpans(ps []ast.Param) {
+	for _, p := range ps {
+		if p.Default != nil {
+			n.assigns = append(n.assigns, assignSpan{p.NamePos.Offset, p.NamePos.Offset, p.Default.End().Offset})
+		}
+	}
 }
 
 // shadowed reports whether a binding that surely exists stands between inner, which

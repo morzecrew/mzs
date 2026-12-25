@@ -166,6 +166,11 @@ func TestReferencesListWhatADeclarationThatMayNotRunLeavesToTheOuterVariable(t *
 	if got, want := refsFor(t, index, "x", 0, true), []string{"0:0-1", "8:6-7"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("past a := in an assignment's index: %v, want %v", got, want)
 	}
+	// The index's `:=` runs before the value's, so the block's x surely exists from there.
+	both := "x = 0\nxs = [0]\nif true {\n  xs[x := 0] = (x := if true {\n    false && (x := 2)\n    print(x)\n  })\n}\nprint(x)\n"
+	if got, want := refsFor(t, both, "x", 0, true), []string{"0:0-1", "8:6-7"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("past an index's := before the value's: %v, want %v", got, want)
+	}
 	// Declared first where it might not run, the block's x surely exists once a later
 	// `:=` of it in the block has run, and stands between from there.
 	later := "x = 0\nif true {\n  false && (x := 1)\n  x := 2\n  if true {\n    false && (x := 3)\n    print(x)\n  }\n}\nprint(x)\n"
@@ -379,6 +384,7 @@ func TestRenameRefusesWhatWouldChangeTheProgram(t *testing.T) {
 		{"a declaration in the arguments of ?.", "a = nil\nx = 0\nif true {\n  r = a?.push(x := 1)\n  x = 2\n  print(r)\n}\nprint(x)\n", "x", 0, "y", "might not run"},
 		{"a rename to a name declared where the declaration may not run", "y = 0\nif true {\n  false && (x := 1)\n  x = 2\n}\nprint(y)\n", "y", 0, "x", "might not run"},
 		{"a read in the value of the `:=` that surely declares a variable first declared where it might not run", "x = 0\nif true {\n  false && (x := 1)\n  x := x + 1\n  print(x)\n}\nprint(x)\n", "x", 0, "y", "might not run"},
+		{"a parameter's default that reads the name before the parameter exists", "x = 0\nfn f(a = (false && (x := 1)), x = x + 1) { x }\nprint(f())\n", "x", 0, "y", "might not run"},
 		{"a declaration in the value of ||= whose target a later file binding supplies", "fn f() { a ||= (x := 1); x = 2 }\na = true\nx = 0\nf()\nprint(x)\n", "x", 3, "y", "might not run"},
 		{"a declaration in the value of ??= whose target a later file binding supplies", "fn f() { a ??= (x := 1); x = 2 }\na = 1\nx = 0\nf()\nprint(x)\n", "x", 3, "y", "might not run"},
 		{"a declaration in the value of ||=", "x = 0\nif true {\n  a = true\n  a ||= (x := 1)\n  x = 2\n}\nprint(x)\n", "x", 0, "y", "might not run"},

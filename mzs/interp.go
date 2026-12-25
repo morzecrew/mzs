@@ -475,7 +475,9 @@ func (c *compiler) bindAt(name string, pos token.Pos, kind resolve.Kind, use res
 		// name, a parameter an earlier default assigned) leaves the binding's kind as
 		// it was: rename reads what the declaration is from its position.
 		c.rec.Use(resolve.Use{Pos: pos, Name: name, Kind: use, B: b, Write: true, Scope: c.scope.rs})
-		if c.maybe == 0 && !b.Sure.IsValid() {
+		// The earliest such declaration in the source runs first: an assignment's index
+		// is compiled after its value but runs before it.
+		if c.maybe == 0 && (!b.Sure.IsValid() || pos.Offset < b.Sure.Offset) {
 			b.Sure = pos
 		}
 		return
