@@ -1741,9 +1741,10 @@ func (c *compiler) assign(n *ast.AssignExpr) {
 	case *ast.FieldExpr:
 		c.fieldTarget(t)
 	}
-	if t, ok := n.Target.(*ast.Ident); ok && n.Op != token.ASSIGN && n.Op != token.DECLARE && c.known(t.Name) {
+	if t, ok := n.Target.(*ast.Ident); ok && n.Op != token.ASSIGN && n.Op != token.DECLARE {
 		// A compound operator reads its target before the value runs, so a write in the
-		// value comes after that read (assign-outward).
+		// value comes after that read (assign-outward), even when the binding it reads is
+		// one written below the function.
 		c.markUsed(t.Name)
 	}
 	switch n.Op {

@@ -38,6 +38,8 @@ func TestAssignWarnings(t *testing.T) {
 		{"sibling order does not change the codes, swapped", "fn outer() {\n  x := 0\n  fn b() { fn x() { 2 } }\n  fn a() { x = 1 }\n  a()\n  b()\n}\nouter()", []string{"3:assign-outward", "4:assign-outward"}},
 		{"a compound target is read before its value", "n = 1\nfn f() { n += (n = 2) }\nf()", nil},
 		{"a ??= target is read before its value", "n = nil\nfn f() { n ??= (n = 2) }\nf()", nil},
+		{"a ??= target bound below is read before its value", "fn f() { n ??= (n = 2) }\nn = nil\nf()", nil},
+		{"a ||= target bound below is read before its value", "fn f() { n ||= (n = 2) }\nn = false\nf()", nil},
 		{"a nested fn writing a binding a later fn declares", "fn outer() {\n  x := 0\n  fn inner() { fn x() { 1 } }\n  inner()\n  x = 1\n  fn x() { 2 }\n}\nouter()", []string{"3:assign-to-declaration"}},
 		{"a nested fn of a name bound later", "fn f() { fn x() { 1 } }\nx = 0\nfn g() { x = 2 }\nf()\ng()", []string{"1:assign-outward", "3:assign-outward"}},
 		{"a nested record of a name bound later", "fn f() { record x(a) }\nx = 0\nfn g() { x = 2 }\nf()\ng()", []string{"1:assign-outward", "3:assign-outward"}},
