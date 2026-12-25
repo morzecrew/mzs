@@ -1594,13 +1594,21 @@ func (e ev) evalDestructure(n *ast.DestructureAssign) (Value, error) {
 // written. A target may write into the very value being taken apart — `xs[1], xs[0] =
 // xs`, `{a: d["b"], b: x} = d`, or a nested container read further right — and the right
 // side is read once, as it stood (§8.15). A shape that does not fit therefore writes
-// nothing at all.
+// nothing at all, and neither does one with a name that reaches a const (RFC 0004): every
+// name is checked before the first write.
 func (e ev) destructureAny(pat ast.Expr, v Value, op token.Kind) error {
 	m := e.rs.rootMark()
 	defer e.rs.rootReset(m)
 	var out []binding
 	if err := e.plan(pat, v, &out); err != nil {
 		return err
+	}
+	for _, b := range out {
+		if t, ok := b.target.(*ast.Ident); ok {
+			if err := e.guardConst(t.Name, op, t.Start); err != nil {
+				return err
+			}
+		}
 	}
 	for _, b := range out {
 		if err := e.write(b, op); err != nil {
@@ -1698,10 +1706,7 @@ func (e ev) planDict(pat *ast.DictPattern, v Value, out *[]binding) error {
 func (e ev) write(b binding, op token.Kind) error {
 	switch t := b.target.(type) {
 	case *ast.Ident:
-		if err := e.guardConst(t.Name, op, t.Start); err != nil {
-			return err
-		}
-		e.bindTarget(t, b.val, op)
+		e.bindTarget(t, b.val, op) // destructureAny checked it against a const first
 	case *ast.GlobalVar:
 		e.rs.globals[globalName(t.Name)] = b.val
 	case *ast.IndexExpr:

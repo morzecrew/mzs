@@ -283,7 +283,9 @@ A `$name` is the host global, inside a string too, and is never renamed with a l
 
 A rename or a quick fix comes as versioned edits when the editor supports them. An editor
 that does not gets plain changes, which carry no version, so it must apply them only to the
-text it sent the request about.
+text it sent the request about. After a save brings back text the server lost track of,
+its version is unknown until the next edit: no quick fix is offered then, and a rename is
+refused if the editor takes versioned edits.
 
 The editor sends only what changed on each keystroke, so a long file is not re-sent whole.
 

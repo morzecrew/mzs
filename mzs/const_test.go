@@ -154,6 +154,16 @@ func TestConstRunTimeGuard(t *testing.T) {
 	}
 }
 
+// TestConstDestructureWritesNothing pins that a destructuring the run-time guard refuses
+// writes none of its targets, not even the ones left of the const (§8.15: a refused
+// destructuring writes nothing).
+func TestConstDestructureWritesNothing(t *testing.T) {
+	src := `q = 0; fn outer() { fn inner() { q, r = [1, 2] }; inner(); r := 5 }; const r = 1; e = try outer() else (err) -> err["kind"]; [e, q]`
+	if got := evStr(t, evInterp(), src); got != `["syntax",0]` {
+		t.Errorf("got %s, want q untouched", got)
+	}
+}
+
 // TestConstIncludeRefusedBeforeLoading pins that a path include refused by the run-time
 // guard does not load the module first: the const error wins over the load error a
 // missing file would give, and no module body runs.

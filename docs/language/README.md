@@ -93,7 +93,7 @@ Words that look like keywords and are not — none of them is in the list above:
 | `async` | read positionally, only directly before `fn` ([./async.md](./async.md)) |
 | `from` | read positionally, only inside `include x from "…"` |
 | `record` | read positionally, only as `record Name(` ([./values.md](./values.md#records)) |
-| `const` | read positionally, only as `const name =`, `const a, b =` or `const {…} =` ([./functions.md](./functions.md#const)) |
+| `const` | read positionally, only as `const name =`, `const a, b =`, `const {…} =` or `const $x =` (to report that a host global cannot be one) ([./functions.md](./functions.md#const)) |
 | `it` | the parameter a closure with no parameter list declares |
 | `_` | a plain name, by convention an unused parameter |
 | `not` `unless` `until` `loop` `def` `elsif` `import` `require` `use` | nothing; a fix-it only in the keyword shape (`loop {`, `unless c`), an ordinary name otherwise |

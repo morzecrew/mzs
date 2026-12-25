@@ -336,7 +336,10 @@ rate = 0.1
 * Every `=`, compound operator, destructuring, `fn`, `record` or `include` that would
   write the binding is refused at compile time, before or after the `const` line. A
   function body counts even when it is written first, because it runs later:
-  `fn set() { rate = 2 }; const rate = 1` is refused at `rate = 2`.
+  `fn set() { rate = 2 }; const rate = 1` is refused at `rate = 2`. The one write the
+  compiler lets through is from a body that a `:=` in between would shield, called
+  before that `:=` has run; it is refused when it runs, and a destructuring refused that
+  way writes none of its targets.
 * `:=` in an inner scope, or a parameter of the same name, makes a new binding, so it is
   allowed. A `:=` of the same name in the const's own scope is refused.
 * A const must be the first binding of its name in its scope: `x = 1; const x = 2` is a
