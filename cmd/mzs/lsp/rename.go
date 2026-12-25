@@ -502,7 +502,7 @@ func (n *names) reachableOccurrences(g, b *resolve.Binding) []occurrence {
 	sure := n.activeAt(g.Sure)
 	drop := map[token.Pos]bool{}
 	for i, u := range n.uses {
-		if n.inGroup(i, g) && runsIn(u.Scope, g.Scope) && (u.Pos == g.Sure || n.activeAt(u.Pos) > sure) {
+		if n.inGroup(i, g) && runsIn(u.Scope, g.Scope) && (u.Pos == g.Sure || later(n.activeAt(u.Pos), sure)) {
 			drop[u.Pos] = true
 		}
 	}
@@ -699,7 +699,7 @@ func (n *names) maybeShadow(group map[*resolve.Binding]bool, name string) *resol
 // else uses the name, and an occurrence that runs in b's scope (runsIn) from where b
 // surely exists (Sure) reaches b whatever ran before.
 func (n *names) reachedPast(b *resolve.Binding) bool {
-	sure := -1
+	var sure runKey
 	if b.Sure.IsValid() {
 		sure = n.activeAt(b.Sure)
 	}
@@ -707,7 +707,7 @@ func (n *names) reachedPast(b *resolve.Binding) bool {
 		if u.Pos == b.Pos || u.Pos == b.Sure || !n.inGroup(i, b) {
 			continue
 		}
-		if sure >= 0 && runsIn(u.Scope, b.Scope) && n.activeAt(u.Pos) > sure {
+		if sure != nil && runsIn(u.Scope, b.Scope) && later(n.activeAt(u.Pos), sure) {
 			continue
 		}
 		return true
@@ -747,11 +747,26 @@ func (n *names) mayReach(b *resolve.Binding) []*resolve.Binding {
 // assignSpan is an assignment: its target runs from start to target, its value ends at end.
 type assignSpan struct{ start, target, end int }
 
-// activeAt orders the name at pos by when it runs, as an offset: a name an assignment's
-// target, a destructuring's pattern or a parameter's default must wait for comes after
-// that value, and any other name where it stands. A binding declared at pos exists from
-// there.
-func (n *names) activeAt(pos token.Pos) int {
+// runKey orders names by when they run: keys compare element by element (later), and a
+// binding declared at a name exists from its key on.
+type runKey []int
+
+// later reports whether a runs after b.
+func later(a, b runKey) bool {
+	for i := 0; i < len(a) && i < len(b); i++ {
+		if a[i] != b[i] {
+			return a[i] > b[i]
+		}
+	}
+	return len(a) > len(b)
+}
+
+// activeAt is the key of the name at pos. Each assignment's name target, destructuring's
+// pattern or parameter's default that holds the name waits for its value, outermost
+// first, so the key is the end of each such value and then the name's own offset: in
+// `[xs[x := 0], xs[x]] = v` both indexes run after v, the first one first, and in
+// `x := x` inside a pattern the read runs before the declaration it is the value of.
+func (n *names) activeAt(pos token.Pos) runKey {
 	if n.assigns == nil {
 		n.assigns = []assignSpan{}
 		ast.Walk(n.tree, func(x ast.Node) bool {
@@ -774,15 +789,18 @@ func (n *names) activeAt(pos token.Pos) int {
 			return true
 		})
 	}
-	// A destructuring's value runs before every part of its pattern, an index in it
-	// included, so the last value that must run first decides.
-	at := pos.Offset
+	var in []assignSpan
 	for _, a := range n.assigns {
-		if a.start <= pos.Offset && pos.Offset <= a.target && a.end > at {
-			at = a.end
+		if a.start <= pos.Offset && pos.Offset <= a.target && a.end > pos.Offset {
+			in = append(in, a)
 		}
 	}
-	return at
+	sort.Slice(in, func(i, j int) bool { return in[i].start < in[j].start })
+	key := make(runKey, 0, len(in)+1)
+	for _, a := range in {
+		key = append(key, a.end)
+	}
+	return append(key, pos.Offset)
 }
 
 // defaultSpans adds a span for each parameter or record field with a default: the call
@@ -802,7 +820,7 @@ func (n *names) defaultSpans(ps []ast.Param) {
 // run). Until inner's declaration runs, its name then reaches that binding, never outer.
 func (n *names) shadowed(inner, outer *resolve.Binding) bool {
 	for _, k := range n.res.Bindings {
-		if k.Name == inner.Name && k.Sure.IsValid() && n.activeAt(k.Sure) < n.activeAt(inner.Pos) &&
+		if k.Name == inner.Name && k.Sure.IsValid() && later(n.activeAt(inner.Pos), n.activeAt(k.Sure)) &&
 			k.Scope != inner.Scope && k.Scope != outer.Scope &&
 			inScope(inner.Scope, k.Scope) && inScope(k.Scope, outer.Scope) {
 			return true

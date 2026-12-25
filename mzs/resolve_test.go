@@ -70,7 +70,7 @@ func TestResolveRecordsEveryNameWhereItIs(t *testing.T) {
 			if got := textAt(string(src), u.Pos, len([]rune(u.Name))); got != u.Name {
 				t.Errorf("%s:%d:%d: recorded %q, the source has %q", f, u.Pos.Line, u.Pos.Col, u.Name, got)
 			}
-			if u.B == nil && (u.Kind == resolve.Name || u.Kind == resolve.Short) && !c.hasFunc(u.Name) {
+			if u.B == nil && (u.Kind == resolve.Name || u.Kind == resolve.Short) && !u.Builtin && !c.hasFunc(u.Name) {
 				t.Errorf("%s:%d:%d: %q reaches no binding and is not a builtin", f, u.Pos.Line, u.Pos.Col, u.Name)
 			}
 			if u.B != nil && u.B.Name != u.Name {

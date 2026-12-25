@@ -101,6 +101,9 @@ func TestScopes(t *testing.T) {
 		{name: "a closure captures by reference", src: `x = 1; f = { x }; x = 9; f.call(0)`, want: "9"},
 		{name: "a parameter shadows an outer name", src: `x = 1; f = { (x) -> x }; f.call(7)`, want: "7"},
 		{name: "top-level fn declarations are hoisted", src: `f(1, 2); fn f(a, b) { a + b }; f(2, 3)`, want: "5"},
+		{name: "an index's := binds before the value runs", src: `xs = [0]; xs[x := 0] = x + 1; x + xs[0]`, want: "1"},
+		{name: "a function made in an index does not see a name only the value binds",
+			src: `xs = [0]; xs[(f = fn() { x }; 0)] = (x = 1); f()`, err: "undefined variable 'x'"},
 		{name: "a global is a separate namespace", src: `sent = "local"; $sent = "global"; sent`, want: "local"},
 		{name: "a global never resolves through the chain", src: `sent = "local"; $sent`, want: ""},
 	}

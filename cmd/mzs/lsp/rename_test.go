@@ -176,6 +176,11 @@ func TestReferencesListWhatADeclarationThatMayNotRunLeavesToTheOuterVariable(t *
 	if got, want := refsFor(t, destr, "x", 0, true), []string{"0:0-1", "3:12-13", "4:8-9", "5:18-19", "7:6-7"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("a destructuring's value before its pattern: %v, want %v", got, want)
 	}
+	// A destructuring writes its targets in order: the second index reads the first's x.
+	pattern := "x = 0\nxs = [0]\nif true {\n  false && (x := 5)\n  print(x)\n  [xs[x := 0], xs[x]] = [1, 2]\n}\nprint(x)\n"
+	if got, want := refsFor(t, pattern, "x", 0, true), []string{"0:0-1", "3:12-13", "4:8-9", "7:6-7"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("a destructuring's targets in order: %v, want %v", got, want)
+	}
 	// The inner `x := 1` runs before the outer one and before `+ x`: nothing in the
 	// block reads the file's x.
 	completes := "x = 0\nif true {\n  false && (x := 5)\n  x := (x := 1) + x\n}\nprint(x)\n"

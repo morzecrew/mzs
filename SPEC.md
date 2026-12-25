@@ -2279,6 +2279,12 @@ plain-text answer template is not a program, and the host must not evaluate it a
 `String` entry point of §13.6 returns the literal text when compilation fails, which is
 where that behaviour belongs.
 
+A name counts as bound where the code that binds it has run, in evaluation order. An
+assignment's index or field target runs before its value (§8.8), so `xs[x := 0] = x + 1`
+reads the `x` the index declares, and a function created in the index does not see a name
+only the value binds: in `xs[(f = fn() { x }; 0)] = (x = 1)` the body's `x` is undefined,
+as it is in `f = fn() { x }; x = 1`.
+
 ---
 
 ## 10. `$variables` and host binding

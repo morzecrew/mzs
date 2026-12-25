@@ -72,6 +72,16 @@ Nothing yet.
 
   SPEC §15.3 and `docs/cli/tools.md` describe both.
 
+### Changed
+
+- **An assignment's index is compiled before its value**, the order it runs in (§8.8), so
+  names resolve the way the run binds them (SPEC §9.3). `xs[x := 0] = x + 1`, which 0.4.0
+  refused with `undefined variable 'x'`, now compiles and reads the `x` the index declares.
+  This is a deliberate break under SPEC §21.4: a function created in an index no longer
+  sees a name that only the value binds, so `xs[(f = fn() { x }; 0)] = (x = 1)`, which
+  0.4.0 compiled, is now `undefined variable 'x'`, as `f = fn() { x }; x = 1` already
+  was. Bind the name before the assignment to keep such a program working.
+
 ## 0.4.0 — 2026-12-24
 
 ### Added
