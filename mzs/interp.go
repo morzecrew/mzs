@@ -1367,8 +1367,13 @@ func (c *compiler) export(n *ast.ExportDecl) {
 func (c *compiler) assign(n *ast.AssignExpr) {
 	switch n.Op {
 	case token.OR_EQ, token.AND_EQ, token.NIL_EQ:
-		// The value runs only when the target's current value asks for it.
-		n.Value = c.maybeExpr(n.Value)
+		// The value runs only when the target's current value asks for it. A name
+		// nothing binds yet reads as nil, so `||=` and `??=` on it always run it.
+		if id, ok := n.Target.(*ast.Ident); ok && n.Op != token.AND_EQ && !c.known(id.Name) {
+			n.Value = c.expr(n.Value)
+		} else {
+			n.Value = c.maybeExpr(n.Value)
+		}
 	default:
 		n.Value = c.expr(n.Value)
 	}
