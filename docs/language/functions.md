@@ -347,7 +347,8 @@ rate = 0.1
 
 `const` is not a keyword. It is read positionally, at the start of a statement followed by
 a name, a `{` pattern, or `$`, so a variable may still be called `const`, and `const [i] =
-[7]` still writes an index of it.
+[7]` still writes an index of it. For the same reason a const takes no array pattern, even
+nested: bind positions with the comma form, `const head, *tail = xs`.
 
 ## Recursion and `MaxDepth`
 

@@ -606,10 +606,10 @@ func (p *parser) parseConst() ast.Stmt {
 	switch n := x.(type) {
 	case *ast.AssignExpr:
 		op, opPos = &n.Op, n.OpPos
-		p.constNames(st, n.Target)
+		p.constNames(st, n.Target, false)
 	case *ast.DestructureAssign:
 		op, opPos = &n.Op, n.OpPos
-		p.constNames(st, n.Pattern)
+		p.constNames(st, n.Pattern, true)
 	default:
 		p.errorAt(kw, "'const' expects a name, a list of names or a dict pattern, then '='")
 		return st
@@ -623,20 +623,25 @@ func (p *parser) parseConst() ast.Stmt {
 
 // constNames collects what a const binds into st.Names and refuses any target that is
 // not a name: a const is a binding, and `$x`, `d["k"]` and `m.f` are not bindings this
-// statement creates.
-func (p *parser) constNames(st *ast.ConstDecl, t ast.Expr) {
+// statement creates. list is set for the comma list itself, the one array pattern a const
+// has: a nested `[…]` is refused, as a leading one would be read as an index (RFC 0004).
+func (p *parser) constNames(st *ast.ConstDecl, t ast.Expr, list bool) {
 	switch n := t.(type) {
 	case *ast.Ident:
 		st.Names = append(st.Names, n)
 	case *ast.Splat:
-		p.constNames(st, n.X)
+		p.constNames(st, n.X, false)
 	case *ast.ArrayPattern:
+		if !list {
+			p.errorAt(n.Pos(), "a const does not take an array pattern; bind positions with the comma form: `const a, b = pair`")
+			return
+		}
 		for _, el := range n.Elems {
-			p.constNames(st, el)
+			p.constNames(st, el, false)
 		}
 	case *ast.DictPattern:
 		for _, en := range n.Entries {
-			p.constNames(st, en.Value)
+			p.constNames(st, en.Value, false)
 		}
 		if n.Rest != nil {
 			st.Names = append(st.Names, n.Rest)

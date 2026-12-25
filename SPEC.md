@@ -2293,7 +2293,8 @@ export const limit = 10            # §12.8: every name it binds is exported
 * It binds **names** only. A `$` name belongs to the host, and an index or a field is a
   write into a value, so `const $x = 1`, `const a, d["k"] = pair` and `const a, m.f = pair`
   are syntax errors. An array pattern is not a target: `const [i] = [7]` already means an
-  index write (§3.5).
+  index write (§3.5), and a nested one is a syntax error too (`const a, [b] = pair`, or
+  `const {p: [a]} = d`); positions are bound with the comma form.
 * The statement's value is the value bound, as an assignment's is.
 
 Named `fn` and `record` declarations are not const yet. RFC 0004 makes them const in two

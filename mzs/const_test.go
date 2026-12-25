@@ -19,6 +19,8 @@ func TestConstBinds(t *testing.T) {
 		{"an inner := shadows", "const x = 1; y = if true { x := 2; x }; [x, y]", "[1,2]"},
 		{"a parameter shadows", "const x = 1; fn f(x) { x = 5; x }; [f(0), x]", "[5,1]"},
 		{"an include rebinds a parameter", "const json = 1; fn f(json) { include json; type(json) }; [f(0), json]", `["dict",1]`},
+		{"an outward include before a const of its name", "json = 0; x = if true { include json; const json = 1; json }; [x, type(json)]", `[1,"dict"]`},
+		{"an outward include in a const's initializer", "json = 0; if true { const json = (include json); type(json) }", "dict"},
 		{"an include rebinds a := local", "const json = 1; fn f() { json := 0; include json; type(json) }; [f(), json]", `["dict",1]`},
 		{"a block that ran first made its own", "if true { z = 1 }; const z = 2; z", "2"},
 		{"a variable called const", "const = 3; const + 1", "4"},
@@ -77,12 +79,16 @@ func TestConstRefusesWrites(t *testing.T) {
 		{":= is not the spelling", "const x := 1", "a const is bound with '=', not ':='"},
 		{"a host global", "const $x = 1", "a const binds names only"},
 		{"an index in a list", "xs = [0]; const a, xs[0] = [1, 2]", "a const binds names only"},
+		{"a nested array pattern", "const a, [b] = [1, [2]]", "a const does not take an array pattern"},
+		{"an array pattern in a dict pattern", "const {p: [a]} = {p: [1]}", "a const does not take an array pattern"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := evErr(t, evInterp(), tt.src, nil)
-			if !strings.Contains(e.Error(), tt.want) {
-				t.Errorf("%s: %v, want it to say %q", tt.src, e, tt.want)
+			// Compile, not Eval: the refusal must come from the compiler, not fall
+			// through to the run-time guard.
+			_, err := evInterp().Compile("eval", tt.src)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("%s: Compile = %v, want it to say %q", tt.src, err, tt.want)
 			}
 		})
 	}
@@ -133,9 +139,16 @@ func TestConstRunTimeGuard(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := evErr(t, evInterp(), tt.src, nil)
-			if !strings.Contains(e.Error(), "cannot assign to const") || !strings.Contains(e.Error(), "use ':=' for a new local") {
-				t.Errorf("%s: %v, want the const error", tt.src, e)
+			// Each program compiles: the const error must come from the run-time guard,
+			// whose message names no declaration site.
+			in := evInterp()
+			p, err := in.Compile("eval", tt.src)
+			if err != nil {
+				t.Fatalf("%s: Compile: %v, want it to compile", tt.src, err)
+			}
+			_, err = in.Run(context.Background(), p, nil)
+			if err == nil || strings.Contains(err.Error(), "(declared at") || !strings.Contains(err.Error(), "cannot assign to const") || !strings.Contains(err.Error(), "use ':=' for a new local") {
+				t.Errorf("%s: Run = %v, want the run-time const error", tt.src, err)
 			}
 		})
 	}

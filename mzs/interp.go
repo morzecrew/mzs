@@ -660,7 +660,7 @@ func (c *compiler) constDecl(n *ast.ConstDecl) {
 		if id.Name == blankName {
 			continue
 		}
-		if c.scope.names[id.Name] {
+		if c.scope.names[id.Name] && !c.scope.marks[id.Name] {
 			c.syntaxErrorf(id.Start, "'%s' is already bound in this scope; a const must be the first binding of its name here", id.Name)
 		}
 		w.counts[id.Name] = 0
@@ -769,14 +769,19 @@ func (c *compiler) declare(name string) {
 	c.scope.names[name] = true
 	delete(c.scope.marks, name)
 	c.scope.size++
+	c.countBinding(name)
+	// A new binding of the name is not the record any more, even in the record's own
+	// scope: `M := …` after `record M(…)` makes `M {…}` the call it reads as (RFC 0002).
+	delete(c.scope.recs, name)
+}
+
+// countBinding tells the const watches of this scope that name was bound here once more.
+func (c *compiler) countBinding(name string) {
 	for w := c.watch; w != nil; w = w.prev {
 		if n, ok := w.counts[name]; ok && w.scope == c.scope {
 			w.counts[name] = n + 1
 		}
 	}
-	// A new binding of the name is not the record any more, even in the record's own
-	// scope: `M := …` after `record M(…)` makes `M {…}` the call it reads as (RFC 0002).
-	delete(c.scope.recs, name)
 }
 
 // known reports whether the name is bound anywhere up the chain, which is what decides
@@ -785,6 +790,21 @@ func (c *compiler) declare(name string) {
 func (c *compiler) declareModule(name string) {
 	c.declare(name)
 	c.scope.mods[name] = true
+}
+
+// markModule records, for an include that writes a binding of an enclosing scope, what
+// this scope must know about the name (it reads members with `.`) without counting it as
+// a binding made here: a const may still be the first binding of the name in this scope,
+// and a write to a const checked later is not shielded by the mark (cscope.marks).
+func (c *compiler) markModule(name string) {
+	c.scope.names[name] = true
+	c.scope.size++
+	c.scope.mods[name] = true
+	delete(c.scope.recs, name)
+	if c.scope.marks == nil {
+		c.scope.marks = map[string]bool{}
+	}
+	c.scope.marks[name] = true
 }
 
 // missingInclude reports whether name is a module the program can include but did not.
@@ -1496,13 +1516,10 @@ func (c *compiler) include(n *ast.IncludeDecl) {
 		// and so are the reads after it in this scope.
 		c.useAt(n.Name, n.NamePos, resolve.Name, true)
 		b := c.nearest(n.Name)
-		marks := !c.scope.names[n.Name] || c.scope.marks[n.Name]
-		c.declareModule(n.Name)
-		if marks {
-			if c.scope.marks == nil {
-				c.scope.marks = map[string]bool{}
-			}
-			c.scope.marks[n.Name] = true
+		if !c.scope.names[n.Name] || c.scope.marks[n.Name] {
+			c.markModule(n.Name)
+		} else {
+			c.declareModule(n.Name)
 		}
 		if c.rec != nil {
 			c.scope.binds[n.Name] = b
