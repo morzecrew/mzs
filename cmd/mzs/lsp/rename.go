@@ -657,6 +657,26 @@ type earlyScope struct {
 	deferred bool
 }
 
+// existsAt reports whether binding k exists when code at run key at runs: it was
+// declared before, or it is a top-level `fn` or `record`, which the file hoists (§8.2).
+func (n *names) existsAt(k *resolve.Binding, at runKey) bool {
+	if k.Scope.Parent == nil && (k.Kind == resolve.Fn || k.Kind == resolve.Record) {
+		for _, st := range n.tree.Stmts {
+			switch d := st.(type) {
+			case *ast.FnDecl:
+				if d.NamePos == k.Pos {
+					return true
+				}
+			case *ast.RecordDecl:
+				if d.NamePos == k.Pos {
+					return true
+				}
+			}
+		}
+	}
+	return later(at, n.activeAt(k.Pos))
+}
+
 // reaches reports whether the early read at e could reach binding k, were k named as the
 // target is: k's scope is one it looks through, and k is declared before the read runs or
 // past a function body.
@@ -666,7 +686,7 @@ func (n *names) reaches(e earlyReadSite, k *resolve.Binding) bool {
 	}
 	for _, p := range e.path {
 		if p.s == k.Scope {
-			return p.deferred || later(e.read, n.activeAt(k.Pos))
+			return p.deferred || n.existsAt(k, e.read)
 		}
 	}
 	return false
@@ -709,7 +729,7 @@ func (n *names) earlyReads() []earlyReadSite {
 				if k.Name != u.Name || k.Scope != s || (lo <= k.Pos.Offset && k.Pos.Offset < hi) {
 					continue
 				}
-				if !deferred && !later(read, n.activeAt(k.Pos)) {
+				if !deferred && !n.existsAt(k, read) {
 					continue // declared only after the read has run
 				}
 				site.reads = append(site.reads, k)

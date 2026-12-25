@@ -256,6 +256,14 @@ func TestReferencesOfACompoundTargetFollowWhenItRuns(t *testing.T) {
 	}
 }
 
+func TestReferencesOfAHoistedFnListACompoundTargetThatReadsIt(t *testing.T) {
+	// The file hoists fn x, so `x = 2` writes it and the target reads it.
+	text := "x = 2\nif true { x += (x := 1) }\nfn x() { 0 }\nprint(\"ok\")\n"
+	if got, want := refsFor(t, text, "x", 0, true), []string{"0:0-1", "1:10-11", "2:3-4"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the hoisted x: %v, want %v", got, want)
+	}
+}
+
 func TestReferencesOfABuiltinAreNull(t *testing.T) {
 	line, char := spot(t, "print(len([1]))\n", "len", 0)
 	s := run(t, msg("initialize", 1, map[string]any{}), open(uri, "print(len([1]))\n"),
@@ -485,6 +493,9 @@ func TestRenameRefusesWhatWouldChangeTheProgram(t *testing.T) {
 		{"a variable a compound target reads past a block's declaration that might not run", "x = 0\nif true {\n  false && (x := 2)\n  if true { x += (x := 1) }\n}\nprint(x)\n", "x", 0, "y", "line"},
 		{"the middle variable a compound target reads before its value declares its own", "x = 0\nif true {\n  x := 2\n  if true { x += (x := 1) }\n  print(x)\n}\nprint(x)\n", "x", 1, "y", "before its value declares"},
 		{"a file variable a function's compound target may read before the enclosing function's own binding exists", "fn outer() {\n  fn inner() { if true { x += (x := 1) } }\n  inner()\n  x := 5\n}\nx = 2\nouter()\nprint(x)\n", "x", 4, "y", "before its value declares"},
+		{"a hoisted fn that a compound target reads, written before the read", "x = 2\nif true { x += (x := 1) }\nfn x() { 0 }\nprint(\"ok\")\n", "x", 0, "y", "before its value declares"},
+		{"a hoisted record that a compound target reads, written before the read", "x = 2\nif true { x += (x := 1) }\nrecord x(a)\nprint(\"ok\")\n", "x", 0, "y", "before its value declares"},
+		{"a rename of a hoisted fn to the name a compound target reads", "w = 2\nif true { x += (x := 1) }\nfn w() { 0 }\nprint(\"ok\")\n", "w", 0, "x", "before its value declares"},
 		{"a parameter that takes over a binding an earlier default assigns", "fn f(a = (b = 1), b = 0) { b }\nprint(f(b = 5))\n", "b", 1, "c", "earlier parameter's default"},
 		{"a parameter that takes over a binding, from the default's assignment", "fn f(a = (b = 1), b = 0) { b }\nprint(f(b = 5))\n", "b", 0, "c", "earlier parameter's default"},
 		{"a named argument that names no parameter yet", "fn f(a, b = 1) { [a, b] }\nprint(f(0, c = 5))\n", "b", 0, "c", "would name this one"},
