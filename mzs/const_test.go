@@ -129,6 +129,10 @@ func TestEnvConstGuard(t *testing.T) {
 	if outer.IsConst("rate") || outer.constHere("rate") {
 		t.Fatal("a later binding of the name in the const's scope is taken for the const")
 	}
+	// A scope that never held a const keeps no map, so `:=` there does no const work.
+	if inner.consts != nil {
+		t.Fatal("a scope without a const allocated const flags")
+	}
 }
 
 // TestConstRunTimeGuard pins the writes only the run-time flag can refuse: a function whose
@@ -199,6 +203,9 @@ func TestConstDestructureChecksAfterTargetCode(t *testing.T) {
 		{"an index of operators is checked up front, so nothing is written",
 			`xs = [0]; i = 0; fn outer() { fn inner() { xs[i + 0], r = [1, 2] }; e = try inner() else (err) -> err["kind"]; r := 5; [e, xs] }; const r = 1; outer()`,
 			`["syntax",[0]]`},
+		{"an index with % is not checked up front, so it is written first",
+			`xs = [0]; i = 0; fn outer() { fn inner() { xs[i % 1], r = [1, 2] }; e = try inner() else (err) -> err["kind"]; r := 5; [e, xs] }; const r = 1; outer()`,
+			`["syntax",[1]]`},
 		{"targets are still written left to right",
 			`xs = [0, 0]; a = 0; a, xs[a] = [1, 9]; xs`, `[0,9]`},
 	}
