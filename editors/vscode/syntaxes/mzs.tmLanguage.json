@@ -6,6 +6,7 @@
     { "include": "#comment" },
     { "include": "#include-decl" },
     { "include": "#export-decl" },
+    { "include": "#const-decl" },
     { "include": "#fn-decl" },
     { "include": "#record-decl" },
     { "include": "#keyword" },
@@ -68,7 +69,7 @@
 
     "include-decl": {
       "comment": "`include name` and `include name from \"path\"` (§12.8). 'from' is positional, not a keyword.",
-      "match": "\\b(include)\\s+([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}]*)(?:\\s+(from))?",
+      "match": "\\b(include)\\s+([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*)(?:\\s+(from))?",
       "captures": {
         "1": { "name": "keyword.control.import.mzs" },
         "2": { "name": "entity.name.namespace.mzs" },
@@ -77,7 +78,7 @@
     },
 
     "export-decl": {
-      "match": "\\b(export)\\s+(?:(fn|record)\\s+)?([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}]*)",
+      "match": "\\b(export)\\s+(?!const\\s+(?:[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*\\s*(?:,|:?=(?!=))|\\{(?:[^{}\"']|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')*(?:\\{(?:[^{}\"']|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')*\\}(?:[^{}\"']|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')*)*\\}\\s*=(?!=)|\\$[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*\\s*=(?!=)))(?:(fn|record)\\s+)?([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*)",
       "captures": {
         "1": { "name": "keyword.control.import.mzs" },
         "2": { "name": "keyword.declaration.function.mzs" },
@@ -85,8 +86,16 @@
       }
     },
 
+    "const-decl": {
+      "comment": "RFC 0004: `const name = …`. 'const' is positional, so it only highlights in the shapes the parser takes: a name then '=' or ',', a '{…}' pattern then '=', or a '$' name then '='; `const = 3`, `const [i] = 7`, `if const { 1 }` and `for const in xs` stay a variable. A '{…}' pattern is matched on one line, nested one level, skipping braces inside quoted keys.",
+      "match": "\\b(const)(?=\\s+(?:[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*\\s*(?:,|:?=(?!=))|\\{(?:[^{}\"']|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')*(?:\\{(?:[^{}\"']|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')*\\}(?:[^{}\"']|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')*)*\\}\\s*=(?!=)|\\$[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*\\s*=(?!=)))",
+      "captures": {
+        "1": { "name": "storage.modifier.mzs" }
+      }
+    },
+
     "fn-decl": {
-      "match": "\\b(fn)\\s+([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}]*)",
+      "match": "\\b(fn)\\s+([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*)",
       "captures": {
         "1": { "name": "keyword.declaration.function.mzs" },
         "2": { "name": "entity.name.function.mzs" }
@@ -95,7 +104,7 @@
 
     "record-decl": {
       "comment": "\u00a77.8: `record Name(field, …)`. 'record' is positional, so it only highlights in front of a name and a '('.",
-      "match": "\\b(record)\\s+([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}]*)(?=\\s*\\()",
+      "match": "\\b(record)\\s+([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*)(?=\\s*\\()",
       "captures": {
         "1": { "name": "keyword.declaration.type.mzs" },
         "2": { "name": "entity.name.type.mzs" }
@@ -105,7 +114,7 @@
     "heredoc": {
       "comment": "\u00a73.7: <<~TAG \u2026 TAG. Interpolating, like a double-quoted string.",
       "name": "string.unquoted.heredoc.mzs",
-      "begin": "(<<~)([A-Za-z0-9_\\p{L}]+)\\s*$",
+      "begin": "(<<~)([A-Za-z0-9_\\p{L}\\p{Nd}]+)\\s*$",
       "end": "^\\s*\\2\\s*$",
       "beginCaptures": {
         "1": { "name": "punctuation.definition.string.begin.mzs" },
@@ -122,7 +131,7 @@
     "heredoc-raw": {
       "comment": "\u00a73.7: <<~'TAG' \u2026 TAG. Raw: no escapes and no interpolation.",
       "name": "string.unquoted.heredoc.raw.mzs",
-      "begin": "(<<~')([A-Za-z0-9_\\p{L}]+)('\\s*)$",
+      "begin": "(<<~')([A-Za-z0-9_\\p{L}\\p{Nd}]+)('\\s*)$",
       "end": "^\\s*\\2\\s*$",
       "beginCaptures": {
         "1": { "name": "punctuation.definition.string.begin.mzs" },
@@ -191,13 +200,13 @@
     "global-in-string": {
       "comment": "§3.7: $name inside a string is the host global, exactly as it is outside one.",
       "name": "variable.other.global.mzs",
-      "match": "\\$[A-Za-z0-9_\\p{L}]+"
+      "match": "\\$[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*"
     },
 
     "regex": {
       "comment": "§3.8. A '/' opens a regex only where a value cannot precede it; after an identifier, a literal or a closing bracket it is division.",
       "name": "string.regexp.mzs",
-      "begin": "(?<![A-Za-z0-9_\\p{L}\\)\\]\\}]\\s?)/(?![/*=\\s])",
+      "begin": "(?<![A-Za-z0-9_\\p{L}\\p{Nd}\\)\\]\\}]\\s?)/(?![/*=\\s])",
       "end": "/([imxsu]*)",
       "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.mzs" } },
       "endCaptures": {
@@ -230,7 +239,7 @@
 
     "global": {
       "name": "variable.other.global.mzs",
-      "match": "\\$[A-Za-z0-9_\\p{L}]+"
+      "match": "\\$[A-Za-z0-9_\\p{L}\\p{Nd}]+"
     },
 
     "closure-params": {
@@ -244,7 +253,7 @@
       },
       "patterns": [
         { "include": "#comment" },
-        { "name": "variable.parameter.mzs", "match": "[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}]*" },
+        { "name": "variable.parameter.mzs", "match": "[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*" },
         { "name": "punctuation.separator.mzs", "match": "," },
         { "include": "$self" }
       ]
@@ -252,7 +261,7 @@
 
     "dict-key": {
       "comment": "`{name: 1}` and `f(k: v)` — an identifier key is the string \"name\" (§8.7). The colon is adjacent, which keeps a ternary out of this rule.",
-      "match": "([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}]*)(:)(?!:)(?=\\s)",
+      "match": "([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*)(:)(?!:)(?=\\s)",
       "captures": {
         "1": { "name": "constant.other.key.mzs" },
         "2": { "name": "punctuation.separator.key-value.mzs" }
@@ -266,7 +275,7 @@
     },
 
     "method-call": {
-      "match": "(\\.|\\?\\.)\\s*([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}]*)",
+      "match": "(\\.|\\?\\.)\\s*([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*)",
       "captures": {
         "1": { "name": "punctuation.accessor.mzs" },
         "2": { "name": "entity.name.function.method.mzs" }
@@ -308,11 +317,11 @@
       "patterns": [
         {
           "name": "entity.name.function.call.mzs",
-          "match": "\\b[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}]*(?=\\s*\\()"
+          "match": "\\b[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*(?=\\s*\\()"
         },
         {
           "name": "variable.other.mzs",
-          "match": "\\b[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}]*"
+          "match": "\\b[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*"
         }
       ]
     }

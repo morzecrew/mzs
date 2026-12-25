@@ -40,6 +40,7 @@ export fn total(xs, rate = 0.2) {
 
 async fn refresh(url, *rest) { url }
 
+const limit = 10
 $greeting = "привет, ${name.upper}!"
 prices = [100, 200.5, nil, true]
 order = {name: "гель", qty: 3}
@@ -101,7 +102,7 @@ func TestWalkVisitsEveryNodeKind(t *testing.T) {
 	// invisible without this table.
 	want := []string{
 		"Program", "ExprStmt", "ReturnStmt", "BreakStmt", "NextStmt",
-		"IncludeDecl", "ExportDecl", "FnDecl", "BlockStmt",
+		"IncludeDecl", "ExportDecl", "ConstDecl", "FnDecl", "BlockStmt",
 		"IfExpr", "WhileExpr", "ForExpr", "MatchExpr", "TryExpr",
 		"NilLit", "BoolLit", "IntLit", "FloatLit", "StrLit", "RegexLit",
 		"ArrayLit", "DictLit", "Ident", "GlobalVar",

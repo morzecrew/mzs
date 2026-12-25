@@ -193,6 +193,18 @@ func Extract(prog *ast.Program, src string, comments []lexer.Comment) []Item {
 			add(Item{Name: x.Name, Kind: KindFn, Sig: head + x.Name + "(" + params(x.Params, runes) + ")", Doc: doc, Line: line})
 		case *ast.RecordDecl:
 			add(Item{Name: x.Name, Kind: KindRecord, Sig: "record " + x.Name + "(" + params(x.Fields, runes) + ")", Doc: doc, Line: line})
+		case *ast.ConstDecl:
+			// Every name a const binds is declared here, documented by the comment
+			// above the statement (RFC 0004).
+			for _, id := range x.Names {
+				if id.Name == "_" || bound[id.Name] {
+					continue
+				}
+				bound[id.Name] = true
+				if doc != "" || exported[id.Name] {
+					add(Item{Name: id.Name, Kind: KindValue, Sig: "const " + id.Name, Doc: doc, Line: line})
+				}
+			}
 		case *ast.ExprStmt:
 			var names []*ast.Ident
 			switch a := x.X.(type) {

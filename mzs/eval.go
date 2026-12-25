@@ -154,6 +154,17 @@ func (e ev) execStmt(s ast.Stmt) (Value, error) {
 		return e.evalInclude(n)
 	case *ast.ExportDecl:
 		return e.evalExport(n)
+	case *ast.ConstDecl:
+		v, err := e.eval(n.X)
+		if err != nil {
+			return Nil(), err
+		}
+		for _, id := range n.Names {
+			if id.Name != blankName {
+				e.env.MarkConst(id.Name)
+			}
+		}
+		return v, nil
 	case *ast.RecordDecl:
 		return e.evalRecordDecl(n)
 	case *ast.ReturnStmt:
@@ -277,6 +288,9 @@ func (e ev) evalChain(x ast.Expr) (Value, error) {
 	case *ast.FnDecl:
 		f := e.makeFunc(n.Name, n.Params, n.Body, false, n.Async)
 		if n.Name != "" {
+			if err := e.guardConst(n.Name, token.ASSIGN, n.NamePos); err != nil {
+				return Nil(), err
+			}
 			e.env.Set(n.Name, f)
 		}
 		return f, nil
@@ -1363,12 +1377,30 @@ func (e ev) assignName(n *ast.AssignExpr, t *ast.Ident) (Value, error) {
 	if !write {
 		return cur, nil
 	}
+	if err := e.guardConst(t.Name, n.Op, t.Start); err != nil {
+		return Nil(), err
+	}
 	if n.Op == token.DECLARE {
 		e.env.Define(t.Name, v)
 	} else {
 		e.env.Set(t.Name, v)
 	}
 	return v, nil
+}
+
+// guardConst refuses a write that would reach a const (RFC 0004): `=` or a compound
+// operator to the nearest binding, or `:=` in the scope the const lives in. The compile
+// pass refuses every such write it can see, so this is what keeps the promise for one it
+// cannot.
+func (e ev) guardConst(name string, op token.Kind, pos token.Pos) error {
+	if op == token.DECLARE {
+		if !e.env.constHere(name) {
+			return nil
+		}
+	} else if !e.env.IsConst(name) {
+		return nil
+	}
+	return e.at(syntaxErrorf("cannot assign to const '%s'; use ':=' for a new local", name), pos)
 }
 
 func (e ev) assignGlobal(n *ast.AssignExpr, t *ast.GlobalVar) (Value, error) {
@@ -1563,12 +1595,36 @@ func (e ev) evalDestructure(n *ast.DestructureAssign) (Value, error) {
 // xs`, `{a: d["b"], b: x} = d`, or a nested container read further right — and the right
 // side is read once, as it stood (§8.15). A shape that does not fit therefore writes
 // nothing at all.
+//
+// Neither does one with a name that reaches a const (RFC 0004): each name is checked
+// before the first write, up to the first index or field target whose expressions run
+// code. Targets are still written left to right — `a, xs[a] = …` indexes with the new
+// `a` — so that code runs between writes: it may bind a name (`xs[(r := 0)], r = …`) or,
+// by calling, let another task bind one. A name after it is checked only as it is
+// written, which is the check every name gets in write.
 func (e ev) destructureAny(pat ast.Expr, v Value, op token.Kind) error {
 	m := e.rs.rootMark()
 	defer e.rs.rootReset(m)
 	var out []binding
 	if err := e.plan(pat, v, &out); err != nil {
 		return err
+	}
+preflight:
+	for _, b := range out {
+		switch t := b.target.(type) {
+		case *ast.Ident:
+			if err := e.guardConst(t.Name, op, t.Start); err != nil {
+				return err
+			}
+		case *ast.IndexExpr:
+			if !inert(t.X) || !inert(t.Index) {
+				break preflight
+			}
+		case *ast.FieldExpr:
+			if !inert(t.X) {
+				break preflight
+			}
+		}
 	}
 	for _, b := range out {
 		if err := e.write(b, op); err != nil {
@@ -1666,6 +1722,9 @@ func (e ev) planDict(pat *ast.DictPattern, v Value, out *[]binding) error {
 func (e ev) write(b binding, op token.Kind) error {
 	switch t := b.target.(type) {
 	case *ast.Ident:
+		if err := e.guardConst(t.Name, op, t.Start); err != nil {
+			return err
+		}
 		e.bindTarget(t, b.val, op)
 	case *ast.GlobalVar:
 		e.rs.globals[globalName(t.Name)] = b.val
@@ -1677,6 +1736,27 @@ func (e ev) write(b binding, op token.Kind) error {
 		return e.at(typeErrorf("cannot assign to %T", b.target), b.target.Pos())
 	}
 	return nil
+}
+
+// inert reports whether evaluating x runs no code: it only reads names, globals and
+// literals, and combines them with operators, so it can neither bind a name nor give
+// another task a turn.
+func inert(x ast.Expr) bool {
+	switch x := x.(type) {
+	case *ast.Ident, *ast.GlobalVar, *ast.NilLit, *ast.BoolLit, *ast.IntLit, *ast.FloatLit:
+		return true
+	case *ast.StrLit:
+		return x.IsConst()
+	case *ast.IndexExpr:
+		return x.Index2 == nil && inert(x.X) && inert(x.Index)
+	case *ast.FieldExpr:
+		return inert(x.X)
+	case *ast.BinaryExpr:
+		// Arithmetic, comparison and `~` call no user code. `in` dispatches `has`, and
+		// `%` on a string formats through the stdlib, so neither counts.
+		return x.Op != token.KW_IN && x.Op != token.PERCENT && inert(x.L) && inert(x.R)
+	}
+	return false
 }
 
 // dictRest is what `**rest` binds: a new dict of the entries the pattern does not name,

@@ -475,6 +475,9 @@ func (p *parser) parseBareStmt() ast.Stmt {
 	case token.KW_EXPORT:
 		return p.parseExport()
 	case token.IDENT:
+		if p.constAhead() {
+			return p.parseConst()
+		}
 		if s := p.parseAsyncFn(); s != nil {
 			return s
 		}
@@ -557,6 +560,97 @@ func (p *parser) parseAsyncFn() ast.Stmt {
 		return &ast.ExprStmt{X: fd}
 	}
 	return fd
+}
+
+// constAhead reports whether the statement starting here is a `const` declaration
+// (RFC 0004): `const name =`, `const name,` or `const {…} =`. Like `record`, `const` is
+// positional rather than a keyword (§3.5). None of these shapes is a program today, since
+// two names in a row are not an expression and a call with a trailing closure cannot be
+// assigned to, so a variable may still be called `const`. `const [i] = [7]` is not one
+// either: it writes an index of a variable named `const`, and keeps doing so. `const x :=`
+// and `const $x =` are taken here only to say the fix.
+func (p *parser) constAhead() bool {
+	if p.kind() != token.IDENT || p.cur().Value != "const" {
+		return false
+	}
+	switch p.peekKind(1) {
+	case token.IDENT:
+		switch p.peekKind(2) {
+		case token.ASSIGN, token.DECLARE, token.COMMA:
+			return true
+		}
+	case token.LBRACE:
+		return p.kindAt(p.closeOf(p.pos+1)) == token.ASSIGN
+	case token.GVAR:
+		// `const $x = 1` is no program either; taking it here names the reason.
+		return p.peekKind(2) == token.ASSIGN
+	}
+	return false
+}
+
+// parseConst reads a `const` declaration. The binding part is read exactly as an
+// assignment or a destructuring is, then held to what a const may bind: names, and only
+// with `=`. The inner node is turned into a `:=`, which is what creating the binding in
+// the current scope means (§8.2).
+func (p *parser) parseConst() ast.Stmt {
+	kw := p.advance().Pos
+	var x ast.Expr
+	if p.kind() == token.IDENT && p.peekKind(1) == token.COMMA {
+		x = p.parseDestructure()
+	} else {
+		x = p.parseAssign()
+	}
+	st := &ast.ConstDecl{Kw: kw, X: x}
+	var op *token.Kind
+	var opPos token.Pos
+	switch n := x.(type) {
+	case *ast.AssignExpr:
+		op, opPos = &n.Op, n.OpPos
+		p.constNames(st, n.Target, false)
+	case *ast.DestructureAssign:
+		op, opPos = &n.Op, n.OpPos
+		p.constNames(st, n.Pattern, true)
+	default:
+		p.errorAt(kw, "'const' expects a name, a list of names or a dict pattern, then '='")
+		return st
+	}
+	if *op != token.ASSIGN {
+		p.errorAt(opPos, "a const is bound with '=', not '%s': write `const name = value`", op.String())
+	}
+	*op = token.DECLARE
+	return st
+}
+
+// constNames collects what a const binds into st.Names and refuses any target that is
+// not a name: a const is a binding, and `$x`, `d["k"]` and `m.f` are not bindings this
+// statement creates. list is set for the comma list itself, the one array pattern a const
+// has: a nested `[…]` is refused, as a leading one would be read as an index (RFC 0004).
+func (p *parser) constNames(st *ast.ConstDecl, t ast.Expr, list bool) {
+	switch n := t.(type) {
+	case *ast.Ident:
+		st.Names = append(st.Names, n)
+	case *ast.Splat:
+		p.constNames(st, n.X, false)
+	case *ast.ArrayPattern:
+		if !list {
+			p.errorAt(n.Pos(), "a const does not take an array pattern; bind positions with the comma form: `const a, b = pair`")
+			return
+		}
+		for _, el := range n.Elems {
+			p.constNames(st, el, false)
+		}
+	case *ast.DictPattern:
+		for _, en := range n.Entries {
+			p.constNames(st, en.Value, false)
+		}
+		if n.Rest != nil {
+			st.Names = append(st.Names, n.Rest)
+		}
+	default:
+		if t != nil {
+			p.errorAt(t.Pos(), "a const binds names only; a host global, an index or a field is not one")
+		}
+	}
 }
 
 // recordAhead reports whether the statement starting here is `record Name(`, which is the
@@ -663,6 +757,18 @@ func (p *parser) parseExport() ast.Stmt {
 		st.Names, st.NamePos, st.Decl, st.Stop = []string{rd.Name}, []token.Pos{rd.NamePos}, rd, rd.End()
 		return st
 
+	case p.constAhead():
+		// `export const rate = 0.2` exports every name the const binds (RFC 0004).
+		inner := p.parseConst()
+		st.Decl, st.Stop = inner, inner.End()
+		if cd, ok := inner.(*ast.ConstDecl); ok {
+			for _, id := range cd.Names {
+				st.Names = append(st.Names, id.Name)
+				st.NamePos = append(st.NamePos, id.Start)
+			}
+		}
+		return st
+
 	case p.kind() == token.IDENT:
 		name := p.cur()
 		// `export x = 1` exports the binding the assignment creates; a bare
@@ -677,7 +783,7 @@ func (p *parser) parseExport() ast.Stmt {
 		return st
 	}
 
-	p.errorAt(p.cur().Pos, "'export' expects `fn`, `record`, an assignment or a name, found %s", describe(p.cur()))
+	p.errorAt(p.cur().Pos, "'export' expects `fn`, `record`, `const`, an assignment or a name, found %s", describe(p.cur()))
 	return st
 }
 
@@ -2865,6 +2971,8 @@ func endsInValue(s ast.Stmt) bool {
 		return false
 	case *ast.ExportDecl:
 		return s.Decl != nil && endsInValue(s.Decl)
+	case *ast.ConstDecl:
+		return true
 	case *ast.ReturnStmt:
 		return s.X != nil
 	case *ast.BreakStmt:

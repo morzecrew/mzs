@@ -33,6 +33,8 @@ func Walk(n Node, f func(Node) bool) {
 		// A leaf: the path is a literal, not an expression.
 	case *ExportDecl:
 		Walk(x.Decl, f)
+	case *ConstDecl:
+		Walk(x.X, f)
 	case *FnDecl:
 		walkParams(x.Params, f)
 		Walk(x.Body, f)
@@ -189,6 +191,8 @@ func isNilNode(n Node) bool {
 		return x == nil
 	case *ExportDecl:
 		return x == nil
+	case *ConstDecl:
+		return x == nil
 	case *FnDecl:
 		return x == nil
 	case *RecordDecl:
@@ -332,6 +336,9 @@ func dump(sb *strings.Builder, n Node, depth int) {
 	case *ExportDecl:
 		line("Export " + strings.Join(x.Names, ", "))
 		child(x.Decl)
+	case *ConstDecl:
+		line("Const")
+		child(x.X)
 	case *FnDecl:
 		kind := "FnDecl"
 		if x.Async {

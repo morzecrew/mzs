@@ -291,4 +291,5 @@ const (
 	symbolStruct   = 23
 	symbolModule   = 2
 	symbolVariable = 13
+	symbolConstant = 14
 )

@@ -315,6 +315,50 @@ A function body sees the bindings that exist where the `fn` is written, not the 
 later: `fn f() { x }; x = 10; f()` fails to compile with `undefined variable 'x'`, while
 `x = 10; fn f() { x }; f()` is `10`.
 
+## `const`
+
+`=` reaching an outer binding is what makes `total += i` in a loop work, and it is also how
+a function rewrites a file's variable it meant to shadow. `const` names a binding that
+nothing may write again:
+
+```
+const rate = 0.2
+fn total(items) {
+  rate := items.len > 10 ? 0.1 : 0.2     # a new local: allowed
+  items.sum * (1 + rate)
+}
+total([10, 20])                          # 36.0
+rate = 0.1
+# -e:7:1: syntax: cannot assign to const 'rate' (declared at 1:7); use ':=' for a new local
+```
+
+* `const x = e` creates `x` in the current scope, as `:=` does.
+* Every `=`, compound operator, destructuring, `fn`, `record` or `include` that would
+  write the binding is refused at compile time, before or after the `const` line. A
+  function body counts even when it is written first, because it runs later:
+  `fn set() { rate = 2 }; const rate = 1` is refused at `rate = 2`. The one write the
+  compiler lets through is from a body that a `:=` in between would shield, called
+  before that `:=` has run; it is refused when it runs. A destructuring refused that
+  way writes none of its targets, unless an index or field target before the name does
+  more than read names and literals and combine them with arithmetic or comparison: a
+  call, `in`, `%` (even on numbers), a slice or any other expression, as in
+  `xs[f()], r = pair`, `f().x, r = pair` or `xs[i % 2], r = pair`. Targets are written
+  left to right, so that one is written first.
+* `:=` in an inner scope, or a parameter of the same name, makes a new binding, so it is
+  allowed. A `:=` of the same name in the const's own scope is refused.
+* A const must be the first binding of its name in its scope: `x = 1; const x = 2` is a
+  compile error.
+* `const` is about the binding, not the value: `const xs = []; xs.push(1)` is fine.
+* It binds names only. `const a, b = pair` and `const {host, port} = config` make every
+  name constant; `const $x = 1` and `const d["k"] = 1` are syntax errors.
+
+`const` is not a keyword. It is read positionally, at the start of a statement, and only
+in a declaration's shape: a name then `=` or `,`, or a `{…}` pattern then `=`. A name
+then `:=`, and a `$name` then `=`, are read too, only to report them. Anything else is
+a variable called `const`: `const { 1 }` calls it with a block, and `const [i] = [7]`
+writes an index of it. For the same reason a const takes no array pattern, even
+nested: bind positions with the comma form, `const head, *tail = xs`.
+
 ## Recursion and `MaxDepth`
 
 Recursion is bounded by `Options.MaxDepth`, 200 by default.

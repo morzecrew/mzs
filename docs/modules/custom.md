@@ -39,12 +39,13 @@ EUR
 
 ## `export`
 
-Inline in front of an assignment or a `fn`, or later on a line of its own by name. Nothing
+Inline in front of an assignment, a `const` or a `fn`, or later on a line of its own by name. Nothing
 else leaves the file.
 
 | Form | Effect |
 |---|---|
 | `export rate = 20` | exports the binding `rate` |
+| `export const rate = 20` | exports `rate`, and no code in the module may reassign it |
 | `export fn total(xs) { … }` | exports the function |
 | `export helper` | exports a binding that already exists |
 

@@ -142,6 +142,10 @@ type cscope struct {
 	// dispatching a method, which is the one thing the evaluator must be told
 	// statically (§8.7, §12.8).
 	mods map[string]bool
+	// marks holds the names an include rebinding an outer binding marked here without
+	// binding them: the include writes where the name lives (Env.Set), so the mark
+	// stands between nothing when a write is checked against a const (settlePending).
+	marks map[string]bool
 	// builtin marks which of mods are built-in modules rather than script modules, so a
 	// member a host capability withholds can be named as such where it is used (§12.13).
 	builtin map[string]bool
@@ -160,6 +164,28 @@ type cscope struct {
 	// maybe is the compiler's maybe as it stood when this scope opened, put back when it
 	// closes.
 	maybe int
+	// fn marks a function or closure body: code in it runs when it is called, not where
+	// it is written.
+	fn bool
+	// consts maps each name a `const` bound in this scope to where (RFC 0004).
+	consts map[string]token.Pos
+	// pending holds the writes inside function bodies in this scope or one it encloses
+	// that no scope has settled yet (pendingWrite).
+	pending []*pendingWrite
+}
+
+// pendingWrite is a write inside a function body. The body runs when it is called, so
+// the binding the write reaches is the nearest one that exists then (§8.2): a `const`
+// declared later in an enclosing scope, or one that shadows what the write resolved to
+// at compile time, may receive it. settlePending decides as each scope around it closes
+// (RFC 0004). deferred records that a function boundary lies between the write and the
+// scope now holding it.
+type pendingWrite struct {
+	name     string
+	pos      token.Pos
+	scope    *cscope
+	own      bool
+	deferred bool
 }
 
 type compiler struct {
@@ -223,6 +249,8 @@ type compiler struct {
 	// loopHeader is set while a `for` header's pattern is bound, so the names it binds
 	// are recorded as loop variables.
 	loopHeader bool
+	// watch is the innermost const being compiled (constWatch).
+	watch *constWatch
 }
 
 // collectFields gathers the record field names of the whole unit. Scope does not come
@@ -532,8 +560,127 @@ func (c *compiler) nearest(name string) *resolve.Binding {
 }
 
 func (c *compiler) pop() {
+	c.settlePending()
 	c.maybe = c.scope.maybe
 	c.scope = c.scope.parent
+}
+
+// writeKnown records a write at pos to a name that is already bound (RFC 0004). Where
+// no function boundary stands between the write and the binding it resolves to, the code
+// runs in order and the binding is the one it writes: a const there is refused now. A
+// write inside a function body runs when the body is called, by which time a scope in
+// between may bind the name first, or a const may shadow the binding, so the decision is
+// left to the scope that declares the const, once everything in between is known.
+func (c *compiler) writeKnown(name string, pos token.Pos) {
+	crossed := false
+	for s := c.scope; s != nil; s = s.parent {
+		if s.names[name] {
+			if d, ok := s.consts[name]; ok && !crossed {
+				c.constError(name, pos, d)
+				return
+			}
+			break
+		}
+		crossed = crossed || s.fn
+	}
+	c.notePending(name, pos, false)
+}
+
+func (c *compiler) constError(name string, pos, decl token.Pos) {
+	c.syntaxErrorf(pos, "cannot assign to const '%s' (declared at %d:%d); use ':=' for a new local", name, decl.Line, decl.Col)
+}
+
+// inFunc reports whether the code being compiled runs when a function is called rather
+// than where it is written: a body, a closure, or a parameter's or field's default.
+func (c *compiler) inFunc() bool {
+	for s := c.scope; s != nil; s = s.parent {
+		if s.fn {
+			return true
+		}
+	}
+	return false
+}
+
+// notePending records a write inside a function body for settlePending. own is set when
+// the write itself declared the name in the current scope because nothing bound it yet:
+// that local is only made if the name is still unbound when the write runs, so it does
+// not stand between the write and an enclosing const.
+func (c *compiler) notePending(name string, pos token.Pos, own bool) {
+	if c.inFunc() {
+		c.scope.pending = append(c.scope.pending, &pendingWrite{name: name, pos: pos, scope: c.scope, own: own})
+	}
+}
+
+// settlePending decides, as the current scope closes, each pending write it holds. A
+// const of this scope refuses the write when a function boundary lies between them and
+// no scope in between binds the name itself — a parameter, a `:=`, a `const`, or an
+// ordinary binding the write resolved to; code before the const in this scope with no
+// boundary ran before the const existed, and is not refused. A write this scope binds
+// the name for is settled: nothing further out can receive it. The rest move to the
+// enclosing scope, so each write is looked at once per scope around it.
+func (c *compiler) settlePending() {
+	s := c.scope
+	var up []*pendingWrite
+	for _, w := range s.pending {
+		if decl, ok := s.consts[w.name]; ok && w.deferred {
+			c.constError(w.name, w.pos, decl)
+			continue
+		}
+		if s.names[w.name] && !s.marks[w.name] && (s != w.scope || !w.own) {
+			continue
+		}
+		w.deferred = w.deferred || s.fn
+		up = append(up, w)
+	}
+	s.pending = nil
+	if s.parent != nil {
+		s.parent.pending = append(s.parent.pending, up...)
+	}
+}
+
+// constWatch counts, while a const's initializer and targets compile, how often each
+// name it binds is bound in its scope. Each must be bound exactly once, by its own
+// target: `const x = (x = 1)` and `const y, y = pair` bind a const's name a second time.
+type constWatch struct {
+	scope  *cscope
+	counts map[string]int
+	prev   *constWatch
+}
+
+// constDecl compiles `const …` (RFC 0004): the binding is made as `:=` makes one, in the
+// current scope, and every name it binds is recorded as const there. A name this scope
+// already binds is refused: the const would otherwise be a second binding of a variable
+// that something else already writes.
+func (c *compiler) constDecl(n *ast.ConstDecl) {
+	w := &constWatch{scope: c.scope, counts: map[string]int{}, prev: c.watch}
+	for _, id := range n.Names {
+		if id.Name == blankName {
+			continue
+		}
+		if c.scope.names[id.Name] && !c.scope.marks[id.Name] {
+			c.syntaxErrorf(id.Start, "'%s' is already bound in this scope; a const must be the first binding of its name here", id.Name)
+		}
+		w.counts[id.Name] = 0
+	}
+	c.watch = w
+	n.X = c.expr(n.X)
+	c.watch = w.prev
+	reported := map[string]bool{}
+	for _, id := range n.Names {
+		if id.Name == blankName {
+			continue
+		}
+		if w.counts[id.Name] > 1 && !reported[id.Name] {
+			reported[id.Name] = true
+			c.syntaxErrorf(id.Start, "'%s' is bound more than once by this const; a const must be the only binding of its name here", id.Name)
+		}
+		if c.scope.consts == nil {
+			c.scope.consts = map[string]token.Pos{}
+		}
+		if _, dup := c.scope.consts[id.Name]; !dup {
+			c.scope.consts[id.Name] = id.Start
+		}
+	}
 }
 
 // maybeExpr compiles x where it might not run (resolve.Binding.Maybe).
@@ -617,10 +764,21 @@ func (c *compiler) declare(name string) {
 		return
 	}
 	c.scope.names[name] = true
+	delete(c.scope.marks, name)
 	c.scope.size++
+	c.countBinding(name)
 	// A new binding of the name is not the record any more, even in the record's own
 	// scope: `M := …` after `record M(…)` makes `M {…}` the call it reads as (RFC 0002).
 	delete(c.scope.recs, name)
+}
+
+// countBinding tells the const watches of this scope that name was bound here once more.
+func (c *compiler) countBinding(name string) {
+	for w := c.watch; w != nil; w = w.prev {
+		if n, ok := w.counts[name]; ok && w.scope == c.scope {
+			w.counts[name] = n + 1
+		}
+	}
 }
 
 // known reports whether the name is bound anywhere up the chain, which is what decides
@@ -629,6 +787,21 @@ func (c *compiler) declare(name string) {
 func (c *compiler) declareModule(name string) {
 	c.declare(name)
 	c.scope.mods[name] = true
+}
+
+// markModule records, for an include that writes a binding of an enclosing scope, what
+// this scope must know about the name (it reads members with `.`) without counting it as
+// a binding made here: a const may still be the first binding of the name in this scope,
+// and a write to a const checked later is not shielded by the mark (cscope.marks).
+func (c *compiler) markModule(name string) {
+	c.scope.names[name] = true
+	c.scope.size++
+	c.scope.mods[name] = true
+	delete(c.scope.recs, name)
+	if c.scope.marks == nil {
+		c.scope.marks = map[string]bool{}
+	}
+	c.scope.marks[name] = true
 }
 
 // missingInclude reports whether name is a module the program can include but did not.
@@ -890,6 +1063,9 @@ func (c *compiler) stmt(s ast.Stmt) ast.Stmt {
 	case *ast.ExportDecl:
 		c.export(n)
 		return n
+	case *ast.ConstDecl:
+		c.constDecl(n)
+		return n
 	case *ast.FnDecl:
 		c.fnName(n)
 		c.funcScope(n.Params, n.Body, false, resolve.Param)
@@ -917,8 +1093,10 @@ func (c *compiler) fnName(n *ast.FnDecl) {
 	if !c.known(n.Name) {
 		c.declare(n.Name)
 		c.bindAt(n.Name, n.NamePos, resolve.Fn, resolve.Name)
+		c.notePending(n.Name, n.NamePos, true)
 		return
 	}
+	c.writeKnown(n.Name, n.NamePos)
 	c.useAt(n.Name, n.NamePos, resolve.Name, true)
 }
 
@@ -946,6 +1124,7 @@ func (c *compiler) funcScope(params []ast.Param, body *ast.BlockStmt, warnUnused
 	if c.scope.rs != nil {
 		c.scope.rs.Func = true
 	}
+	c.scope.fn = true
 	for i := range params {
 		if params[i].Default != nil {
 			// A default runs only for a call that leaves its parameter out.
@@ -986,7 +1165,9 @@ func (c *compiler) record(n *ast.RecordDecl) {
 	if !c.known(n.Name) {
 		c.declare(n.Name)
 		c.bindAt(n.Name, n.NamePos, resolve.Record, resolve.Name)
+		c.notePending(n.Name, n.NamePos, true)
 	} else {
+		c.writeKnown(n.Name, n.NamePos)
 		c.useAt(n.Name, n.NamePos, resolve.Name, true)
 	}
 	c.declareRecord(n)
@@ -1325,13 +1506,18 @@ func (c *compiler) include(n *ast.IncludeDecl) {
 	}
 	rebinds := c.known(n.Name)
 	if rebinds {
+		c.writeKnown(n.Name, n.NamePos)
 		c.warnAt(n.NamePos, "include-rebinds", "'%s' is already bound; the include replaces it", n.Name)
 		// The include writes the name as `=` does (Env.Set): where it already lives,
 		// in this scope or an enclosing one, so it is an occurrence of that binding,
 		// and so are the reads after it in this scope.
 		c.useAt(n.Name, n.NamePos, resolve.Name, true)
 		b := c.nearest(n.Name)
-		c.declareModule(n.Name)
+		if !c.scope.names[n.Name] || c.scope.marks[n.Name] {
+			c.markModule(n.Name)
+		} else {
+			c.declareModule(n.Name)
+		}
 		if c.rec != nil {
 			c.scope.binds[n.Name] = b
 		}
@@ -1342,6 +1528,7 @@ func (c *compiler) include(n *ast.IncludeDecl) {
 			kind = resolve.Include
 		}
 		c.bindAt(n.Name, n.NamePos, kind, resolve.Name)
+		c.notePending(n.Name, n.NamePos, true)
 	}
 	if n.HasPath {
 		delete(c.scope.builtin, n.Name)
@@ -1400,6 +1587,9 @@ func (c *compiler) assign(n *ast.AssignExpr) {
 		t.Ref = ast.RefLocal
 		switch n.Op {
 		case token.DECLARE:
+			if d, ok := c.scope.consts[t.Name]; ok {
+				c.constError(t.Name, t.Start, d)
+			}
 			c.declare(t.Name)
 			c.bindAt(t.Name, t.Start, resolve.Declared, resolve.Name)
 			c.noteLocal(t)
@@ -1408,7 +1598,9 @@ func (c *compiler) assign(n *ast.AssignExpr) {
 				c.declare(t.Name)
 				c.bindAt(t.Name, t.Start, resolve.Assigned, resolve.Name)
 				c.noteLocal(t)
+				c.notePending(t.Name, t.Start, true)
 			} else {
+				c.writeKnown(t.Name, t.Start)
 				c.useAt(t.Name, t.Start, resolve.Name, true)
 				if n.Op != token.ASSIGN {
 					// `||=` and `??=` read the binding to decide whether to write it.
@@ -1421,6 +1613,7 @@ func (c *compiler) assign(n *ast.AssignExpr) {
 			if !c.known(t.Name) {
 				c.errorf(t.Start, "undefined variable '%s'", t.Name)
 			}
+			c.writeKnown(t.Name, t.Start)
 			c.useAt(t.Name, t.Start, resolve.Name, true)
 			c.markUsed(t.Name)
 		}
@@ -1510,7 +1703,15 @@ func (c *compiler) arrayTargets(pat *ast.ArrayPattern, op token.Kind) {
 // only where no enclosing scope already has it, exactly as a single `=` does (§8.2).
 func (c *compiler) target(t *ast.Ident, op token.Kind, use resolve.UseKind) {
 	t.Slot, t.Ref = -1, ast.RefLocal
+	if op == token.DECLARE {
+		if d, ok := c.scope.consts[t.Name]; ok {
+			c.constError(t.Name, t.Start, d)
+		}
+	}
 	if op == token.DECLARE || !c.known(t.Name) {
+		if op != token.DECLARE {
+			c.notePending(t.Name, t.Start, true)
+		}
 		c.declare(t.Name)
 		kind := resolve.Assigned
 		switch {
@@ -1525,6 +1726,7 @@ func (c *compiler) target(t *ast.Ident, op token.Kind, use resolve.UseKind) {
 		}
 		return
 	}
+	c.writeKnown(t.Name, t.Start)
 	c.useAt(t.Name, t.Start, use, true)
 }
 

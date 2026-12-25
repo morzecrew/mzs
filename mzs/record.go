@@ -1,6 +1,9 @@
 package mzs
 
-import "mzs/internal/ast"
+import (
+	"mzs/internal/ast"
+	"mzs/internal/token"
+)
 
 // Records (SPEC §7.8). `record Money(amount, currency)` is not a tenth kind of value: it
 // is a **name for a shape** over the dict mzs already has, so `json`, `keys`, `dig`,
@@ -161,6 +164,13 @@ func (rs *runState) declareRecord(name string) {
 // evalRecordDecl runs the declaration statement. Its value is the constructor, exactly as
 // a `fn` declaration's is.
 func (e ev) evalRecordDecl(n *ast.RecordDecl) (Value, error) {
+	// A refused declaration leaves nothing behind, so the guard runs before the
+	// constructor registers the record's type (RFC 0004).
+	if n.Name != "" {
+		if err := e.guardConst(n.Name, token.ASSIGN, n.NamePos); err != nil {
+			return Nil(), err
+		}
+	}
 	v := e.makeRecord(n)
 	if n.Name != "" {
 		e.env.Set(n.Name, v)

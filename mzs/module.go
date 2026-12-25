@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"mzs/internal/ast"
+	"mzs/internal/token"
 )
 
 // Modules (§12.8). There is no ambient namespace: `json`, `math`, `time`, `date` and
@@ -125,6 +126,11 @@ func (e ev) loadModule(n *ast.IncludeDecl) (Value, error) {
 // enable says so here, which is a better answer than the `undefined variable` a missing
 // capability used to produce three lines later.
 func (e ev) evalInclude(n *ast.IncludeDecl) (Value, error) {
+	// A write to a const is refused before anything loads: the module's body must not
+	// run for an include that cannot bind its result (RFC 0004).
+	if err := e.guardConst(n.Name, token.ASSIGN, n.NamePos); err != nil {
+		return Nil(), err
+	}
 	var (
 		mod Value
 		err error
@@ -140,6 +146,11 @@ func (e ev) evalInclude(n *ast.IncludeDecl) (Value, error) {
 	}
 	if err != nil {
 		return Nil(), e.at(err, n.Kw)
+	}
+	// Loading a script module can suspend this task, and another may create a const
+	// of the name meanwhile: the binding that receives the module is checked again.
+	if err := e.guardConst(n.Name, token.ASSIGN, n.NamePos); err != nil {
+		return Nil(), err
 	}
 	e.env.Set(n.Name, mod)
 	return mod, nil

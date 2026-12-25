@@ -524,6 +524,7 @@ const LSP_SYMBOL_KIND = {
   2: vscode.SymbolKind.Module,
   12: vscode.SymbolKind.Function,
   13: vscode.SymbolKind.Variable,
+  14: vscode.SymbolKind.Constant,
   23: vscode.SymbolKind.Struct,
 };
 

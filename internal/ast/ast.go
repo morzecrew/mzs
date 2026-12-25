@@ -207,6 +207,16 @@ type ExportDecl struct {
 	Stop    token.Pos
 }
 
+// ConstDecl is `const x = e`, `const a, b = pair` or `const {x, y} = d` (RFC 0004): a
+// binding no later assignment may write. X is the *AssignExpr or *DestructureAssign that
+// binds, with Op DECLARE, since a const is created in the current scope as `:=` creates a
+// name; Names is every identifier it binds, in source order.
+type ConstDecl struct {
+	Kw    token.Pos
+	X     Expr
+	Names []*Ident
+}
+
 // FnDecl is `fn name(...) { body }`. It is both a statement (hoisted, §8.2) and an
 // expression (a `fn` in expression position evaluates to the function value). The frame
 // the call needs is Body.FrameSize, which counts the parameter slots too.
@@ -665,6 +675,7 @@ func (*BreakStmt) node()         {}
 func (*NextStmt) node()          {}
 func (*IncludeDecl) node()       {}
 func (*ExportDecl) node()        {}
+func (*ConstDecl) node()         {}
 func (*FnDecl) node()            {}
 func (*RecordDecl) node()        {}
 func (*BlockStmt) node()         {}
@@ -706,6 +717,7 @@ func (*BreakStmt) stmt()   {}
 func (*NextStmt) stmt()    {}
 func (*IncludeDecl) stmt() {}
 func (*ExportDecl) stmt()  {}
+func (*ConstDecl) stmt()   {}
 func (*FnDecl) stmt()      {}
 func (*RecordDecl) stmt()  {}
 func (*BlockStmt) stmt()   {}
@@ -773,6 +785,9 @@ func (n *IncludeDecl) End() token.Pos { return n.Stop }
 
 func (n *ExportDecl) Pos() token.Pos { return n.Kw }
 func (n *ExportDecl) End() token.Pos { return n.Stop }
+
+func (n *ConstDecl) Pos() token.Pos { return n.Kw }
+func (n *ConstDecl) End() token.Pos { return n.X.End() }
 
 func (n *FnDecl) Pos() token.Pos { return n.Kw }
 func (n *FnDecl) End() token.Pos { return n.Stop }

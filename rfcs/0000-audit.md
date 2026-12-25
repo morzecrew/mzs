@@ -39,7 +39,7 @@ four places:
 | L6 | **Landed (#24).** Patterns in a `for` header | `for [a, b] in pairs` → `expected a loop variable, found '['` | [0002](0002-dict-and-record-patterns.md) |
 | L7 | **Landed (#26).** Record field write | `p.x = 5` → `syntax: cannot assign to this expression` (reading `p.x` works) | [0003](0003-record-field-assignment.md) |
 | L8 | **Landed (#27).** Record `.field` across modules | by SPEC §7.8 a shape from another module is read with `m["amount"]` | [0003](0003-record-field-assignment.md) |
-| L9 | Constants | `const X = 1` → `syntax: unexpected 'X' after statement`. `=` writes through to any enclosing scope, and `fn f() { 1 }; f = 2` rebinds a function silently | [0004](0004-const-bindings.md) |
+| L9 | **Partly landed (#46):** `const`; the `fn` / `record` rule to come. Constants | `const X = 1` → `syntax: unexpected 'X' after statement`. `=` writes through to any enclosing scope, and `fn f() { 1 }; f = 2` rebinds a function silently | [0004](0004-const-bindings.md) |
 | L10 | Closed sets of variants | `enum …` → syntax error; `match` over record shapes is unchecked | [0005](0005-enum.md) |
 | L11 | Non-exhaustive `match` is silent | `match 50 { 1 -> "a" }` → `nil` | [0005](0005-enum.md) (for enums) |
 | L12 | Open-ended ranges / slices | `xs[1..]` → `syntax: unexpected ']'` | [0006](0006-open-ended-ranges.md) |
