@@ -75,12 +75,21 @@ Nothing yet.
 ### Changed
 
 - **An assignment's index is compiled before its value**, the order it runs in (§8.8), so
-  names resolve the way the run binds them (SPEC §9.3). `xs[x := 0] = x + 1`, which 0.4.0
-  refused with `undefined variable 'x'`, now compiles and reads the `x` the index declares.
-  This is a deliberate break under SPEC §21.4: a function created in an index no longer
-  sees a name that only the value binds, so `xs[(f = fn() { x }; 0)] = (x = 1)`, which
-  0.4.0 compiled, is now `undefined variable 'x'`, as `f = fn() { x }; x = 1` already
-  was. Bind the name before the assignment to keep such a program working.
+  names resolve the way the run binds them (SPEC §9.3). A destructuring assignment still
+  runs and compiles its value first (§8.15). `xs[x := 0] = x + 1`, which 0.4.0 refused
+  with `undefined variable 'x'`, now compiles and reads the `x` the index declares. This
+  is a deliberate break under SPEC §21.4 for programs whose index uses a name that only
+  the value binds, which 0.4.0 compiled:
+  - `xs[x] = (x = 0)` in a function, where a variable bound later outside it once
+    answered the index, and a function created in the index, as in
+    `xs[(f = fn() { x }; 0)] = (x = 1)`, are now `undefined variable 'x'`, as
+    `f = fn() { x }; x = 1` already was;
+  - an index that declares a name a builtin also has, as in
+    `xs[len := 0] = len(ys)`, now makes the value call that variable, as a later
+    statement would, and fails with `not a function`.
+
+  Bind the name before the assignment, or give the index's variable another name, to keep
+  such a program working.
 
 ## 0.4.0 — 2026-12-24
 

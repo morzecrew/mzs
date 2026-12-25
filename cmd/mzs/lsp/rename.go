@@ -601,6 +601,9 @@ func (n *names) renamable(p position) (*resolve.Binding, occurrence, *renameErro
 	if m := n.maybeShadow(group, b.Name); m != nil {
 		return nil, occurrence{}, refuse("line %d declares '%s' where the declaration might not run, so which variable the uses of '%s' after it reach is known only at run time", m.Pos.Line, m.Name, m.Name)
 	}
+	if line := n.earlyRead(b.Name); line > 0 {
+		return nil, occurrence{}, earlyReadRefusal(line, b.Name)
+	}
 	sure := n.surelyFunction(b)
 	for i, u := range n.uses {
 		if u.Kind == resolve.MethodLocal && n.inGroup(i, b) && !sure {
@@ -608,6 +611,38 @@ func (n *names) renamable(p position) (*resolve.Binding, occurrence, *renameErro
 		}
 	}
 	return b, occurrence{pos: at, name: name}, nil
+}
+
+// earlyRead is the line of a compound assignment to name, such as `x += (x := 1)`,
+// whose value declares the binding its target reaches, or 0. The target is read before
+// the value runs (§8.5), when that binding does not exist yet, so the read reaches
+// whatever variable of that name exists then while the write reaches the new one: one
+// token stands for two variables, which no rename can keep apart.
+func (n *names) earlyRead(name string) int {
+	line := 0
+	ast.Walk(n.tree, func(x ast.Node) bool {
+		a, ok := x.(*ast.AssignExpr)
+		if !ok || line > 0 || a.Op == token.ASSIGN || a.Op == token.DECLARE {
+			return line == 0
+		}
+		t, ok := a.Target.(*ast.Ident)
+		if !ok || t.Name != name {
+			return true
+		}
+		i, ok := n.useAt(t.Start)
+		if !ok || n.uses[i].B == nil {
+			return true
+		}
+		if d := n.uses[i].B.Pos.Offset; a.Value.Pos().Offset <= d && d < a.Value.End().Offset {
+			line = t.Start.Line
+		}
+		return line == 0
+	})
+	return line
+}
+
+func earlyReadRefusal(line int, name string) *renameError {
+	return refuse("line %d reads '%s' before its value declares '%s', so the read and the write reach different variables, which one name cannot keep apart", line, name, name)
 }
 
 // paramRefusal says why parameter b cannot be renamed, if it cannot: a call passes it
@@ -1047,6 +1082,9 @@ func rename(d *document, p position, newName string) ([]textEdit, *renameError) 
 	}
 	if m := n.maybeShadow(n.members(b), newName); m != nil {
 		return nil, refuse("line %d declares '%s' where the declaration might not run, and until it runs the uses of '%s' after it would reach the renamed variable", m.Pos.Line, newName, newName)
+	}
+	if line := n.earlyRead(newName); line > 0 {
+		return nil, earlyReadRefusal(line, newName)
 	}
 	if n.fieldNamed(newName) {
 		for i, u := range n.uses {

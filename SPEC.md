@@ -1781,8 +1781,10 @@ Calling a non-function (`5(…)`) is `not a function: int`.
 | Regex | error | error | error |
 | nil | error `cannot index nil` | error | — |
 
-`x[i] += 1` works: the target is evaluated once. A record's field is also written
-`m.f = v` (§7.8), which is `m["f"] = v` except that it never adds a key.
+`x[i] += 1` works: the target is evaluated once. An ordinary assignment evaluates the
+receiver, then the index, then the value, so `xs[i()] = v()` calls `i` before `v`; a
+destructuring assignment evaluates its right side first (§8.15). A record's field is also
+written `m.f = v` (§7.8), which is `m["f"] = v` except that it never adds a key.
 
 Indexing `nil` is an error rather than `nil`, because a silently-nil chain hides the real
 failure. Use `?.get(k)` for one nil-safe step or `.dig(k1, k2, …)` for a nil-safe path — the
@@ -2280,10 +2282,12 @@ plain-text answer template is not a program, and the host must not evaluate it a
 where that behaviour belongs.
 
 A name counts as bound where the code that binds it has run, in evaluation order. An
-assignment's index or field target runs before its value (§8.8), so `xs[x := 0] = x + 1`
-reads the `x` the index declares, and a function created in the index does not see a name
-only the value binds: in `xs[(f = fn() { x }; 0)] = (x = 1)` the body's `x` is undefined,
-as it is in `f = fn() { x }; x = 1`.
+ordinary assignment's index or field target runs before its value (§8.8), so
+`xs[x := 0] = x + 1` reads the `x` the index declares, and the index does not see a name
+only the value binds: in `xs[x] = (x = 0)` the index's `x` is undefined, and so is the
+body's `x` in `xs[(f = fn() { x }; 0)] = (x = 1)`, as it is in `f = fn() { x }; x = 1`. A
+destructuring assignment runs its value first and then its targets in order (§8.15), so a
+name its value binds is bound in every target.
 
 ---
 
