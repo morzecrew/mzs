@@ -565,7 +565,11 @@ func (c *compiler) pop() {
 // write inside a function body runs when the body is called, by which time a scope in
 // between may bind the name first, or a const may shadow the binding, so the decision is
 // left to the scope that declares the const, once everything in between is known.
-func (c *compiler) writeKnown(name string, pos token.Pos) {
+//
+// marks is set when the writer also marks the name in the current scope without making a
+// binding there, as an include rebinding an outer name does (declareModule): that mark is
+// the write's own and stands between nothing.
+func (c *compiler) writeKnown(name string, pos token.Pos, marks bool) {
 	crossed := false
 	for s := c.scope; s != nil; s = s.parent {
 		if s.names[name] {
@@ -577,7 +581,7 @@ func (c *compiler) writeKnown(name string, pos token.Pos) {
 		}
 		crossed = crossed || s.fn
 	}
-	c.notePending(name, pos, false)
+	c.notePending(name, pos, marks)
 }
 
 func (c *compiler) constError(name string, pos, decl token.Pos) {
@@ -1074,7 +1078,7 @@ func (c *compiler) fnName(n *ast.FnDecl) {
 		c.notePending(n.Name, n.NamePos, true)
 		return
 	}
-	c.writeKnown(n.Name, n.NamePos)
+	c.writeKnown(n.Name, n.NamePos, false)
 	c.useAt(n.Name, n.NamePos, resolve.Name, true)
 }
 
@@ -1145,7 +1149,7 @@ func (c *compiler) record(n *ast.RecordDecl) {
 		c.bindAt(n.Name, n.NamePos, resolve.Record, resolve.Name)
 		c.notePending(n.Name, n.NamePos, true)
 	} else {
-		c.writeKnown(n.Name, n.NamePos)
+		c.writeKnown(n.Name, n.NamePos, false)
 		c.useAt(n.Name, n.NamePos, resolve.Name, true)
 	}
 	c.declareRecord(n)
@@ -1484,7 +1488,7 @@ func (c *compiler) include(n *ast.IncludeDecl) {
 	}
 	rebinds := c.known(n.Name)
 	if rebinds {
-		c.writeKnown(n.Name, n.NamePos)
+		c.writeKnown(n.Name, n.NamePos, true)
 		c.warnAt(n.NamePos, "include-rebinds", "'%s' is already bound; the include replaces it", n.Name)
 		// The include writes the name as `=` does (Env.Set): where it already lives,
 		// in this scope or an enclosing one, so it is an occurrence of that binding,
@@ -1574,7 +1578,7 @@ func (c *compiler) assign(n *ast.AssignExpr) {
 				c.noteLocal(t)
 				c.notePending(t.Name, t.Start, true)
 			} else {
-				c.writeKnown(t.Name, t.Start)
+				c.writeKnown(t.Name, t.Start, false)
 				c.useAt(t.Name, t.Start, resolve.Name, true)
 				if n.Op != token.ASSIGN {
 					// `||=` and `??=` read the binding to decide whether to write it.
@@ -1587,7 +1591,7 @@ func (c *compiler) assign(n *ast.AssignExpr) {
 			if !c.known(t.Name) {
 				c.errorf(t.Start, "undefined variable '%s'", t.Name)
 			}
-			c.writeKnown(t.Name, t.Start)
+			c.writeKnown(t.Name, t.Start, false)
 			c.useAt(t.Name, t.Start, resolve.Name, true)
 			c.markUsed(t.Name)
 		}
@@ -1700,7 +1704,7 @@ func (c *compiler) target(t *ast.Ident, op token.Kind, use resolve.UseKind) {
 		}
 		return
 	}
-	c.writeKnown(t.Name, t.Start)
+	c.writeKnown(t.Name, t.Start, false)
 	c.useAt(t.Name, t.Start, use, true)
 }
 
