@@ -720,7 +720,10 @@ func (c *compiler) settlePending() {
 			c.declWarn(w.name, w.pos, d)
 			continue
 		}
-		if s.names[w.name] && !s.marks[w.name] && (s != w.scope || !w.own) {
+		// A declaration whose pending write meets a binding of its own scope met one made
+		// after it ran (noteDeclAt found none then): it wrote further out.
+		later := w.decl != nil && s == w.scope
+		if s.names[w.name] && !s.marks[w.name] && (s != w.scope || !w.own) && !later {
 			if _, decl := s.decls[w.name]; w.outside && !w.read && !decl {
 				c.warnOutward(w.name, w.pos)
 			}

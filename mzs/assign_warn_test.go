@@ -30,6 +30,7 @@ func TestAssignWarnings(t *testing.T) {
 		{"a nested record reusing a binding", "fn outer() {\n  R := 0\n  record R(a)\n  R = 2\n  R\n}\nouter()", []string{"4:assign-to-declaration"}},
 		{"through an include mark, the declaration warning only", "fn json() { 1 }\nfn outer() {\n  include json\n  fn inner() { json = 1 }\n  inner()\n}\nouter()", []string{"3:assign-to-declaration", "4:assign-to-declaration"}},
 		{"a nested fn writing a file binding", "x = 0\nfn f() {\n  fn x() { 1 }\n  x = 1\n}\nf()", []string{"4:assign-to-declaration"}},
+		{"a nested fn before its function's own :=", "x = 0\nfn f() {\n  fn x() { 1 }\n  x := 2\n  x\n}\nfn g() { x = 3 }\nf()\ng()", []string{"7:assign-to-declaration"}},
 		{"a := in an inner scope shadows", "fn f() { 1 }\nfn g() {\n  f := 2\n  f\n}\ng()", nil},
 		{"a parameter shadows", "fn f() { 1 }\nfn g(f) {\n  f = 2\n  f\n}\ng(1)", nil},
 		{"calling a fn is not a write", "fn f() { 1 }\nf()", nil},
