@@ -2298,7 +2298,8 @@ export const limit = 10            # §12.8: every name it binds is exported
 * The statement's value is the value bound, as an assignment's is.
 
 Named `fn` and `record` declarations are not const yet. RFC 0004 makes them const in two
-steps, first as a warning; neither step has landed.
+steps: 0.7.0 warns on a write to one (`assign-to-declaration`, §17), and 0.8.0 is planned to
+make that write a compile error.
 
 ---
 ## 9. One semantics — no modes
