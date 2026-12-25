@@ -747,6 +747,8 @@ func (n *names) activeAt(pos token.Pos) int {
 				n.defaultSpans(a.Params)
 			case *ast.FuncLit:
 				n.defaultSpans(a.Params)
+			case *ast.RecordDecl:
+				n.defaultSpans(a.Fields)
 			}
 			return true
 		})
@@ -765,8 +767,8 @@ func (n *names) activeAt(pos token.Pos) int {
 	return pos.Offset
 }
 
-// defaultSpans adds a span for each parameter with a default: the call binds the
-// parameter only once its default has run.
+// defaultSpans adds a span for each parameter or record field with a default: the call
+// binds it only once its default has run.
 func (n *names) defaultSpans(ps []ast.Param) {
 	for _, p := range ps {
 		if p.Default != nil {

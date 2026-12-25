@@ -389,6 +389,7 @@ func TestRenameRefusesWhatWouldChangeTheProgram(t *testing.T) {
 		{"a declaration in the arguments of ?.", "a = nil\nx = 0\nif true {\n  r = a?.push(x := 1)\n  x = 2\n  print(r)\n}\nprint(x)\n", "x", 0, "y", "might not run"},
 		{"a rename to a name declared where the declaration may not run", "y = 0\nif true {\n  false && (x := 1)\n  x = 2\n}\nprint(y)\n", "y", 0, "x", "might not run"},
 		{"a read in the value of the `:=` that surely declares a variable first declared where it might not run", "x = 0\nif true {\n  false && (x := 1)\n  x := x + 1\n  print(x)\n}\nprint(x)\n", "x", 0, "y", "might not run"},
+		{"a record field's default that reads the name before the field exists", "x = 0\nrecord R(a = (false && (x := 1)), x = x + 1)\nprint(R().x)\n", "x", 0, "y", "might not run"},
 		{"a parameter's default that reads the name before the parameter exists", "x = 0\nfn f(a = (false && (x := 1)), x = x + 1) { x }\nprint(f())\n", "x", 0, "y", "might not run"},
 		{"a declaration in the value of ||= whose target a later file binding supplies", "fn f() { a ||= (x := 1); x = 2 }\na = true\nx = 0\nf()\nprint(x)\n", "x", 3, "y", "might not run"},
 		{"a declaration in the value of ??= whose target a later file binding supplies", "fn f() { a ??= (x := 1); x = 2 }\na = 1\nx = 0\nf()\nprint(x)\n", "x", 3, "y", "might not run"},
