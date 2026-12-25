@@ -486,7 +486,7 @@ func (n *names) reachableOccurrences(g, b *resolve.Binding) []occurrence {
 	sure := n.activeAt(g.Sure)
 	drop := map[token.Pos]bool{}
 	for i, u := range n.uses {
-		if n.inGroup(i, g) && u.Scope == g.Scope && (u.Pos == g.Sure || u.Pos.Offset > sure) {
+		if n.inGroup(i, g) && u.Scope == g.Scope && (u.Pos == g.Sure || n.activeAt(u.Pos) > sure) {
 			drop[u.Pos] = true
 		}
 	}
@@ -691,7 +691,7 @@ func (n *names) reachedPast(b *resolve.Binding) bool {
 		if u.Pos == b.Pos || u.Pos == b.Sure || !n.inGroup(i, b) {
 			continue
 		}
-		if sure >= 0 && u.Scope == b.Scope && u.Pos.Offset > sure {
+		if sure >= 0 && u.Scope == b.Scope && n.activeAt(u.Pos) > sure {
 			continue
 		}
 		return true
@@ -731,16 +731,21 @@ func (n *names) mayReach(b *resolve.Binding) []*resolve.Binding {
 // assignSpan is an assignment: its target runs from start to target, its value ends at end.
 type assignSpan struct{ start, target, end int }
 
-// activeAt is the offset from which a binding declared at pos exists: past the value of
-// the innermost assignment whose target declares it, or the default of the parameter it
-// names, which runs before the name is bound, or else the name itself.
+// activeAt orders the name at pos by when it runs, as an offset: a name an assignment's
+// target, a destructuring's pattern or a parameter's default must wait for comes after
+// that value, and any other name where it stands. A binding declared at pos exists from
+// there.
 func (n *names) activeAt(pos token.Pos) int {
 	if n.assigns == nil {
 		n.assigns = []assignSpan{}
 		ast.Walk(n.tree, func(x ast.Node) bool {
 			switch a := x.(type) {
 			case *ast.AssignExpr:
-				n.assigns = append(n.assigns, assignSpan{a.Pos().Offset, a.Target.End().Offset, a.End().Offset})
+				// An index or field target runs before the value (§8.8): only a name
+				// target waits for it.
+				if _, ok := a.Target.(*ast.Ident); ok {
+					n.assigns = append(n.assigns, assignSpan{a.Pos().Offset, a.Target.End().Offset, a.End().Offset})
+				}
 			case *ast.DestructureAssign:
 				n.assigns = append(n.assigns, assignSpan{a.Pos().Offset, a.Pattern.End().Offset, a.End().Offset})
 			case *ast.FnDecl:
@@ -753,18 +758,15 @@ func (n *names) activeAt(pos token.Pos) int {
 			return true
 		})
 	}
-	// The innermost assignment whose target holds the name declares it: in
-	// `xs[x := 0] = v` the index's own `:=` binds x before the outer value runs.
-	inner := -1
-	for i, a := range n.assigns {
-		if a.start <= pos.Offset && pos.Offset <= a.target && (inner < 0 || a.start > n.assigns[inner].start) {
-			inner = i
+	// A destructuring's value runs before every part of its pattern, an index in it
+	// included, so the last value that must run first decides.
+	at := pos.Offset
+	for _, a := range n.assigns {
+		if a.start <= pos.Offset && pos.Offset <= a.target && a.end > at {
+			at = a.end
 		}
 	}
-	if inner >= 0 && n.assigns[inner].end > pos.Offset {
-		return n.assigns[inner].end
-	}
-	return pos.Offset
+	return at
 }
 
 // defaultSpans adds a span for each parameter or record field with a default: the call
@@ -779,12 +781,12 @@ func (n *names) defaultSpans(ps []ast.Param) {
 
 // shadowed reports whether a binding that surely exists stands between inner, which
 // may not have been made, and outer, whose scope encloses inner's: one spelled the same,
-// in a scope strictly between the two, surely declared before inner is (a declaration
-// whose value is still running does not count, nor one that might not run). Until inner's declaration runs, its name then
-// reaches that binding, never outer.
+// in a scope strictly between the two, surely declared before inner's declaration runs
+// (a declaration whose value is still running does not count, nor one that might not
+// run). Until inner's declaration runs, its name then reaches that binding, never outer.
 func (n *names) shadowed(inner, outer *resolve.Binding) bool {
 	for _, k := range n.res.Bindings {
-		if k.Name == inner.Name && k.Sure.IsValid() && n.activeAt(k.Sure) < inner.Pos.Offset &&
+		if k.Name == inner.Name && k.Sure.IsValid() && n.activeAt(k.Sure) < n.activeAt(inner.Pos) &&
 			k.Scope != inner.Scope && k.Scope != outer.Scope &&
 			inScope(inner.Scope, k.Scope) && inScope(k.Scope, outer.Scope) {
 			return true

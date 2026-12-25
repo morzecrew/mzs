@@ -475,9 +475,9 @@ func (c *compiler) bindAt(name string, pos token.Pos, kind resolve.Kind, use res
 		// name, a parameter an earlier default assigned) leaves the binding's kind as
 		// it was: rename reads what the declaration is from its position.
 		c.rec.Use(resolve.Use{Pos: pos, Name: name, Kind: use, B: b, Write: true, Scope: c.scope.rs})
-		// The earliest such declaration in the source runs first: an assignment's index
-		// is compiled after its value but runs before it.
-		if c.maybe == 0 && (!b.Sure.IsValid() || pos.Offset < b.Sure.Offset) {
+		// The compile pass visits an expression's parts in the order they run, so the
+		// first such declaration it meets is the first to run.
+		if c.maybe == 0 && !b.Sure.IsValid() {
 			b.Sure = pos
 		}
 		return
@@ -1373,6 +1373,14 @@ func (c *compiler) export(n *ast.ExportDecl) {
 // binding; every other compound operator reads the current value first and therefore
 // needs one to exist (§8.5).
 func (c *compiler) assign(n *ast.AssignExpr) {
+	// An index or field target's receiver and key run before the value (§8.8), so they
+	// are compiled first: a `:=` in the index binds before the value's names resolve.
+	switch t := n.Target.(type) {
+	case *ast.IndexExpr:
+		n.Target = c.expr(t)
+	case *ast.FieldExpr:
+		c.fieldTarget(t)
+	}
 	switch n.Op {
 	case token.OR_EQ, token.AND_EQ, token.NIL_EQ:
 		// The value runs only when the target's current value asks for it. A target
@@ -1412,10 +1420,8 @@ func (c *compiler) assign(n *ast.AssignExpr) {
 			c.useAt(t.Name, t.Start, resolve.Name, true)
 			c.markUsed(t.Name)
 		}
-	case *ast.IndexExpr:
-		n.Target = c.expr(t)
-	case *ast.FieldExpr:
-		c.fieldTarget(t)
+	case *ast.IndexExpr, *ast.FieldExpr:
+		// Compiled before the value.
 	case *ast.GlobalVar:
 		// A $var needs no declaration: writing one inserts into the globals table (§10).
 	default:

@@ -171,6 +171,22 @@ func TestReferencesListWhatADeclarationThatMayNotRunLeavesToTheOuterVariable(t *
 	if got, want := refsFor(t, both, "x", 0, true), []string{"0:0-1", "8:6-7"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("past an index's := before the value's: %v, want %v", got, want)
 	}
+	// A destructuring's value runs before its pattern, so `[x]` reads the file's x.
+	destr := "x = 0\nxs = [0]\nif true {\n  false && (x := 1)\n  print(x)\n  [xs[x := 0]] = [x]\n}\nprint(x)\n"
+	if got, want := refsFor(t, destr, "x", 0, true), []string{"0:0-1", "3:12-13", "4:8-9", "5:18-19", "7:6-7"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("a destructuring's value before its pattern: %v, want %v", got, want)
+	}
+	// The inner `x := 1` runs before the outer one and before `+ x`: nothing in the
+	// block reads the file's x.
+	completes := "x = 0\nif true {\n  false && (x := 5)\n  x := (x := 1) + x\n}\nprint(x)\n"
+	if got, want := refsFor(t, completes, "x", 0, true), []string{"0:0-1", "5:6-7"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("a declaration completed inside an initializer: %v, want %v", got, want)
+	}
+	// The index's `:=` runs before the value, so the include writes the block's x.
+	incl := "x = 0\nxs = [0]\nif true {\n  xs[x := 0] = if true {\n    include x from \"./empty.mzs\"\n  }\n}\nprint(x)\n"
+	if got, want := refsFor(t, incl, "x", 0, true), []string{"0:0-1", "7:6-7"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("an include in the value after an index's :=: %v, want %v", got, want)
+	}
 	// Once the block's own `x := 2` has run, its occurrences reach the block's x only.
 	after := "x = 0\nif true {\n  false && (x := 1)\n  print(x)\n  x := 2\n  print(x)\n}\nprint(x)\n"
 	if got, want := refsFor(t, after, "x", 0, true), []string{"0:0-1", "2:12-13", "3:8-9", "7:6-7"}; !reflect.DeepEqual(got, want) {
