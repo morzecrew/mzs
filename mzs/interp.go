@@ -711,18 +711,22 @@ func (c *compiler) notePending(name string, pos token.Pos, own bool) {
 func (c *compiler) settlePending() {
 	s := c.scope
 	var up []*pendingWrite
+	// carried holds the names a declaration's carried site was recorded for in this pass:
+	// a write here that comes after it reaches that declaration too, deferred or not.
+	var carried map[string]bool
 	for _, w := range s.pending {
 		if decl, ok := s.consts[w.name]; ok && w.deferred {
 			c.constError(w.name, w.pos, decl)
 			continue
 		}
-		if d, ok := s.decls[w.name]; ok && w.deferred {
+		if d, ok := s.decls[w.name]; ok && (w.deferred || carried[w.name]) {
 			c.declWarn(w.name, w.pos, d)
 			continue
 		}
-		// A declaration whose pending write meets a binding of its own scope met one made
-		// after it ran (noteDeclAt found none then): it wrote further out.
-		later := w.decl != nil && s == w.scope
+		// A declaration's write that meets a binding before crossing a function boundary
+		// met one made after it ran (noteDeclAt checked those scopes and found none): it
+		// wrote further out.
+		later := w.decl != nil && !w.deferred
 		if s.names[w.name] && !s.marks[w.name] && (s != w.scope || !w.own) && !later {
 			if _, decl := s.decls[w.name]; w.outside && !w.read && !decl {
 				c.warnOutward(w.name, w.pos)
@@ -733,6 +737,10 @@ func (c *compiler) settlePending() {
 				}
 				if _, ok := s.decls[w.name]; !ok {
 					s.decls[w.name] = *w.decl
+					if carried == nil {
+						carried = map[string]bool{}
+					}
+					carried[w.name] = true
 				}
 			}
 			continue
@@ -1219,6 +1227,7 @@ func (c *compiler) fnName(n *ast.FnDecl) {
 		c.bindAt(n.Name, n.NamePos, resolve.Fn, resolve.Name)
 		c.noteDecl(n.Name, n.NamePos, "function")
 		c.notePending(n.Name, n.NamePos, true)
+		c.carryDecl(n.Name, n.NamePos, "function")
 		return
 	}
 	c.writeKnown(n.Name, n.NamePos)
@@ -1245,6 +1254,12 @@ func (c *compiler) noteDeclAt(name string, pos token.Pos, kind string) {
 			break
 		}
 	}
+	c.carryDecl(name, pos, kind)
+}
+
+// carryDecl puts a declaration's site on the pending write it just recorded, so the
+// binding that write settles on records it (settlePending).
+func (c *compiler) carryDecl(name string, pos token.Pos, kind string) {
 	if n := len(c.scope.pending); n > 0 {
 		if w := c.scope.pending[n-1]; w.name == name && w.pos == pos {
 			w.decl = &declSite{pos: pos, kind: kind}
@@ -1320,6 +1335,7 @@ func (c *compiler) record(n *ast.RecordDecl) {
 		c.bindAt(n.Name, n.NamePos, resolve.Record, resolve.Name)
 		c.noteDecl(n.Name, n.NamePos, "record")
 		c.notePending(n.Name, n.NamePos, true)
+		c.carryDecl(n.Name, n.NamePos, "record")
 	} else {
 		c.writeKnown(n.Name, n.NamePos)
 		c.useAt(n.Name, n.NamePos, resolve.Name, true)
