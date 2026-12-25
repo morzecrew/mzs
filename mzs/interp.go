@@ -142,6 +142,10 @@ type cscope struct {
 	// dispatching a method, which is the one thing the evaluator must be told
 	// statically (§8.7, §12.8).
 	mods map[string]bool
+	// marks holds the names an include rebinding an outer binding marked here without
+	// binding them: the include writes where the name lives (Env.Set), so the mark
+	// stands between nothing when a write is checked against a const (checkPending).
+	marks map[string]bool
 	// builtin marks which of mods are built-in modules rather than script modules, so a
 	// member a host capability withholds can be named as such where it is used (§12.13).
 	builtin map[string]bool
@@ -565,11 +569,7 @@ func (c *compiler) pop() {
 // write inside a function body runs when the body is called, by which time a scope in
 // between may bind the name first, or a const may shadow the binding, so the decision is
 // left to the scope that declares the const, once everything in between is known.
-//
-// marks is set when the writer also marks the name in the current scope without making a
-// binding there, as an include rebinding an outer name does (declareModule): that mark is
-// the write's own and stands between nothing.
-func (c *compiler) writeKnown(name string, pos token.Pos, marks bool) {
+func (c *compiler) writeKnown(name string, pos token.Pos) {
 	crossed := false
 	for s := c.scope; s != nil; s = s.parent {
 		if s.names[name] {
@@ -581,7 +581,7 @@ func (c *compiler) writeKnown(name string, pos token.Pos, marks bool) {
 		}
 		crossed = crossed || s.fn
 	}
-	c.notePending(name, pos, marks)
+	c.notePending(name, pos, false)
 }
 
 func (c *compiler) constError(name string, pos, decl token.Pos) {
@@ -629,7 +629,7 @@ func (c *compiler) checkPending() {
 				reaches = true
 				break
 			}
-			if s.names[w.name] && (s != w.scope || !w.own) {
+			if s.names[w.name] && !s.marks[w.name] && (s != w.scope || !w.own) {
 				break
 			}
 			deferred = deferred || s.fn
@@ -767,6 +767,7 @@ func (c *compiler) declare(name string) {
 		return
 	}
 	c.scope.names[name] = true
+	delete(c.scope.marks, name)
 	c.scope.size++
 	for w := c.watch; w != nil; w = w.prev {
 		if n, ok := w.counts[name]; ok && w.scope == c.scope {
@@ -1078,7 +1079,7 @@ func (c *compiler) fnName(n *ast.FnDecl) {
 		c.notePending(n.Name, n.NamePos, true)
 		return
 	}
-	c.writeKnown(n.Name, n.NamePos, false)
+	c.writeKnown(n.Name, n.NamePos)
 	c.useAt(n.Name, n.NamePos, resolve.Name, true)
 }
 
@@ -1149,7 +1150,7 @@ func (c *compiler) record(n *ast.RecordDecl) {
 		c.bindAt(n.Name, n.NamePos, resolve.Record, resolve.Name)
 		c.notePending(n.Name, n.NamePos, true)
 	} else {
-		c.writeKnown(n.Name, n.NamePos, false)
+		c.writeKnown(n.Name, n.NamePos)
 		c.useAt(n.Name, n.NamePos, resolve.Name, true)
 	}
 	c.declareRecord(n)
@@ -1488,14 +1489,21 @@ func (c *compiler) include(n *ast.IncludeDecl) {
 	}
 	rebinds := c.known(n.Name)
 	if rebinds {
-		c.writeKnown(n.Name, n.NamePos, true)
+		c.writeKnown(n.Name, n.NamePos)
 		c.warnAt(n.NamePos, "include-rebinds", "'%s' is already bound; the include replaces it", n.Name)
 		// The include writes the name as `=` does (Env.Set): where it already lives,
 		// in this scope or an enclosing one, so it is an occurrence of that binding,
 		// and so are the reads after it in this scope.
 		c.useAt(n.Name, n.NamePos, resolve.Name, true)
 		b := c.nearest(n.Name)
+		marks := !c.scope.names[n.Name] || c.scope.marks[n.Name]
 		c.declareModule(n.Name)
+		if marks {
+			if c.scope.marks == nil {
+				c.scope.marks = map[string]bool{}
+			}
+			c.scope.marks[n.Name] = true
+		}
 		if c.rec != nil {
 			c.scope.binds[n.Name] = b
 		}
@@ -1578,7 +1586,7 @@ func (c *compiler) assign(n *ast.AssignExpr) {
 				c.noteLocal(t)
 				c.notePending(t.Name, t.Start, true)
 			} else {
-				c.writeKnown(t.Name, t.Start, false)
+				c.writeKnown(t.Name, t.Start)
 				c.useAt(t.Name, t.Start, resolve.Name, true)
 				if n.Op != token.ASSIGN {
 					// `||=` and `??=` read the binding to decide whether to write it.
@@ -1591,7 +1599,7 @@ func (c *compiler) assign(n *ast.AssignExpr) {
 			if !c.known(t.Name) {
 				c.errorf(t.Start, "undefined variable '%s'", t.Name)
 			}
-			c.writeKnown(t.Name, t.Start, false)
+			c.writeKnown(t.Name, t.Start)
 			c.useAt(t.Name, t.Start, resolve.Name, true)
 			c.markUsed(t.Name)
 		}
@@ -1704,7 +1712,7 @@ func (c *compiler) target(t *ast.Ident, op token.Kind, use resolve.UseKind) {
 		}
 		return
 	}
-	c.writeKnown(t.Name, t.Start, false)
+	c.writeKnown(t.Name, t.Start)
 	c.useAt(t.Name, t.Start, use, true)
 }
 
