@@ -601,7 +601,7 @@ func (n *names) renamable(p position) (*resolve.Binding, occurrence, *renameErro
 	if m := n.maybeShadow(group, b.Name); m != nil {
 		return nil, occurrence{}, refuse("line %d declares '%s' where the declaration might not run, so which variable the uses of '%s' after it reach is known only at run time", m.Pos.Line, m.Name, m.Name)
 	}
-	if line := n.earlyRead(b.Name); line > 0 {
+	if line := n.earlyRead(b.Name, group); line > 0 {
 		return nil, occurrence{}, earlyReadRefusal(line, b.Name)
 	}
 	sure := n.surelyFunction(b)
@@ -614,11 +614,14 @@ func (n *names) renamable(p position) (*resolve.Binding, occurrence, *renameErro
 }
 
 // earlyRead is the line of a compound assignment to name, such as `x += (x := 1)`,
-// whose value declares the binding its target reaches, or 0. The target is read before
-// the value runs (§8.5), when that binding does not exist yet, so the read reaches
-// whatever variable of that name exists then while the write reaches the new one: one
-// token stands for two variables, which no rename can keep apart.
-func (n *names) earlyRead(name string) int {
+// whose value declares the binding its target reaches, where a rename of group would
+// change what the target reads or writes, or 0. The target is read before the value
+// runs (§8.5), when that binding does not exist yet, so the read reaches whatever
+// variable of that name exists then while the write reaches the new one: one token
+// stands for two variables, which no rename can keep apart. A rename touches that
+// token when group holds the binding the value declares, and changes what the read
+// reaches when group holds a binding of a scope around the target.
+func (n *names) earlyRead(name string, group map[*resolve.Binding]bool) int {
 	line := 0
 	ast.Walk(n.tree, func(x ast.Node) bool {
 		a, ok := x.(*ast.AssignExpr)
@@ -633,8 +636,15 @@ func (n *names) earlyRead(name string) int {
 		if !ok || n.uses[i].B == nil {
 			return true
 		}
-		if d := n.uses[i].B.Pos.Offset; a.Value.Pos().Offset <= d && d < a.Value.End().Offset {
-			line = t.Start.Line
+		u := n.uses[i]
+		if d := u.B.Pos.Offset; d < a.Value.Pos().Offset || a.Value.End().Offset <= d {
+			return true
+		}
+		for o := range group {
+			if o == u.B || inScope(u.Scope, o.Scope) {
+				line = t.Start.Line
+				break
+			}
 		}
 		return line == 0
 	})
@@ -1083,7 +1093,7 @@ func rename(d *document, p position, newName string) ([]textEdit, *renameError) 
 	if m := n.maybeShadow(n.members(b), newName); m != nil {
 		return nil, refuse("line %d declares '%s' where the declaration might not run, and until it runs the uses of '%s' after it would reach the renamed variable", m.Pos.Line, newName, newName)
 	}
-	if line := n.earlyRead(newName); line > 0 {
+	if line := n.earlyRead(newName, n.members(b)); line > 0 {
 		return nil, earlyReadRefusal(line, newName)
 	}
 	if n.fieldNamed(newName) {
