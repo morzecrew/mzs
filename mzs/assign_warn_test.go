@@ -33,6 +33,7 @@ func TestAssignWarnings(t *testing.T) {
 		{"a nested fn before its function's own :=", "x = 0\nfn f() {\n  fn x() { 1 }\n  x := 2\n  x\n}\nfn g() { x = 3 }\nf()\ng()", []string{"7:assign-to-declaration"}},
 		{"a later local the nested fn ran before", "x = 0\nfn f(flag) {\n  if flag { fn x() { 1 } }\n  x := 2\n  cb = { x = 3 }\n  cb()\n  x\n}\nf(true)", nil},
 		{"a same-scope write after a carried site", "fn outer() {\n  x := 0\n  fn inner() { fn x() { 1 } }\n  inner()\n  x = 1\n}\nouter()", []string{"5:assign-to-declaration"}},
+		{"a carried site before a later declaration", "fn outer() {\n  x := 0\n  fn inner() { fn x() { 1 } }\n  inner()\n  x = 1\n  fn x() { 2 }\n}\nouter()", []string{"3:assign-to-declaration", "5:assign-to-declaration", "6:assign-to-declaration"}},
 		{"a nested fn of a name bound later", "fn f() { fn x() { 1 } }\nx = 0\nfn g() { x = 2 }\nf()\ng()", []string{"3:assign-to-declaration"}},
 		{"a nested record of a name bound later", "fn f() { record x(a) }\nx = 0\nfn g() { x = 2 }\nf()\ng()", []string{"3:assign-to-declaration"}},
 		{"a := in an inner scope shadows", "fn f() { 1 }\nfn g() {\n  f := 2\n  f\n}\ng()", nil},

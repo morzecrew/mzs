@@ -711,16 +711,28 @@ func (c *compiler) notePending(name string, pos token.Pos, own bool) {
 func (c *compiler) settlePending() {
 	s := c.scope
 	var up []*pendingWrite
-	// carried holds the names a declaration's carried site was recorded for in this pass:
-	// a write here that comes after it reaches that declaration too, deferred or not.
-	var carried map[string]bool
+	// carried holds the sites of declarations whose writes settled on this scope's
+	// bindings in this pass: a write here that comes after one reaches that declaration,
+	// deferred or not.
+	var carried map[string]declSite
+	carry := func(w *pendingWrite) {
+		if carried == nil {
+			carried = map[string]declSite{}
+		}
+		if _, ok := carried[w.name]; !ok {
+			carried[w.name] = *w.decl
+		}
+	}
 	for _, w := range s.pending {
 		if decl, ok := s.consts[w.name]; ok && w.deferred {
 			c.constError(w.name, w.pos, decl)
 			continue
 		}
-		if d, ok := s.decls[w.name]; ok && (w.deferred || carried[w.name]) {
+		if d, ok := s.decls[w.name]; ok && w.deferred {
 			c.declWarn(w.name, w.pos, d)
+			if w.decl != nil && s.names[w.name] && !s.marks[w.name] {
+				carry(w)
+			}
 			continue
 		}
 		// A declaration's write that meets a binding before crossing a function boundary
@@ -728,6 +740,10 @@ func (c *compiler) settlePending() {
 		// wrote further out.
 		later := w.decl != nil && !w.deferred
 		if s.names[w.name] && !s.marks[w.name] && (s != w.scope || !w.own) && !later {
+			if d, ok := carried[w.name]; ok {
+				c.declWarn(w.name, w.pos, d)
+				continue
+			}
 			if _, decl := s.decls[w.name]; w.outside && !w.read && !decl {
 				c.warnOutward(w.name, w.pos)
 			}
@@ -737,11 +753,8 @@ func (c *compiler) settlePending() {
 				}
 				if _, ok := s.decls[w.name]; !ok {
 					s.decls[w.name] = *w.decl
-					if carried == nil {
-						carried = map[string]bool{}
-					}
-					carried[w.name] = true
 				}
+				carry(w)
 			}
 			continue
 		}
