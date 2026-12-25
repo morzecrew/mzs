@@ -215,6 +215,34 @@ func TestReferencesListWhatADeclarationThatMayNotRunLeavesToTheOuterVariable(t *
 	}
 }
 
+func TestReferencesListACompoundTargetUnderTheVariableItReads(t *testing.T) {
+	// The target of += is read before its value declares the block's x, so that read is
+	// the file's x; the write is the block's.
+	text := "x = 2\nif true { x += (x := 1) }\nprint(x)\n"
+	if got, want := refsFor(t, text, "x", 0, false), []string{"1:10-11", "2:6-7"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the file's x: %v, want %v", got, want)
+	}
+	if got, want := refsFor(t, text, "x", 1, true), []string{"1:10-11", "1:16-17"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the block's x: %v, want %v", got, want)
+	}
+	// A variable the block surely declares first stands in front of the file's.
+	text = "x = 0\nif true {\n  x := 2\n  if true { x += (x := 1) }\n  print(x)\n}\nprint(x)\n"
+	if got, want := refsFor(t, text, "x", 0, false), []string{"6:6-7"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the file's x behind a block's: %v, want %v", got, want)
+	}
+	if got, want := refsFor(t, text, "x", 1, false), []string{"3:12-13", "4:8-9"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the block's x: %v, want %v", got, want)
+	}
+}
+
+func TestReferencesLeaveAnUndefinedMethodOfTheModulesName(t *testing.T) {
+	// `.math()` names no function, method or field: it is not the included module.
+	text := "include math\nprint(math.pi)\nprint(1.math())\n"
+	if got, want := refsFor(t, text, "math", 0, true), []string{"0:8-12", "1:6-10"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the module: %v, want %v", got, want)
+	}
+}
+
 func TestReferencesOfABuiltinAreNull(t *testing.T) {
 	line, char := spot(t, "print(len([1]))\n", "len", 0)
 	s := run(t, msg("initialize", 1, map[string]any{}), open(uri, "print(len([1]))\n"),
@@ -349,6 +377,12 @@ func TestRenameRewritesEveryOccurrence(t *testing.T) {
 		{"a parameter to the name of a compound target its value declares elsewhere",
 			"fn f(z) { z }\nprint(f(1))\nfn g() { x = 2; if true { x += (x := 1) }; x }\nprint(g())\n", "z", 0, "x",
 			"fn f(x) { x }\nprint(f(1))\nfn g() { x = 2; if true { x += (x := 1) }; x }\nprint(g())\n"},
+		{"a variable a block's surely declared one hides from a compound target",
+			"x = 0\nif true {\n  x := 2\n  if true { x += (x := 1) }\n  print(x)\n}\nprint(x)\n", "x", 0, "y",
+			"y = 0\nif true {\n  x := 2\n  if true { x += (x := 1) }\n  print(x)\n}\nprint(y)\n"},
+		{"to a name a block's surely declared one hides from a compound target",
+			"z = 0\nif true {\n  x := 2\n  if true { x += (x := 1) }\n  print(x)\n}\nprint(z)\n", "z", 0, "x",
+			"x = 0\nif true {\n  x := 2\n  if true { x += (x := 1) }\n  print(x)\n}\nprint(x)\n"},
 		{"the same name is no change",
 			"x = 1\nprint(x)\n", "x", 0, "x",
 			"x = 1\nprint(x)\n"},
@@ -432,6 +466,8 @@ func TestRenameRefusesWhatWouldChangeTheProgram(t *testing.T) {
 		{"a compound assignment whose value declares the variable its target reaches", "x = 2\nif true { x += (x := 1) }\nprint(x)\n", "x", 0, "y", "before its value declares"},
 		{"the variable a compound assignment's value declares for its own target", "x = 2\nif true { x += (x := 1) }\nprint(x)\n", "x", 1, "y", "before its value declares"},
 		{"a rename to the name a compound assignment reads before its value declares it", "z = 2\nif true { x += (x := 1) }\nprint(z)\n", "z", 0, "x", "before its value declares"},
+		{"a variable a compound target reads past a block's declaration that might not run", "x = 0\nif true {\n  false && (x := 2)\n  if true { x += (x := 1) }\n}\nprint(x)\n", "x", 0, "y", "line"},
+		{"the middle variable a compound target reads before its value declares its own", "x = 0\nif true {\n  x := 2\n  if true { x += (x := 1) }\n  print(x)\n}\nprint(x)\n", "x", 1, "y", "before its value declares"},
 		{"a parameter that takes over a binding an earlier default assigns", "fn f(a = (b = 1), b = 0) { b }\nprint(f(b = 5))\n", "b", 1, "c", "earlier parameter's default"},
 		{"a parameter that takes over a binding, from the default's assignment", "fn f(a = (b = 1), b = 0) { b }\nprint(f(b = 5))\n", "b", 0, "c", "earlier parameter's default"},
 		{"a named argument that names no parameter yet", "fn f(a, b = 1) { [a, b] }\nprint(f(0, c = 5))\n", "b", 0, "c", "would name this one"},

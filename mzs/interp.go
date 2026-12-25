@@ -500,7 +500,11 @@ func (c *compiler) useAt(name string, pos token.Pos, kind resolve.UseKind, write
 	if c.rec == nil || name == "" {
 		return
 	}
-	b := c.nearest(name)
+	var b *resolve.Binding
+	if kind != resolve.MethodFree {
+		// No binding answers a `.name` that is MethodFree, whatever is in scope.
+		b = c.nearest(name)
+	}
 	answered := kind == resolve.MethodLocal || c.hasFunc(name)
 	c.rec.Use(resolve.Use{Pos: pos, Name: name, Kind: kind, B: b, Write: write, Scope: c.scope.rs, Builtin: b == nil && answered})
 }

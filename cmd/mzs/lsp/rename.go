@@ -70,6 +70,7 @@ type names struct {
 	assigns []assignSpan
 	decls   map[*resolve.Binding]fnDecl
 	sure    map[*resolve.Binding]bool // surelyFunction, by group representative
+	early   []earlyReadSite
 }
 
 // fnDecl is the parameter list of a `fn` or `record` binding, when calls of its name reach
@@ -540,6 +541,17 @@ func references(d *document, p position, withDecl bool) []location {
 	for _, g := range n.mayReach(b) {
 		occ = append(occ, n.reachableOccurrences(g, b)...)
 	}
+	// A compound target whose value declares its binding first reads the variable of
+	// that name that exists before the value runs (earlyReads).
+	group := n.members(b)
+	for _, e := range n.earlyReads() {
+		for _, k := range e.reads {
+			if group[k] && !hasOccurrence(occ, e.at) {
+				occ = append(occ, occurrence{pos: e.at, name: e.use.Name})
+				break
+			}
+		}
+	}
 	sort.Slice(occ, func(i, j int) bool { return posLess(occ[i].pos, occ[j].pos) })
 	for _, o := range occ {
 		if o.decl && !withDecl {
@@ -548,6 +560,15 @@ func references(d *document, p position, withDecl bool) []location {
 		out = append(out, location{URI: d.uri, Range: n.span(o)})
 	}
 	return out
+}
+
+func hasOccurrence(occ []occurrence, at token.Pos) bool {
+	for _, o := range occ {
+		if o.pos == at {
+			return true
+		}
+	}
+	return false
 }
 
 // renameError is a rename the server refuses, with the sentence the editor shows.
@@ -613,23 +634,32 @@ func (n *names) renamable(p position) (*resolve.Binding, occurrence, *renameErro
 	return b, occurrence{pos: at, name: name}, nil
 }
 
-// earlyRead is the line of a compound assignment to name, such as `x += (x := 1)`,
-// whose value declares the binding its target reaches, where a rename of group would
-// change what the target reads or writes, or 0. The target is read before the value
-// runs (§8.5), when that binding does not exist yet, so the read reaches whatever
-// variable of that name exists then while the write reaches the new one: one token
-// stands for two variables, which no rename can keep apart. A rename touches that
-// token when group holds the binding the value declares, and changes what the read
-// reaches when group holds a binding of a scope around the target.
-func (n *names) earlyRead(name string, group map[*resolve.Binding]bool) int {
-	line := 0
+// earlyReadSite is a compound assignment, such as `x += (x := 1)`, whose value declares
+// the binding its target reaches. The target is read before the value runs (§8.5), when
+// that binding does not exist yet, so the read reaches whatever variable of that name
+// exists then while the write reaches the new one: one token stands for two variables.
+type earlyReadSite struct {
+	at    token.Pos
+	use   resolve.Use        // the target, recorded against the binding the value declares
+	reads []*resolve.Binding // the bindings the read may reach, innermost first
+	// stop is the scope of the binding the read surely reaches, or nil if it may reach
+	// none: a binding beyond it is never read there.
+	stop *resolve.Scope
+}
+
+// earlyReads lists the file's early-read sites.
+func (n *names) earlyReads() []earlyReadSite {
+	if n.early != nil {
+		return n.early
+	}
+	n.early = []earlyReadSite{}
 	ast.Walk(n.tree, func(x ast.Node) bool {
 		a, ok := x.(*ast.AssignExpr)
-		if !ok || line > 0 || a.Op == token.ASSIGN || a.Op == token.DECLARE {
-			return line == 0
+		if !ok || a.Op == token.ASSIGN || a.Op == token.DECLARE {
+			return true
 		}
 		t, ok := a.Target.(*ast.Ident)
-		if !ok || t.Name != name {
+		if !ok {
 			return true
 		}
 		i, ok := n.useAt(t.Start)
@@ -637,18 +667,54 @@ func (n *names) earlyRead(name string, group map[*resolve.Binding]bool) int {
 			return true
 		}
 		u := n.uses[i]
-		if d := u.B.Pos.Offset; d < a.Value.Pos().Offset || a.Value.End().Offset <= d {
+		lo, hi := a.Value.Pos().Offset, a.Value.End().Offset
+		if d := u.B.Pos.Offset; d < lo || hi <= d {
 			return true
 		}
-		for o := range group {
-			if o == u.B || inScope(u.Scope, o.Scope) {
-				line = t.Start.Line
-				break
+		site := earlyReadSite{at: t.Start, use: u}
+		read := n.activeAt(t.Start)
+		deferred := false // past a function body, whose code runs when it is called
+		for s := u.Scope; s != nil && site.stop == nil; s = s.Parent {
+			for _, k := range n.res.Bindings {
+				if k.Name != u.Name || k.Scope != s || (lo <= k.Pos.Offset && k.Pos.Offset < hi) {
+					continue
+				}
+				site.reads = append(site.reads, k)
+				if deferred || (k.Sure.IsValid() && later(read, n.activeAt(k.Sure))) {
+					site.stop = s
+				}
+			}
+			if s.Func {
+				deferred = true
 			}
 		}
-		return line == 0
+		n.early = append(n.early, site)
+		return true
 	})
-	return line
+	return n.early
+}
+
+// earlyRead is the line of an early-read site of name where a rename of group would
+// change what the target reads or writes, or 0: group holds the binding the value
+// declares, a binding the read may reach, or a binding of a scope around the target that
+// no binding the read surely reaches stands in front of.
+func (n *names) earlyRead(name string, group map[*resolve.Binding]bool) int {
+	for _, e := range n.earlyReads() {
+		if e.use.Name != name {
+			continue
+		}
+		for o := range group {
+			reached := o == e.use.B
+			for _, k := range e.reads {
+				reached = reached || k == o
+			}
+			hidden := e.stop != nil && e.stop != o.Scope && inScope(e.stop, o.Scope)
+			if reached || (inScope(e.use.Scope, o.Scope) && !hidden) {
+				return e.at.Line
+			}
+		}
+	}
+	return 0
 }
 
 func earlyReadRefusal(line int, name string) *renameError {

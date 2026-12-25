@@ -63,8 +63,9 @@ type Binding struct {
 	Kind  Kind
 	Scope *Scope
 	// Maybe marks a binding created where its declaration might not run: the right of
-	// `&&`, `||` or `??`, a ternary's arm, a `try` clause that is not a block, a match
-	// arm's pattern or guard, a `?.` call's arguments, or a parameter's default. While
+	// `&&`, `||` or `??`, the value of `||=`, `&&=` or `??=`, a ternary's arm, a `try`
+	// clause that is not a block, a match arm's pattern or guard, a `?.` call's
+	// arguments, or a parameter's default. While
 	// it has not run, the name reaches whatever binding it reached before, so which
 	// binding a later occurrence reaches is known only at run time.
 	Maybe bool
