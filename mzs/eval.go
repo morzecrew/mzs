@@ -154,6 +154,17 @@ func (e ev) execStmt(s ast.Stmt) (Value, error) {
 		return e.evalInclude(n)
 	case *ast.ExportDecl:
 		return e.evalExport(n)
+	case *ast.ConstDecl:
+		v, err := e.eval(n.X)
+		if err != nil {
+			return Nil(), err
+		}
+		for _, id := range n.Names {
+			if id.Name != blankName {
+				e.env.MarkConst(id.Name)
+			}
+		}
+		return v, nil
 	case *ast.RecordDecl:
 		return e.evalRecordDecl(n)
 	case *ast.ReturnStmt:
@@ -277,6 +288,9 @@ func (e ev) evalChain(x ast.Expr) (Value, error) {
 	case *ast.FnDecl:
 		f := e.makeFunc(n.Name, n.Params, n.Body, false, n.Async)
 		if n.Name != "" {
+			if err := e.guardConst(n.Name, token.ASSIGN, n.NamePos); err != nil {
+				return Nil(), err
+			}
 			e.env.Set(n.Name, f)
 		}
 		return f, nil
@@ -1363,12 +1377,30 @@ func (e ev) assignName(n *ast.AssignExpr, t *ast.Ident) (Value, error) {
 	if !write {
 		return cur, nil
 	}
+	if err := e.guardConst(t.Name, n.Op, t.Start); err != nil {
+		return Nil(), err
+	}
 	if n.Op == token.DECLARE {
 		e.env.Define(t.Name, v)
 	} else {
 		e.env.Set(t.Name, v)
 	}
 	return v, nil
+}
+
+// guardConst refuses a write that would reach a const (RFC 0004): `=` or a compound
+// operator to the nearest binding, or `:=` in the scope the const lives in. The compile
+// pass refuses every such write it can see, so this is what keeps the promise for one it
+// cannot.
+func (e ev) guardConst(name string, op token.Kind, pos token.Pos) error {
+	if op == token.DECLARE {
+		if !e.env.consts[name] {
+			return nil
+		}
+	} else if !e.env.IsConst(name) {
+		return nil
+	}
+	return e.at(syntaxErrorf("cannot assign to const '%s'; use ':=' for a new local", name), pos)
 }
 
 func (e ev) assignGlobal(n *ast.AssignExpr, t *ast.GlobalVar) (Value, error) {
@@ -1666,6 +1698,9 @@ func (e ev) planDict(pat *ast.DictPattern, v Value, out *[]binding) error {
 func (e ev) write(b binding, op token.Kind) error {
 	switch t := b.target.(type) {
 	case *ast.Ident:
+		if err := e.guardConst(t.Name, op, t.Start); err != nil {
+			return err
+		}
 		e.bindTarget(t, b.val, op)
 	case *ast.GlobalVar:
 		e.rs.globals[globalName(t.Name)] = b.val

@@ -329,6 +329,17 @@ func (d *document) declare(stmt ast.Stmt, add func(decl)) {
 			nameRange: d.spanAt(x.NamePos.Line, x.NamePos.Col),
 			modPath:   x.Path,
 		})
+	case *ast.ConstDecl:
+		// A const shows as one in hover and the outline (RFC 0004).
+		for _, id := range x.Names {
+			add(decl{
+				name:      id.Name,
+				detail:    "const " + id.Name,
+				kind:      symbolConstant,
+				full:      d.nodeRange(id),
+				nameRange: d.nodeRange(id),
+			})
+		}
 	case *ast.ExprStmt:
 		switch assign := x.X.(type) {
 		case *ast.AssignExpr:

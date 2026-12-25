@@ -265,6 +265,11 @@ before `fn` (§8.14), and is an ordinary identifier everywhere else. `async = 1`
 `record Name(` is three tokens that no expression of §4 can be, so the declaration of §7.8
 is recognisable without spending the name. `record = 3` and `fn record(x)` both compile.
 
+`const` is **not** a keyword: it is read positionally, as the first token of a statement
+followed by `IDENT =`, `IDENT ,`, a `{ … }` that an `=` follows, or a `$` name (§8.17), and
+none of those is an expression of §4 today. `const = 3` and `const + 1` still compile, and
+`const [i] = [7]` still writes an index of a variable named `const`.
+
 `it` is **not** a keyword — it is an ordinary identifier that a closure implicitly binds when
 it declares no parameter list (§8.9).
 
@@ -635,11 +640,13 @@ StmtList       = SEP* [ Stmt ( SEP+ Stmt )* SEP* ] ;
 Stmt           = BareStmt { Modifier } ;
 Modifier       = "if" Expr | "while" Expr ;
 
-BareStmt       = IncludeStmt | ExportStmt | FnDecl | RecordDecl | ReturnStmt | BreakStmt
-               | NextStmt | Destructure | Expr ;
+BareStmt       = IncludeStmt | ExportStmt | ConstStmt | FnDecl | RecordDecl | ReturnStmt
+               | BreakStmt | NextStmt | Destructure | Expr ;
 
 IncludeStmt    = "include" IDENT [ "from" STRING ] ;   (* §12.8; "from" is positional *)
-ExportStmt     = "export" ( FnDecl | RecordDecl | Assignment | IDENT ) ;
+ExportStmt     = "export" ( FnDecl | RecordDecl | Assignment | ConstStmt | IDENT ) ;
+ConstStmt      = "const" ConstTarget { "," ConstTarget } "=" Expr ;   (* §8.17; positional *)
+ConstTarget    = IDENT | "*" IDENT | DictTarget ;     (* every leaf an IDENT: no array pattern *)
 
 (* ---------- destructuring (§8.15) ---------- *)
 
@@ -2241,6 +2248,53 @@ position that changes the array does not reach back into the spread, so
 does not exist and stays reserved (§20): it would turn every misspelled argument name from a
 diagnostic into a silent entry.
 
+### 8.17 `const` bindings
+
+`const` makes a binding that nothing may write again (RFC 0004). It answers the cost of §8.2's
+rule that `=` writes the nearest existing binding: a function that meant a local and wrote
+the file's variable runs without complaint.
+
+```
+const rate = 0.2
+const head, *tail = [1, 2, 3]
+const {host, port} = {host: "db", port: 5432}
+export const limit = 10            # §12.8: every name it binds is exported
+```
+
+* `const T = e` evaluates `e` once and binds every name in `T` in the **current scope**, as
+  `:=` does. Only `=` spells it: `const x := 1` is a syntax error that names the fix.
+* Every write that would reach the binding is a **compile error**, wherever it stands in the
+  const's scope, before or after the `const` line: `=`, a compound operator (§8.5), a
+  destructuring (§8.15), a `fn` or `record` declaration of the name, an `include` of it, and a
+  `:=` of the name in the same scope. A function or closure body written **before** the
+  `const` counts too, because it runs later and its `=` then finds the const (§8.2): in
+  `fn set() { rate = 2 }; const rate = 1` the error stands at `rate = 2`. A body that binds
+  the name first — a parameter, a `:=` or a `const` in a scope between — writes its own and
+  is not refused. The message is the same everywhere:
+
+  ```
+  syntax: cannot assign to const 'rate' (declared at 1:7); use ':=' for a new local
+  ```
+* A const must be the **first** binding of its name in its scope: `x = 1; const x = 2` and
+  `fn f() { 1 }; const f = 2` are compile errors, since something already writes that
+  binding.
+* A `:=` in an inner scope, or a parameter of the same name, makes a new binding and is
+  allowed. That is the spelling the message recommends.
+* The binding also carries the flag at run time, and a write that reaches it raises the same
+  `syntax` error without the declaration's position. The compile check makes that
+  unreachable in the common cases; one it cannot see is a function whose own `:=` of the
+  name has not run yet when it calls a body that writes it.
+* `const` is about the **binding**, not the value: `const xs = []; xs.push(1)` is legal.
+  There is still no frozen value (§7.8).
+* It binds **names** only. A `$` name belongs to the host, and an index or a field is a
+  write into a value, so `const $x = 1`, `const a, d["k"] = pair` and `const a, m.f = pair`
+  are syntax errors. An array pattern is not a target: `const [i] = [7]` already means an
+  index write (§3.5).
+* The statement's value is the value bound, as an assignment's is.
+
+Named `fn` and `record` declarations are not const yet. RFC 0004 makes them const in two
+steps, first as a warning; neither step has landed.
+
 ---
 ## 9. One semantics — no modes
 
@@ -2862,6 +2916,7 @@ nothing else:
 ```
 export fn total(items) { … }       # inline, before the declaration
 export rate = 0.2                  # inline, before an assignment
+export const limit = 10            # inline, before a const (§8.17)
 helper = { (x) -> x * 2 }
 export helper                      # or afterwards, naming a binding that exists
 ```

@@ -6,6 +6,7 @@
     { "include": "#comment" },
     { "include": "#include-decl" },
     { "include": "#export-decl" },
+    { "include": "#const-decl" },
     { "include": "#fn-decl" },
     { "include": "#record-decl" },
     { "include": "#keyword" },
@@ -77,11 +78,19 @@
     },
 
     "export-decl": {
-      "match": "\\b(export)\\s+(?:(fn|record)\\s+)?([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}]*)",
+      "match": "\\b(export)\\s+(?!const\\b)(?:(fn|record)\\s+)?([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}]*)",
       "captures": {
         "1": { "name": "keyword.control.import.mzs" },
         "2": { "name": "keyword.declaration.function.mzs" },
         "3": { "name": "entity.name.function.mzs" }
+      }
+    },
+
+    "const-decl": {
+      "comment": "RFC 0004: `const name = …`. 'const' is positional, so it only highlights in front of a name, a '{' pattern or a '$'; `const = 3` and `const [i] = 7` stay a variable.",
+      "match": "\\b(const)(?=\\s+[A-Za-z_\\p{L}{$])",
+      "captures": {
+        "1": { "name": "storage.modifier.mzs" }
       }
     },
 

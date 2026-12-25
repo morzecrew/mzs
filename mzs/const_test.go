@@ -1,0 +1,102 @@
+package mzs
+
+import (
+	"strings"
+	"testing"
+)
+
+// TestConstBinds pins what RFC 0004's `const` binds and leaves alone: the names, in the
+// current scope, with the value's own mutability untouched.
+func TestConstBinds(t *testing.T) {
+	tests := []struct{ name, src, want string }{
+		{"a name", "const rate = 0.2; rate * 10", "2.0"},
+		{"a list of names", "const a, b = [1, 2]; a + b", "3"},
+		{"a rest element", "const h, *t = [1, 2, 3]; t", "[2,3]"},
+		{"a dict pattern", "const {p, q} = {p: 1, q: 2}; p + q", "3"},
+		{"a dict pattern's rest", "const {p, **r} = {p: 1, q: 2}; r", `{"q":2}`},
+		{"the binding, not the value", "const xs = []; xs.push(1); xs", "[1]"},
+		{"an inner := shadows", "const x = 1; y = if true { x := 2; x }; [x, y]", "[1,2]"},
+		{"a parameter shadows", "const x = 1; fn f(x) { x = 5; x }; [f(0), x]", "[5,1]"},
+		{"a block that ran first made its own", "if true { z = 1 }; const z = 2; z", "2"},
+		{"a variable called const", "const = 3; const + 1", "4"},
+		{"an index of a variable called const", "const = [0]; const [0] = 7; const", "[7]"},
+		{"its value is the statement's", "const n = 4", "4"},
+		{"a function's own := comes first", "fn outer() { fn inner() { r = 2 }; r := 5; inner(); r }; const r = 1; [outer(), r]", "[2,1]"},
+		{"a function's parameter comes first", "fn outer(r) { fn inner() { r = 2 }; inner(); r }; const r = 1; [outer(0), r]", "[2,1]"},
+		{"a block before the const made its own", "if true { w = 1; w += 1 }; const w = 5; w", "5"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := evStr(t, evInterp(), tt.src); got != tt.want {
+				t.Errorf("%s = %s, want %s", tt.src, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestConstRefusesWrites pins the compile check: every write that would reach a const is
+// refused, before or after its line, including from a function body that runs later.
+func TestConstRefusesWrites(t *testing.T) {
+	tests := []struct{ name, src, want string }{
+		{"=", "const x = 1; x = 2", "cannot assign to const 'x' (declared at 1:7); use ':=' for a new local"},
+		{"a compound operator", "const x = 1; x += 2", "cannot assign to const 'x'"},
+		{"||=", "const x = nil; x ||= 2", "cannot assign to const 'x'"},
+		{":= in the same scope", "const x = 1; x := 2", "cannot assign to const 'x'"},
+		{"a destructuring", "const a, b = [1, 2]; a, b = [3, 4]", "cannot assign to const 'a'"},
+		{"a dict pattern", "const p = 1; {p} = {p: 2}", "cannot assign to const 'p'"},
+		{"a block's =", "const x = 1; if true { x = 2 }", "cannot assign to const 'x'"},
+		{"a later function", "const rate = 1; fn set() { rate = 2 }", "cannot assign to const 'rate' (declared at 1:7)"},
+		{"an earlier function", "fn set() { rate = 2 }; const rate = 1; set()", "cannot assign to const 'rate' (declared at 1:30)"},
+		{"an earlier function's block", "fn g() { if true { y = 1 } }; const y = 2", "cannot assign to const 'y'"},
+		{"an earlier closure", "f = { k = 2 }; const k = 1", "cannot assign to const 'k'"},
+		{"an earlier nested fn", "fn g() { fn h() { 1 } }; const h = 2", "cannot assign to const 'h'"},
+		{"a later fn declaration", "const f = 1; if true { fn f() { 2 } }", "cannot assign to const 'f'"},
+		{"a later record", "const R = 1; if true { record R(a) }", "cannot assign to const 'R'"},
+		{"an include", "const json = 1; include json", "cannot assign to const 'json'"},
+		{"a second const", "const x = 1; const x = 2", "'x' is already bound in this scope"},
+		{"a name already bound", "x = 1; const x = 2", "'x' is already bound in this scope; a const must be the first binding of its name here"},
+		{"a hoisted fn", "fn f() { 1 }; const f = 2", "'f' is already bound in this scope"},
+		{":= is not the spelling", "const x := 1", "a const is bound with '=', not ':='"},
+		{"a host global", "const $x = 1", "a const binds names only"},
+		{"an index in a list", "xs = [0]; const a, xs[0] = [1, 2]", "a const binds names only"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := evErr(t, evInterp(), tt.src, nil)
+			if !strings.Contains(e.Error(), tt.want) {
+				t.Errorf("%s: %v, want it to say %q", tt.src, e, tt.want)
+			}
+		})
+	}
+}
+
+// TestConstExport pins `export const`: every name the const binds is exported, and
+// running the file directly binds them as an ordinary const does.
+func TestConstExport(t *testing.T) {
+	if got := evStr(t, evInterp(), "export const rate = 0.2; export const a, b = [1, 2]; [rate, a, b]"); got != "[0.2,1,2]" {
+		t.Errorf("got %s", got)
+	}
+	e := evErr(t, evInterp(), "export const rate = 0.2; rate = 1", nil)
+	if !strings.Contains(e.Error(), "cannot assign to const 'rate'") {
+		t.Errorf("got %v", e)
+	}
+}
+
+// TestEnvConstGuard pins the run-time half: the binding carries the flag, so a write the
+// compile pass could not see is still refused.
+func TestEnvConstGuard(t *testing.T) {
+	outer := newEnv(nil, 1)
+	outer.Define("rate", Nil())
+	outer.MarkConst("rate")
+	inner := newEnv(outer, 1)
+	if !inner.IsConst("rate") {
+		t.Fatal("IsConst through a child scope = false, want true")
+	}
+	inner.Define("rate", Nil())
+	if inner.IsConst("rate") {
+		t.Fatal("IsConst past a shadowing := = true, want false")
+	}
+	if outer.IsConst("other") {
+		t.Fatal("IsConst of an unbound name = true, want false")
+	}
+}

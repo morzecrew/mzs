@@ -1,0 +1,66 @@
+# 53 — const: a binding nothing may write again.
+#
+#   mzs examples/53_const.mzs
+#
+# `=` writes the nearest binding that already exists (§8.2). That is what lets a loop add
+# to a total, and it is also how a function that meant a local rewrites the file's
+# variable. A `const` binding closes that door: every write that would reach it is a
+# compile error, before or after its line, from a function body as much as from the file.
+#
+#   const rate = 0.2
+#   fn total(xs) { rate = 0.1; … }
+#   # syntax: cannot assign to const 'rate' (declared at 1:7); use ':=' for a new local
+
+fn show(label, v) { println("${label.ljust(42)}→ ${v.inspect}") }
+
+println("=== a price list with fixed rates ===")
+println("")
+
+const vat = 0.2
+const {bulk_at, bulk_off} = {bulk_at: 10, bulk_off: 0.05}
+
+fn price(unit, qty) {
+    # `:=` makes a local whatever the file binds; reads of the consts need nothing.
+    off := qty >= bulk_at ? bulk_off : 0
+    (unit * qty * (1 - off) * (1 + vat)).round(2)
+}
+
+show("price(100, 3)", price(100, 3))
+show("price(100, 12): the bulk discount", price(100, 12))
+show("vat after both calls", vat)
+
+println("")
+println("=== shadowing is the explicit spelling ===")
+println("")
+
+fn export_price(unit, qty) {
+    vat := 0.0  # this function's own vat
+    unit * qty * (1 + vat)
+}
+show("export_price(100, 3) with vat := 0.0", export_price(100, 3))
+show("the file's vat is still", vat)
+
+fn with_rate(vat) { vat * 100 }  # a parameter is a new binding too
+show("with_rate(0.1)", with_rate(0.1))
+
+println("")
+println("=== the binding is fixed, not the value ===")
+println("")
+
+const seen = []
+for sku in ["A1", "B2", "A1"] {
+    seen.push(sku) if !(sku in seen)
+}
+show("const seen = []; seen.push(…)", seen)
+
+const head, *rest = ["first", "second", "third"]
+show("const head, *rest = […]", [head, rest])
+
+println("")
+println("=== a variable called const ===")
+println("")
+
+# `const` is read positionally, so an older script that named a variable `const` runs.
+const = [0, 0]
+const[0] = 7
+show("const = [0, 0]; const[0] = 7", const)

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"mzs/internal/ast"
+	"mzs/internal/token"
 )
 
 // Modules (§12.8). There is no ambient namespace: `json`, `math`, `time`, `date` and
@@ -140,6 +141,9 @@ func (e ev) evalInclude(n *ast.IncludeDecl) (Value, error) {
 	}
 	if err != nil {
 		return Nil(), e.at(err, n.Kw)
+	}
+	if err := e.guardConst(n.Name, token.ASSIGN, n.NamePos); err != nil {
+		return Nil(), err
 	}
 	e.env.Set(n.Name, mod)
 	return mod, nil

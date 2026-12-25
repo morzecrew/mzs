@@ -204,11 +204,11 @@ Language Server Protocol on stdin and stdout.
 | What the editor asks | What it gets |
 |---|---|
 | diagnostics | the compiler's errors and warnings, on open, on change and on save |
-| hover | the signature and the meaning of the name under the cursor, with its [doc comment](#mzs-doc) when it has one |
+| hover | the signature and the meaning of the name under the cursor, with its [doc comment](#mzs-doc) when it has one; a `const` shows as `const name` |
 | go to definition | the `fn`, `record` or `include` that bound the name; the file itself for `include … from` |
 | completion | members after a `.` — after `lib.` the exports of `include lib from "./lib.mzs"`, with their doc comments — and names, modules and keywords elsewhere |
 | format document | the whole file through `mzs fmt` |
-| outline | what the file declares, in source order |
+| outline | what the file declares, in source order, a `const` marked as a constant |
 | quick fix | the fix-it a diagnostic names, applied: `'def' is not an mzs keyword; use 'fn'` offers "Replace with 'fn'", and `did you mean 'lower'?` offers "Replace with 'lower'" |
 | signature help | while a call is typed, its parameters with the one being typed marked, and the first line of the doc comment of a `fn` written in mzs |
 | find references | every place in the file that names the same binding as the name under the cursor, with its declarations when the editor asks for them; a `.name` that a method or field may answer instead is listed as a possible reference |
@@ -280,6 +280,10 @@ cannot follow everywhere:
   file may pass it by name.
 
 A `$name` is the host global, inside a string too, and is never renamed with a local.
+
+A rename or a quick fix comes as versioned edits when the editor supports them. An editor
+that does not gets plain changes, which carry no version, so it must apply them only to the
+text it sent the request about.
 
 The editor sends only what changed on each keystroke, so a long file is not re-sent whole.
 

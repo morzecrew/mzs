@@ -315,6 +315,40 @@ A function body sees the bindings that exist where the `fn` is written, not the 
 later: `fn f() { x }; x = 10; f()` fails to compile with `undefined variable 'x'`, while
 `x = 10; fn f() { x }; f()` is `10`.
 
+## `const`
+
+`=` reaching an outer binding is what makes `total += i` in a loop work, and it is also how
+a function rewrites a file's variable it meant to shadow. `const` names a binding that
+nothing may write again:
+
+```
+const rate = 0.2
+fn total(items) {
+  rate := items.len > 10 ? 0.1 : 0.2     # a new local: allowed
+  items.sum * (1 + rate)
+}
+total([10, 20])                          # 36.0
+rate = 0.1
+# -e:7:1: syntax: cannot assign to const 'rate' (declared at 1:7); use ':=' for a new local
+```
+
+* `const x = e` creates `x` in the current scope, as `:=` does.
+* Every `=`, compound operator, destructuring, `fn`, `record` or `include` that would
+  write the binding is refused at compile time, before or after the `const` line. A
+  function body counts even when it is written first, because it runs later:
+  `fn set() { rate = 2 }; const rate = 1` is refused at `rate = 2`.
+* `:=` in an inner scope, or a parameter of the same name, makes a new binding, so it is
+  allowed. A `:=` of the same name in the const's own scope is refused.
+* A const must be the first binding of its name in its scope: `x = 1; const x = 2` is a
+  compile error.
+* `const` is about the binding, not the value: `const xs = []; xs.push(1)` is fine.
+* It binds names only. `const a, b = pair` and `const {host, port} = config` make every
+  name constant; `const $x = 1` and `const d["k"] = 1` are syntax errors.
+
+`const` is not a keyword. It is read positionally, at the start of a statement followed by
+a name, a `{` pattern, or `$`, so a variable may still be called `const`, and `const [i] =
+[7]` still writes an index of it.
+
 ## Recursion and `MaxDepth`
 
 Recursion is bounded by `Options.MaxDepth`, 200 by default.

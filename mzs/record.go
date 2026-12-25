@@ -1,6 +1,9 @@
 package mzs
 
-import "mzs/internal/ast"
+import (
+	"mzs/internal/ast"
+	"mzs/internal/token"
+)
 
 // Records (SPEC §7.8). `record Money(amount, currency)` is not a tenth kind of value: it
 // is a **name for a shape** over the dict mzs already has, so `json`, `keys`, `dig`,
@@ -163,6 +166,9 @@ func (rs *runState) declareRecord(name string) {
 func (e ev) evalRecordDecl(n *ast.RecordDecl) (Value, error) {
 	v := e.makeRecord(n)
 	if n.Name != "" {
+		if err := e.guardConst(n.Name, token.ASSIGN, n.NamePos); err != nil {
+			return Nil(), err
+		}
 		e.env.Set(n.Name, v)
 	}
 	return v, nil

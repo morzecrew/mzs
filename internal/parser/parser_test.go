@@ -1559,7 +1559,7 @@ func TestParseErrors(t *testing.T) {
 		{"a record has no rest field", "record P(x, *rest)",
 			"a record has no rest field: 'rest' would collect the remaining positions rather than name one", 1, 14},
 		{"a record names each field once", "record Q(a, a)", "record Q names the field 'a' twice", 1, 13},
-		{"export takes a declaration or a name", "export 1", "'export' expects `fn`, `record`, an assignment or a name, found 1", 1, 8},
+		{"export takes a declaration or a name", "export 1", "'export' expects `fn`, `record`, `const`, an assignment or a name, found 1", 1, 8},
 		// RFC 0001: rest elements and spread.
 		{"one rest element per level", "a, *b, *c = xs", "a pattern takes one rest element", 1, 8},
 		{"one rest element in brackets", "[*a, *b] = xs", "a pattern takes one rest element", 1, 6},

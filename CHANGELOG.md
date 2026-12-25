@@ -28,6 +28,32 @@ everything since.
 
 Nothing yet.
 
+## 0.6.0 — 2026-12-25
+
+### Added
+
+- **`const`: a binding nothing may write again** (RFC 0004, part 1; audit L9). `const rate =
+  0.2` binds `rate` in the current scope, as `:=` does, and every write that would reach it
+  is a compile error: `=`, a compound operator, a destructuring, a `fn`, `record` or
+  `include` of the name, and a `:=` of it in the same scope. A function body written before
+  the `const` counts too, since it runs later: `fn set() { rate = 2 }; const rate = 1` is
+  refused at `rate = 2` with `cannot assign to const 'rate' (declared at 1:30); use ':=' for
+  a new local`. A `:=` in an inner scope or a parameter of the same name makes a new binding
+  and stays legal. `const a, *rest = xs` and `const {host, port} = config` make every name
+  they bind constant, and `export const limit = 10` exports them all. The binding carries
+  the flag at run time too, so a write the compile pass cannot see raises the same error.
+  `const` is about the binding, not the value: `const xs = []; xs.push(1)` is fine. SPEC
+  §8.17; [docs/language/functions.md](docs/language/functions.md#const);
+  `examples/53_const.mzs`.
+- `mzs fmt` writes `const`, and the editor shows `const name` on hover and as a constant in
+  the outline.
+
+`const` is not a keyword. It is read positionally, at the start of a statement, in shapes
+that were syntax errors before, so this is not a §21.4 break: `const = 3`, `const + 1` and
+`const [i] = [7]` keep their meaning. The rest of RFC 0004 is still to come: a warning, and
+later an error, for assigning to a name a `fn` or `record` declared, and a warning for `=`
+that writes an enclosing function's or the file's binding without reading it first.
+
 ## 0.5.1 — 2026-12-25
 
 ### Fixed

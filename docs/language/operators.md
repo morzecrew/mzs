@@ -197,7 +197,8 @@ z = [1,2]; z[0] += 10; z   # [11,2]
 ```
 
 The full list: `= := += -= *= /= %= **= ||= &&= ??=`. Commas on the left destructure —
-[./destructuring.md](./destructuring.md).
+[./destructuring.md](./destructuring.md). None of them may write a binding made with
+`const` ([./functions.md](./functions.md#const)).
 
 ## Ternary
 

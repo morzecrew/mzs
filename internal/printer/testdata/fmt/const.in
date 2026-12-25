@@ -1,0 +1,6 @@
+const   x=1
+export const rate  =  0.2
+const a,b = [1,2] # pair
+const {p,  q}= {p: 1, q: 2}
+const h, *t = [1, 2]
+const = 3

@@ -1,6 +1,6 @@
 # RFC 0004 — `const`: a binding that cannot be reassigned
 
-**Status:** Draft · **Area:** language · **Depends on:** — · **Audit:** L9
+**Status:** Draft (partially landed) · **Area:** language · **Depends on:** — · **Audit:** L9
 
 ## Summary
 
@@ -96,6 +96,25 @@ gentle step. So the warnings land with the warning codes of RFC 0019, and for on
 `StrictWarnings` does not promote these two codes; the release after promotes them like
 any other. Both steps are named in `CHANGELOG.md`.
 
+## What has landed
+
+**Part 1 (#46, 0.6.0)** is the `const` statement as designed above: the grammar, the compile
+check over every write before or after the line, the run-time guard, `export const`, `mzs fmt`
+and the editor's hover and outline. Two choices the design left open were settled on the
+conservative side:
+
+* A const must be the **first** binding of its name in its scope. `x = 1; const x = 2` is a
+  compile error rather than a const that something earlier already writes.
+* A `:=` of the name in the **same** scope as the const is refused too, since it would
+  replace the binding the const made. An inner scope's `:=` stays legal.
+
+`ConstTarget` also takes `*IDENT`, so `const head, *rest = xs` works: a rest element binds a
+name like any other leaf.
+
+**Still to come (part 2):** the warning, then the error, for assigning to a name a `fn` or
+`record` declared, and the companion warning for `=` that writes outward without reading,
+both with warning codes that `StrictWarnings` leaves alone for one MINOR.
+
 ## Alternatives
 
 * **`let`/`var` everywhere** — make declaration explicit. Destroys G1: a one-liner would
@@ -110,6 +129,9 @@ any other. Both steps are named in `CHANGELOG.md`.
 * Should `export name = …` be const **by default**? Almost certainly what authors mean, but
   it is a break with no staging path other than a warning cycle.
 * Loop variables (`for x in xs`) — const within the body? Other languages go both ways.
+
+Part 1 takes the conservative answer to both: `export name = …` stays an ordinary binding,
+and a loop variable is not const. Either can still become a staged change later.
 
 ## Implementation
 

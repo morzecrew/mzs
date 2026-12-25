@@ -83,6 +83,8 @@ func (p *printer) stmt(s ast.Stmt, ind int) {
 		p.include(x)
 	case *ast.ExportDecl:
 		p.export(x, ind)
+	case *ast.ConstDecl:
+		p.constDecl(x, ind)
 	case *ast.RecordDecl:
 		p.w("record " + x.Name + "(" + p.params(x.Fields) + ")")
 	case ast.Expr:
@@ -125,6 +127,24 @@ func (p *printer) export(x *ast.ExportDecl, ind int) {
 		return
 	}
 	p.stmt(x.Decl, ind)
+}
+
+// constDecl writes `const …` (RFC 0004). The binding inside is held as a `:=`, which is
+// what it means, and is written with the `=` the source spells it with.
+func (p *printer) constDecl(x *ast.ConstDecl, ind int) {
+	p.w("const ")
+	switch n := x.X.(type) {
+	case *ast.AssignExpr:
+		a := *n
+		a.Op = token.ASSIGN
+		p.writeExpr(&a, ind)
+	case *ast.DestructureAssign:
+		d := *n
+		d.Op = token.ASSIGN
+		p.writeExpr(&d, ind)
+	default:
+		p.writeExpr(x.X, ind)
+	}
 }
 
 func (p *printer) fnDecl(x *ast.FnDecl, ind int) {
