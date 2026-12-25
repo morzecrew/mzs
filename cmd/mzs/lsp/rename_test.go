@@ -160,6 +160,12 @@ func TestReferencesListWhatADeclarationThatMayNotRunLeavesToTheOuterVariable(t *
 	if got, want := refsFor(t, own, "x", 0, true), []string{"0:0-1", "3:14-15", "4:10-11", "7:6-7"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("inside a block's own x's value: %v, want %v", got, want)
 	}
+	// A `:=` in an assignment's index binds before the outer value runs, so it stands
+	// between the outer value's conditional x and the file's x.
+	index := "x = 0\nxs = [0]\nif true {\n  xs[x := 0] = if true {\n    false && (x := 2)\n    print(x)\n  }\n}\nprint(x)\n"
+	if got, want := refsFor(t, index, "x", 0, true), []string{"0:0-1", "8:6-7"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("past a := in an assignment's index: %v, want %v", got, want)
+	}
 	// Declared first where it might not run, the block's x surely exists once a later
 	// `:=` of it in the block has run, and stands between from there.
 	later := "x = 0\nif true {\n  false && (x := 1)\n  x := 2\n  if true {\n    false && (x := 3)\n    print(x)\n  }\n}\nprint(x)\n"

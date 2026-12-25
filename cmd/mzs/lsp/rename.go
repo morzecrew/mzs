@@ -697,8 +697,8 @@ func (n *names) mayReach(b *resolve.Binding) []*resolve.Binding {
 type assignSpan struct{ start, target, end int }
 
 // activeAt is the offset from which a binding declared at pos exists: past the value of
-// the assignment whose target declares it, which runs before the name is bound, or else
-// the name itself.
+// the innermost assignment whose target declares it, which runs before the name is
+// bound, or else the name itself.
 func (n *names) activeAt(pos token.Pos) int {
 	if n.assigns == nil {
 		n.assigns = []assignSpan{}
@@ -712,13 +712,18 @@ func (n *names) activeAt(pos token.Pos) int {
 			return true
 		})
 	}
-	at := pos.Offset
-	for _, a := range n.assigns {
-		if a.start <= pos.Offset && pos.Offset <= a.target && a.end > at {
-			at = a.end
+	// The innermost assignment whose target holds the name declares it: in
+	// `xs[x := 0] = v` the index's own `:=` binds x before the outer value runs.
+	inner := -1
+	for i, a := range n.assigns {
+		if a.start <= pos.Offset && pos.Offset <= a.target && (inner < 0 || a.start > n.assigns[inner].start) {
+			inner = i
 		}
 	}
-	return at
+	if inner >= 0 && n.assigns[inner].end > pos.Offset {
+		return n.assigns[inner].end
+	}
+	return pos.Offset
 }
 
 // shadowed reports whether a binding that surely exists stands between inner, which
