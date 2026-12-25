@@ -224,7 +224,10 @@ try fatal() else "caught"   => eval:1:5: raise: cannot continue: mzs: fatal
 
 `Compile` succeeds with warnings; `Options.StrictWarnings` turns the first one into a
 syntax error. In 0.7.0 it does not promote `assign-to-declaration` and `assign-outward`,
-the first step of a staged break (RFC 0004); 0.8.0 does. Each `Warning` has a `Code`, the stable name of its rule (CLI diagnostics
+the first step of a staged break (RFC 0004); 0.8.0 does. A module a `ModuleLoader` resolves
+during `Run` is compiled then, and its warnings are not handed back: to see what 0.8.0 will
+refuse in a module, compile that module's source with `Compile` (or `mzs --check` on its
+file) and read its `Warnings()`. Each `Warning` has a `Code`, the stable name of its rule (CLI diagnostics
 lists them), and `Options.AllowWarnings` drops the codes a host does not want before
 `StrictWarnings` sees them.
 

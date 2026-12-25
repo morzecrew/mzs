@@ -125,7 +125,9 @@ this one MINOR:
   a site to the outer binding, and each attempt left a case where source order or call
   order picked the wrong code. That write is decided like any other function-body write:
   a `const` it reaches is still an error and a `fn` or `record` it reaches is still
-  `assign-to-declaration`, and otherwise it is `assign-outward`. That is the conservative
+  `assign-to-declaration`, and otherwise it is `assign-outward` unless the function read
+  the name first. A closure inside a named function is part of it here too: a `fn` in the
+  closure that writes the function's own binding is that binding's declaration. That is the conservative
   choice: the warning sits on the declaration that reaches outward, and renaming it is the
   fix.
 * `assign-outward`: a plain `=` (or a destructuring `=`, or a nested named `fn` or

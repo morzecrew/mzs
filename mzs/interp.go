@@ -1226,6 +1226,16 @@ func (c *compiler) fnName(n *ast.FnDecl) {
 // function is not given the site: which binding the declaration writes depends on when
 // the body runs, so its write is an outward one instead (declWrite).
 func (c *compiler) noteDeclAt(name string, pos token.Pos, kind string) {
+	// A closure is part of the named function around it (assign-outward reads it the same
+	// way), so only that function's boundary stops the search; with no named function
+	// around, a closure's body runs when it is called and its own boundary stops it.
+	named := false
+	for s := c.scope; s != nil; s = s.parent {
+		if s.named {
+			named = true
+			break
+		}
+	}
 	for s := c.scope; s != nil; s = s.parent {
 		if s.names[name] && !s.marks[name] {
 			if _, ok := s.decls[name]; !ok {
@@ -1236,7 +1246,7 @@ func (c *compiler) noteDeclAt(name string, pos token.Pos, kind string) {
 			}
 			return
 		}
-		if s.fn {
+		if s.fn && (s.named || !named) {
 			return
 		}
 	}
