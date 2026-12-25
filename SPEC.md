@@ -268,6 +268,9 @@ is recognisable without spending the name. `record = 3` and `fn record(x)` both 
 `it` is **not** a keyword — it is an ordinary identifier that a closure implicitly binds when
 it declares no parameter list (§8.9).
 
+`class`, `module`, `yield` and `defer` are not keywords and are not reserved (§20): each is
+an ordinary identifier.
+
 A keyword is accepted as a method name after `.` (`x.if`), but no such name exists in the
 standard library and UFCS will not find one, so this is only a parser convenience.
 
@@ -5435,8 +5438,14 @@ arithmetic or ordering operator — and it covers corpus rows 14, 15 and 29.
 ## 20. Reserved and out of scope for v0.1
 
 Reserved syntax — lexed or parsed as an error today so it can be added later without breaking
-anyone: `@ivar`, `@@cvar`, `class`, `module`, `yield`, `defer`,
-`<<`/`>>`, `|>`, `**kwargs` as a parameter, string mutation.
+anyone: `@ivar`, `@@cvar`, `<<`/`>>`, `|>`, `**kwargs` as a parameter, string mutation.
+
+`class`, `module`, `yield` and `defer` are **not** reserved. They are ordinary identifiers
+(§3.5): `class = 1; yield = 2; defer = 3; module = 4` binds four variables, and `defer { 1 }`
+calls a function named `defer` with a closure. Nothing promises any of them a future meaning.
+A feature that ever spends one must either be read positionally, the way `record`, `async` and
+`from` are, in a shape that no program written today can have, or bump the MINOR and name its
+break in the CHANGELOG (§21.4).
 
 `import`, `require` and `use` are not reserved for a future feature: mzs has the feature and
 spells it `include` (§12.8), so each of them is an ordinary identifier that the parser

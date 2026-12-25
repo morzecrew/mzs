@@ -28,6 +28,19 @@ everything since.
 
 Nothing yet.
 
+## 0.5.1 — 2026-12-25
+
+### Fixed
+
+- **SPEC §20 no longer calls `class`, `module`, `yield` and `defer` reserved** (audit B4).
+  They never were: `class = 1; yield = 2; defer = 3; module = 4` has always bound four
+  variables, and `defer { 1 }` has always called a function named `defer`. The SPEC now says
+  so, in §3.5 and §20, and so does the limitations page. Nothing changes for a program: what
+  ran keeps running. What changes is the promise. None of these words is held for a future
+  feature, and one that ever spends one is read positionally, as `record` and `async` are,
+  or names its break here (§21.4). RFC 0004's `const` and RFC 0005's `enum` were already
+  written that way.
+
 ## 0.5.0 — 2026-12-25
 
 ### Added
