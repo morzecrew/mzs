@@ -1594,8 +1594,14 @@ func (e ev) evalDestructure(n *ast.DestructureAssign) (Value, error) {
 // written. A target may write into the very value being taken apart — `xs[1], xs[0] =
 // xs`, `{a: d["b"], b: x} = d`, or a nested container read further right — and the right
 // side is read once, as it stood (§8.15). A shape that does not fit therefore writes
-// nothing at all, and neither does one with a name that reaches a const (RFC 0004): every
-// name is checked before the first write.
+// nothing at all.
+//
+// Neither does one with a name that reaches a const (RFC 0004): each name is checked
+// before the first write, up to the first index or field target whose expressions run
+// code. Targets are still written left to right — `a, xs[a] = …` indexes with the new
+// `a` — so that code runs between writes: it may bind a name (`xs[(r := 0)], r = …`) or,
+// by calling, let another task bind one. A name after it is checked only as it is
+// written, which is the check every name gets in write.
 func (e ev) destructureAny(pat ast.Expr, v Value, op token.Kind) error {
 	m := e.rs.rootMark()
 	defer e.rs.rootReset(m)
@@ -1603,10 +1609,20 @@ func (e ev) destructureAny(pat ast.Expr, v Value, op token.Kind) error {
 	if err := e.plan(pat, v, &out); err != nil {
 		return err
 	}
+preflight:
 	for _, b := range out {
-		if t, ok := b.target.(*ast.Ident); ok {
+		switch t := b.target.(type) {
+		case *ast.Ident:
 			if err := e.guardConst(t.Name, op, t.Start); err != nil {
 				return err
+			}
+		case *ast.IndexExpr:
+			if !inert(t.X) || !inert(t.Index) {
+				break preflight
+			}
+		case *ast.FieldExpr:
+			if !inert(t.X) {
+				break preflight
 			}
 		}
 	}
@@ -1706,7 +1722,10 @@ func (e ev) planDict(pat *ast.DictPattern, v Value, out *[]binding) error {
 func (e ev) write(b binding, op token.Kind) error {
 	switch t := b.target.(type) {
 	case *ast.Ident:
-		e.bindTarget(t, b.val, op) // destructureAny checked it against a const first
+		if err := e.guardConst(t.Name, op, t.Start); err != nil {
+			return err
+		}
+		e.bindTarget(t, b.val, op)
 	case *ast.GlobalVar:
 		e.rs.globals[globalName(t.Name)] = b.val
 	case *ast.IndexExpr:
@@ -1717,6 +1736,22 @@ func (e ev) write(b binding, op token.Kind) error {
 		return e.at(typeErrorf("cannot assign to %T", b.target), b.target.Pos())
 	}
 	return nil
+}
+
+// inert reports whether evaluating x runs no code: it only reads names, globals and
+// literals, so it can neither bind a name nor give another task a turn.
+func inert(x ast.Expr) bool {
+	switch x := x.(type) {
+	case *ast.Ident, *ast.GlobalVar, *ast.NilLit, *ast.BoolLit, *ast.IntLit, *ast.FloatLit:
+		return true
+	case *ast.StrLit:
+		return x.IsConst()
+	case *ast.IndexExpr:
+		return x.Index2 == nil && inert(x.X) && inert(x.Index)
+	case *ast.FieldExpr:
+		return inert(x.X)
+	}
+	return false
 }
 
 // dictRest is what `**rest` binds: a new dict of the entries the pattern does not name,

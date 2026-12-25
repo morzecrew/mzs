@@ -184,6 +184,28 @@ func TestConstIncludeRefusedBeforeLoading(t *testing.T) {
 	}
 }
 
+// TestConstDestructureChecksAfterTargetCode pins the names the up-front const check
+// leaves to the write: those after an index target whose expressions run code. That
+// code may bind the name, or let another task bind a const, before the name is written.
+func TestConstDestructureChecksAfterTargetCode(t *testing.T) {
+	tests := []struct{ name, src, want string }{
+		{"an index binds the local the name then writes",
+			`const r = 1; xs = [0]; fn f() { xs[(r := 0)], r = [1, 2]; r }; [f(), r]`, `[2,1]`},
+		{"a const made while an index waits is still refused",
+			`xs = [0]; async fn outer() { fn inner() { xs[(sleep(0.3); 0)], r = [1, 2] }; inner(); r := 5 }; t = outer(); sleep(0.01); const r = 1; e = try t.await else (err) -> err["kind"]; [e, r]`,
+			`["syntax",1]`},
+		{"targets are still written left to right",
+			`xs = [0, 0]; a = 0; a, xs[a] = [1, 9]; xs`, `[0,9]`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := evStr(t, evInterp(), tt.src); got != tt.want {
+				t.Errorf("got %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
 // TestConstRefusedRecordLeavesNoType pins that a record declaration the run-time guard
 // refuses registers no type: `is` then calls the name unknown rather than answering false.
 func TestConstRefusedRecordLeavesNoType(t *testing.T) {
