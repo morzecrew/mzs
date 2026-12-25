@@ -351,8 +351,8 @@ rate = 0.1
   name constant; `const $x = 1` and `const d["k"] = 1` are syntax errors.
 
 `const` is not a keyword. It is read positionally, at the start of a statement, and only
-in a declaration's shape: a name then `=`, `,` or `:=`, a `{…}` pattern then `=`, or a
-`$name` then `=` (the last two of these are read only to report them). Anything else is
+in a declaration's shape: a name then `=` or `,`, or a `{…}` pattern then `=`. A name
+then `:=`, and a `$name` then `=`, are read too, only to report them. Anything else is
 a variable called `const`: `const { 1 }` calls it with a block, and `const [i] = [7]`
 writes an index of it. For the same reason a const takes no array pattern, even
 nested: bind positions with the comma form, `const head, *tail = xs`.
