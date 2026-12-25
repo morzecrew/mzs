@@ -1,6 +1,7 @@
 package mzs
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -121,5 +122,19 @@ func TestConstRunTimeGuard(t *testing.T) {
 				t.Errorf("%s: %v, want the const error", tt.src, e)
 			}
 		})
+	}
+}
+
+// TestConstIncludeRefusedBeforeLoading pins that a path include refused by the run-time
+// guard does not load the module first: the const error wins over the load error a
+// missing file would give, and no module body runs.
+func TestConstIncludeRefusedBeforeLoading(t *testing.T) {
+	in, src := importInterp(false, map[string]string{})
+	_, err := in.Eval(context.Background(), `fn outer() { fn inner() { include lib from "missing" }; inner(); lib := 5 }; const lib = 1; outer()`, nil)
+	if err == nil || !strings.Contains(err.Error(), "cannot assign to const 'lib'") {
+		t.Fatalf("err = %v, want the const error before any load", err)
+	}
+	if len(src.asked) != 0 {
+		t.Errorf("loader asked for %v, want nothing", src.asked)
 	}
 }
