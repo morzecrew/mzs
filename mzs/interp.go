@@ -224,6 +224,9 @@ type pendingWrite struct {
 	outFn   *cscope
 	read    bool
 	outside bool
+	// decl is set for a named `fn` or a `record` writing a binding across a function
+	// boundary: the binding it settles on records the site, for later writes there.
+	decl *declSite
 }
 
 type compiler struct {
@@ -721,6 +724,14 @@ func (c *compiler) settlePending() {
 			if _, decl := s.decls[w.name]; w.outside && !w.read && !decl {
 				c.warnOutward(w.name, w.pos)
 			}
+			if w.decl != nil {
+				if s.decls == nil {
+					s.decls = map[string]declSite{}
+				}
+				if _, ok := s.decls[w.name]; !ok {
+					s.decls[w.name] = *w.decl
+				}
+			}
 			continue
 		}
 		w.outside = w.outside || s == w.outFn
@@ -792,7 +803,11 @@ func (c *compiler) markUsed(name string) {
 	for s := c.scope; s != nil; s = s.parent {
 		if s.names[name] {
 			s.used[name] = true
-			return
+			// An include mark binds nothing: the read is of the binding further out, so
+			// the named function it passes still reads it.
+			if !s.marks[name] {
+				return
+			}
 		}
 		if s.named && !credited {
 			// The read is the nearest named function's: an enclosing named function
@@ -1210,7 +1225,8 @@ func (c *compiler) fnName(n *ast.FnDecl) {
 
 // noteDeclAt records a named `fn` or a `record` that writes a binding already there,
 // on the binding it writes, keeping a site recorded first. Across a function boundary
-// the binding a declaration writes depends on when the body runs, so none is recorded.
+// the binding a declaration writes depends on when the body runs, so its pending write
+// carries the site and the scope it settles in records it (settlePending).
 func (c *compiler) noteDeclAt(name string, pos token.Pos, kind string) {
 	for s := c.scope; s != nil; s = s.parent {
 		if s.names[name] && !s.marks[name] {
@@ -1223,7 +1239,12 @@ func (c *compiler) noteDeclAt(name string, pos token.Pos, kind string) {
 			return
 		}
 		if s.fn {
-			return
+			break
+		}
+	}
+	if n := len(c.scope.pending); n > 0 {
+		if w := c.scope.pending[n-1]; w.name == name && w.pos == pos {
+			w.decl = &declSite{pos: pos, kind: kind}
 		}
 	}
 }
