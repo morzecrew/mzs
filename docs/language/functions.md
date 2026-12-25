@@ -339,8 +339,9 @@ rate = 0.1
   `fn set() { rate = 2 }; const rate = 1` is refused at `rate = 2`. The one write the
   compiler lets through is from a body that a `:=` in between would shield, called
   before that `:=` has run; it is refused when it runs. A destructuring refused that
-  way writes none of its targets, unless an index target before the name runs code
-  (`xs[f()], r = pair`): targets are written left to right, so that one is written first.
+  way writes none of its targets, unless an index or field target before the name runs
+  code (`xs[f()], r = pair` or `f().x, r = pair`): targets are written left to right, so
+  that one is written first.
 * `:=` in an inner scope, or a parameter of the same name, makes a new binding, so it is
   allowed. A `:=` of the same name in the const's own scope is refused.
 * A const must be the first binding of its name in its scope: `x = 1; const x = 2` is a
@@ -349,9 +350,11 @@ rate = 0.1
 * It binds names only. `const a, b = pair` and `const {host, port} = config` make every
   name constant; `const $x = 1` and `const d["k"] = 1` are syntax errors.
 
-`const` is not a keyword. It is read positionally, at the start of a statement followed by
-a name, a `{` pattern, or `$`, so a variable may still be called `const`, and `const [i] =
-[7]` still writes an index of it. For the same reason a const takes no array pattern, even
+`const` is not a keyword. It is read positionally, at the start of a statement, and only
+in a declaration's shape: a name then `=`, `,` or `:=`, a `{…}` pattern then `=`, or a
+`$name` then `=` (the last two of these are read only to report them). Anything else is
+a variable called `const`: `const { 1 }` calls it with a block, and `const [i] = [7]`
+writes an index of it. For the same reason a const takes no array pattern, even
 nested: bind positions with the comma form, `const head, *tail = xs`.
 
 ## Recursion and `MaxDepth`

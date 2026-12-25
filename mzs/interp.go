@@ -144,7 +144,7 @@ type cscope struct {
 	mods map[string]bool
 	// marks holds the names an include rebinding an outer binding marked here without
 	// binding them: the include writes where the name lives (Env.Set), so the mark
-	// stands between nothing when a write is checked against a const (checkPending).
+	// stands between nothing when a write is checked against a const (settlePending).
 	marks map[string]bool
 	// builtin marks which of mods are built-in modules rather than script modules, so a
 	// member a host capability withholds can be named as such where it is used (§12.13).
@@ -169,19 +169,23 @@ type cscope struct {
 	fn bool
 	// consts maps each name a `const` bound in this scope to where (RFC 0004).
 	consts map[string]token.Pos
+	// pending holds the writes inside function bodies in this scope or one it encloses
+	// that no scope has settled yet (pendingWrite).
+	pending []*pendingWrite
 }
 
 // pendingWrite is a write inside a function body. The body runs when it is called, so
 // the binding the write reaches is the nearest one that exists then (§8.2): a `const`
 // declared later in an enclosing scope, or one that shadows what the write resolved to
-// at compile time, may receive it. checkPending decides once the const's scope is
-// complete (RFC 0004).
+// at compile time, may receive it. settlePending decides as each scope around it closes
+// (RFC 0004). deferred records that a function boundary lies between the write and the
+// scope now holding it.
 type pendingWrite struct {
-	name  string
-	pos   token.Pos
-	scope *cscope
-	own   bool
-	done  bool
+	name     string
+	pos      token.Pos
+	scope    *cscope
+	own      bool
+	deferred bool
 }
 
 type compiler struct {
@@ -245,8 +249,6 @@ type compiler struct {
 	// loopHeader is set while a `for` header's pattern is bound, so the names it binds
 	// are recorded as loop variables.
 	loopHeader bool
-	// pending is every write a function body makes to a name (pendingWrite).
-	pending []*pendingWrite
 	// watch is the innermost const being compiled (constWatch).
 	watch *constWatch
 }
@@ -558,7 +560,7 @@ func (c *compiler) nearest(name string) *resolve.Binding {
 }
 
 func (c *compiler) pop() {
-	c.checkPending()
+	c.settlePending()
 	c.maybe = c.scope.maybe
 	c.scope = c.scope.parent
 }
@@ -599,45 +601,40 @@ func (c *compiler) inFunc() bool {
 	return false
 }
 
-// notePending records a write inside a function body for checkPending. own is set when
+// notePending records a write inside a function body for settlePending. own is set when
 // the write itself declared the name in the current scope because nothing bound it yet:
 // that local is only made if the name is still unbound when the write runs, so it does
 // not stand between the write and an enclosing const.
 func (c *compiler) notePending(name string, pos token.Pos, own bool) {
 	if c.inFunc() {
-		c.pending = append(c.pending, &pendingWrite{name: name, pos: pos, scope: c.scope, own: own})
+		c.scope.pending = append(c.scope.pending, &pendingWrite{name: name, pos: pos, scope: c.scope, own: own})
 	}
 }
 
-// checkPending refuses, as the current scope closes, every pending write that a const of
-// this scope would receive at run time: one with a function boundary between it and the
-// const, and no scope in between that binds the name itself — a parameter, a `:=`, a
-// `const`, or an ordinary binding the write resolved to. Code before the const in this
-// scope with no boundary ran before the const existed, and is not refused.
-func (c *compiler) checkPending() {
-	if len(c.scope.consts) == 0 {
-		return
-	}
-	for _, w := range c.pending {
-		decl, ok := c.scope.consts[w.name]
-		if w.done || !ok {
+// settlePending decides, as the current scope closes, each pending write it holds. A
+// const of this scope refuses the write when a function boundary lies between them and
+// no scope in between binds the name itself — a parameter, a `:=`, a `const`, or an
+// ordinary binding the write resolved to; code before the const in this scope with no
+// boundary ran before the const existed, and is not refused. A write this scope binds
+// the name for is settled: nothing further out can receive it. The rest move to the
+// enclosing scope, so each write is looked at once per scope around it.
+func (c *compiler) settlePending() {
+	s := c.scope
+	var up []*pendingWrite
+	for _, w := range s.pending {
+		if decl, ok := s.consts[w.name]; ok && w.deferred {
+			c.constError(w.name, w.pos, decl)
 			continue
 		}
-		deferred, reaches := false, false
-		for s := w.scope; s != nil; s = s.parent {
-			if s == c.scope {
-				reaches = true
-				break
-			}
-			if s.names[w.name] && !s.marks[w.name] && (s != w.scope || !w.own) {
-				break
-			}
-			deferred = deferred || s.fn
+		if s.names[w.name] && !s.marks[w.name] && (s != w.scope || !w.own) {
+			continue
 		}
-		if reaches && deferred {
-			w.done = true
-			c.constError(w.name, w.pos, decl)
-		}
+		w.deferred = w.deferred || s.fn
+		up = append(up, w)
+	}
+	s.pending = nil
+	if s.parent != nil {
+		s.parent.pending = append(s.parent.pending, up...)
 	}
 }
 

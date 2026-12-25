@@ -191,9 +191,14 @@ func TestConstDestructureChecksAfterTargetCode(t *testing.T) {
 	tests := []struct{ name, src, want string }{
 		{"an index binds the local the name then writes",
 			`const r = 1; xs = [0]; fn f() { xs[(r := 0)], r = [1, 2]; r }; [f(), r]`, `[2,1]`},
+		// flags[0]: the index has started; flags[1]: the const exists. The index waits
+		// for the const, so the name is unbound when the destructuring starts.
 		{"a const made while an index waits is still refused",
-			`xs = [0]; async fn outer() { fn inner() { xs[(sleep(0.3); 0)], r = [1, 2] }; inner(); r := 5 }; t = outer(); sleep(0.01); const r = 1; e = try t.await else (err) -> err["kind"]; [e, r]`,
+			`xs = [0]; flags = [false, false]; async fn outer() { fn inner() { xs[(flags[0] = true; while !flags[1] { sleep(0.001) }; 0)], r = [1, 2] }; inner(); r := 5 }; t = outer(); while !flags[0] { sleep(0.001) }; const r = 1; flags[1] = true; e = try t.await else (err) -> err["kind"]; [e, r]`,
 			`["syntax",1]`},
+		{"an index of operators is checked up front, so nothing is written",
+			`xs = [0]; i = 0; fn outer() { fn inner() { xs[i + 0], r = [1, 2] }; e = try inner() else (err) -> err["kind"]; r := 5; [e, xs] }; const r = 1; outer()`,
+			`["syntax",[0]]`},
 		{"targets are still written left to right",
 			`xs = [0, 0]; a = 0; a, xs[a] = [1, 9]; xs`, `[0,9]`},
 	}

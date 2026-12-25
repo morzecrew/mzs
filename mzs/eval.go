@@ -1739,7 +1739,8 @@ func (e ev) write(b binding, op token.Kind) error {
 }
 
 // inert reports whether evaluating x runs no code: it only reads names, globals and
-// literals, so it can neither bind a name nor give another task a turn.
+// literals, and combines them with operators, so it can neither bind a name nor give
+// another task a turn.
 func inert(x ast.Expr) bool {
 	switch x := x.(type) {
 	case *ast.Ident, *ast.GlobalVar, *ast.NilLit, *ast.BoolLit, *ast.IntLit, *ast.FloatLit:
@@ -1750,6 +1751,10 @@ func inert(x ast.Expr) bool {
 		return x.Index2 == nil && inert(x.X) && inert(x.Index)
 	case *ast.FieldExpr:
 		return inert(x.X)
+	case *ast.BinaryExpr:
+		// Arithmetic, comparison and `~` call no user code. `in` dispatches `has`, and
+		// `%` on a string formats through the stdlib, so neither counts.
+		return x.Op != token.KW_IN && x.Op != token.PERCENT && inert(x.L) && inert(x.R)
 	}
 	return false
 }
