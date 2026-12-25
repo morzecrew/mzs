@@ -377,15 +377,15 @@ and `cmd/mzs/lsp`, with SPEC §15.3 and §17, `docs/cli/tools.md` and
 * **The compiler answers which binding a name reaches.** The compile pass already resolves
   every name scope by scope (§6.3, §8.2); with a recorder attached it writes each binding
   and each occurrence down. The server reaches it through `internal/resolve`, so the Go API
-  gains nothing, and a normal compile pays one nil check per binding. A second resolver in
+  gains nothing, and a normal compile pays one nil check per binding and per occurrence. A second resolver in
   the server would have been a copy of §8.2 that drifts.
 * **What the run time decides is added on top, conservatively.**
   - A name in a function body is looked up when the body runs (§8.2). Its `x = 1` is a
     local at compile time when nothing outside has an x yet, but writes a binding made
     after the function if the body runs once that binding exists; its `defined(x)` finds
     one then; its `len(xs)` calls one that holds a function. Each occurrence records its
-    scope. Unless it reaches a local of the function other than an assignment, a `fn` or a
-    `record` (a parameter, a `:=`, a loop, arm or rescue name, the implicit `it`), it is
+    scope. Unless it reaches a local of the function other than an assignment, a `fn`, a
+    `record` or an include (a parameter, a `:=`, a loop, arm or rescue name, the implicit `it`), it is
     joined, conservatively, to the later bindings of its name in the scopes enclosing the
     function. Until then, a builtin, a host function or, for `first(xs)`, a stdlib method
     row may answer such a name: if one does, the group is not renamed, and no group is

@@ -257,7 +257,10 @@ cannot follow everywhere:
 - a new variable declared where the declaration might not run, as `x` in a block's
   `false && (x := 1)`, and a name that would reach such a variable, or the variable
   around it, depending on whether it ran: until it runs, the uses after it reach the
-  outer variable. A declaration that writes a variable already in its scope creates
+  outer variable. Renaming another variable to the name such a declaration uses is
+  refused too, as renaming `y` to `x` in `y = 0` followed by a block's
+  `false && (x := 1)`, since until it runs the uses of `x` after it would reach the
+  renamed variable. A declaration that writes a variable already in its scope creates
   none and is not refused. The places are the right of `&&`, `||` and `??`, the value of
   `||=`, `&&=` and `??=`, a ternary's arm, a `try` clause that is not a block, a match
   arm's pattern or guard, the arguments of a `?.` call, and a parameter's default.

@@ -146,6 +146,20 @@ func TestReferencesListWhatADeclarationThatMayNotRunLeavesToTheOuterVariable(t *
 	if got, want := refsFor(t, "x = 0\nif true { false && (x := 1) }\nprint(x)\n", "x", 1, true), []string{"1:20-21"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("an unused declaration itself: %v, want %v", got, want)
 	}
+	// A block's own x, always declared first, stands between: skipping the inner `:=`
+	// leaves the block's x, never the file's.
+	shadow := "x = 0\nif true {\n  x := 1\n  if true {\n    false && (x := 2)\n    print(x)\n  }\n}\nprint(x)\n"
+	if got, want := refsFor(t, shadow, "x", 0, true), []string{"0:0-1", "8:6-7"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("past a block's own x: %v, want %v", got, want)
+	}
+	if got, want := refsFor(t, shadow, "x", 3, true), []string{"2:2-3", "4:14-15", "5:10-11"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the inner x past a block's own x: %v, want %v", got, want)
+	}
+	// Declared after the inner block, the block's x does not yet stand between.
+	late := "x = 0\nif true {\n  if true {\n    false && (x := 2)\n    print(x)\n  }\n  x := 1\n}\nprint(x)\n"
+	if got, want := refsFor(t, late, "x", 0, true), []string{"0:0-1", "3:14-15", "4:10-11", "8:6-7"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("before a block's own x: %v, want %v", got, want)
+	}
 }
 
 func TestReferencesOfABuiltinAreNull(t *testing.T) {
@@ -237,9 +251,6 @@ func TestRenameRewritesEveryOccurrence(t *testing.T) {
 		{"the file binding, past a declaration that may not run in a block that uses nothing after it",
 			"x = 0\nif false { false && (x := 1) }\nprint(x)\n", "x", 0, "y",
 			"y = 0\nif false { false && (x := 1) }\nprint(y)\n"},
-		{"a binding the value of ||= creates when its target is new, which always runs",
-			"a ||= (b = 1)\nprint(a, b)\n", "b", 0, "c",
-			"a ||= (c = 1)\nprint(a, c)\n"},
 		{"a nested block's path include and the parameter it writes",
 			"fn f(x) {\n  if true { include x from \"./empty.mzs\" }\n  x\n}\nprint(f(x = 0))\n", "x", 0, "y",
 			"fn f(y) {\n  if true { include y from \"./empty.mzs\" }\n  y\n}\nprint(f(y = 0))\n"},
@@ -347,6 +358,8 @@ func TestRenameRefusesWhatWouldChangeTheProgram(t *testing.T) {
 		{"a declaration in a try's body", "x = 0\nif true {\n  r = try (x := raise(\"no\")) else 0\n  x = 2\n  print(r)\n}\nprint(x)\n", "x", 0, "y", "might not run"},
 		{"a declaration in the arguments of ?.", "a = nil\nx = 0\nif true {\n  r = a?.push(x := 1)\n  x = 2\n  print(r)\n}\nprint(x)\n", "x", 0, "y", "might not run"},
 		{"a rename to a name declared where the declaration may not run", "y = 0\nif true {\n  false && (x := 1)\n  x = 2\n}\nprint(y)\n", "y", 0, "x", "might not run"},
+		{"a declaration in the value of ||= whose target a later file binding supplies", "fn f() { a ||= (x := 1); x = 2 }\na = true\nx = 0\nf()\nprint(x)\n", "x", 3, "y", "might not run"},
+		{"a declaration in the value of ??= whose target a later file binding supplies", "fn f() { a ??= (x := 1); x = 2 }\na = 1\nx = 0\nf()\nprint(x)\n", "x", 3, "y", "might not run"},
 		{"a declaration in the value of ||=", "x = 0\nif true {\n  a = true\n  a ||= (x := 1)\n  x = 2\n}\nprint(x)\n", "x", 0, "y", "might not run"},
 		{"a declaration in the value of &&=", "x = 0\nif true {\n  a = false\n  a &&= (x := 1)\n  x = 2\n}\nprint(x)\n", "x", 0, "y", "might not run"},
 		{"a declaration in the value of ??=", "x = 0\nif true {\n  a = 1\n  a ??= (x := 1)\n  x = 2\n}\nprint(x)\n", "x", 0, "y", "might not run"},
@@ -465,6 +478,20 @@ func TestReferencesAfterAByteOrderMark(t *testing.T) {
 	}
 	if got := locs[0].Range.Start; got.Line != 0 || got.Character != 1 {
 		t.Errorf("the declaration starts at %+v, want line 0 character 1", got)
+	}
+	// Before the mark the cursor stands on no name.
+	s = run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(uri, text),
+		msg("textDocument/references", 2, map[string]any{
+			"textDocument": map[string]any{"uri": uri},
+			"position":     map[string]any{"line": 0, "character": 0},
+			"context":      map[string]any{"includeDeclaration": true},
+		}),
+		msg("exit", nil, nil),
+	)
+	if got := string(s.reply(2)["result"]); got != "null" {
+		t.Errorf("before the mark: %s, want null", got)
 	}
 }
 

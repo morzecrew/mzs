@@ -373,12 +373,16 @@ func (n *names) namedArgs() {
 }
 
 // sourceCol is the compiler's column of a protocol position on its line: runes, counted
-// after the byte-order mark the compiler does not see (§3.1).
+// after the byte-order mark the compiler does not see (§3.1). A position before that
+// mark is column 0, which stands on no name.
 func (n *names) sourceCol(p position) int {
 	line := n.d.lineText(p.Line)
 	prefix := utf16Prefix(line, p.Character)
 	skipped := len(line) - len(n.d.sourceLine(p.Line))
-	if len(prefix) <= skipped {
+	if len(prefix) < skipped {
+		return 0
+	}
+	if len(prefix) == skipped {
 		return 1
 	}
 	return len([]rune(prefix[skipped:])) + 1
@@ -666,13 +670,29 @@ func (n *names) mayReach(b *resolve.Binding) []*resolve.Binding {
 			continue
 		}
 		for o := range group {
-			if m.Maybe && n.reachedPast(m) && inScope(m.Scope, o.Scope) || o.Maybe && n.reachedPast(o) && m.Scope != o.Scope && inScope(o.Scope, m.Scope) {
+			if m.Maybe && n.reachedPast(m) && inScope(m.Scope, o.Scope) && !n.shadowed(m, o) ||
+				o.Maybe && n.reachedPast(o) && m.Scope != o.Scope && inScope(o.Scope, m.Scope) && !n.shadowed(o, m) {
 				add(m)
 				break
 			}
 		}
 	}
 	return out
+}
+
+// shadowed reports whether a binding that always exists stands between inner, which
+// may not have been made, and outer, whose scope encloses inner's: one spelled the same,
+// declared before inner in a scope strictly between the two. Until inner's declaration
+// runs, its name then reaches that binding, never outer.
+func (n *names) shadowed(inner, outer *resolve.Binding) bool {
+	for _, k := range n.res.Bindings {
+		if k.Name == inner.Name && !k.Maybe && k.Pos.Offset < inner.Pos.Offset &&
+			k.Scope != inner.Scope && k.Scope != outer.Scope &&
+			inScope(inner.Scope, k.Scope) && inScope(k.Scope, outer.Scope) {
+			return true
+		}
+	}
+	return false
 }
 
 // declSites finds, once, where the tree declares a parameter or a record field, and

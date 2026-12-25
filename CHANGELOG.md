@@ -55,7 +55,8 @@ Nothing yet.
     reach its function already passes by name, or one an earlier parameter's default
     assigns before it is declared;
   - a new variable declared where the declaration might not run, as `x` in a block's
-    `false && (x := 1)`, or a name whose uses may reach it or the variable around it;
+    `false && (x := 1)`, a name whose uses may reach it or the variable around it, or a
+    variable renamed to the name such a declaration uses;
   - a `.name` that may be a method or field as well as the binding, which in a file that
     includes another script or exports names is every `.name` that is also a method and every `?.name`;
   - a parameter passed by name, or with `**`, in a call that may reach its function
