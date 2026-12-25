@@ -206,7 +206,7 @@
     "regex": {
       "comment": "§3.8. A '/' opens a regex only where a value cannot precede it; after an identifier, a literal or a closing bracket it is division.",
       "name": "string.regexp.mzs",
-      "begin": "(?<![A-Za-z0-9_\\p{L}\\)\\]\\}]\\s?)/(?![/*=\\s])",
+      "begin": "(?<![A-Za-z0-9_\\p{L}\\p{Nd}\\)\\]\\}]\\s?)/(?![/*=\\s])",
       "end": "/([imxsu]*)",
       "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.mzs" } },
       "endCaptures": {
