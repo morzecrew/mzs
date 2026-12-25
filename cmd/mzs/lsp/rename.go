@@ -193,6 +193,21 @@ func inScope(s, outer *resolve.Scope) bool {
 	return false
 }
 
+// runsIn reports whether code in scope s runs where it is written within outer: s is
+// outer, or a block nested in it with no function body between, whose code runs when
+// it is called.
+func runsIn(s, outer *resolve.Scope) bool {
+	for ; s != nil; s = s.Parent {
+		if s == outer {
+			return true
+		}
+		if s.Func {
+			return false
+		}
+	}
+	return false
+}
+
 // groupOf is the representative of use i's group, or nil when the group holds only free
 // occurrences: a name nothing in the file binds.
 func (n *names) groupOf(i int) *resolve.Binding {
@@ -466,8 +481,9 @@ func (n *names) occurrences(b *resolve.Binding) []occurrence {
 }
 
 // reachableOccurrences is the occurrences of g's group that may reach b's variable. When
-// g is a declaration that might not run inside b's scope, an occurrence in g's own scope
-// from where g surely exists (Sure) reaches g whatever ran before, so it is left out.
+// g is a declaration that might not run inside b's scope, an occurrence that runs in g's
+// scope (runsIn) from where g surely exists (Sure) reaches g whatever ran before, so it
+// is left out.
 func (n *names) reachableOccurrences(g, b *resolve.Binding) []occurrence {
 	all := n.occurrences(g)
 	if !g.Maybe || !g.Sure.IsValid() {
@@ -486,7 +502,7 @@ func (n *names) reachableOccurrences(g, b *resolve.Binding) []occurrence {
 	sure := n.activeAt(g.Sure)
 	drop := map[token.Pos]bool{}
 	for i, u := range n.uses {
-		if n.inGroup(i, g) && u.Scope == g.Scope && (u.Pos == g.Sure || n.activeAt(u.Pos) > sure) {
+		if n.inGroup(i, g) && runsIn(u.Scope, g.Scope) && (u.Pos == g.Sure || n.activeAt(u.Pos) > sure) {
 			drop[u.Pos] = true
 		}
 	}
@@ -680,8 +696,8 @@ func (n *names) maybeShadow(group map[*resolve.Binding]bool, name string) *resol
 
 // reachedPast reports whether an occurrence other than b's own declaration reaches b's
 // group while b may not exist: a declaration that never runs changes nothing if nothing
-// else uses the name, and an occurrence in b's scope from where b surely exists (Sure)
-// reaches b whatever ran before.
+// else uses the name, and an occurrence that runs in b's scope (runsIn) from where b
+// surely exists (Sure) reaches b whatever ran before.
 func (n *names) reachedPast(b *resolve.Binding) bool {
 	sure := -1
 	if b.Sure.IsValid() {
@@ -691,7 +707,7 @@ func (n *names) reachedPast(b *resolve.Binding) bool {
 		if u.Pos == b.Pos || u.Pos == b.Sure || !n.inGroup(i, b) {
 			continue
 		}
-		if sure >= 0 && u.Scope == b.Scope && n.activeAt(u.Pos) > sure {
+		if sure >= 0 && runsIn(u.Scope, b.Scope) && n.activeAt(u.Pos) > sure {
 			continue
 		}
 		return true

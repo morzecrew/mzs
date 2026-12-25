@@ -187,6 +187,11 @@ func TestReferencesListWhatADeclarationThatMayNotRunLeavesToTheOuterVariable(t *
 	if got, want := refsFor(t, incl, "x", 0, true), []string{"0:0-1", "7:6-7"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("an include in the value after an index's :=: %v, want %v", got, want)
 	}
+	// A nested block after the block's sure `x := 2` runs where it is written.
+	nested := "x = 0\nif true {\n  false && (x := 1)\n  print(x)\n  x := 2\n  if true {\n    print(x)\n  }\n}\nprint(x)\n"
+	if got, want := refsFor(t, nested, "x", 0, true), []string{"0:0-1", "2:12-13", "3:8-9", "9:6-7"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("a nested block after a block's sure x: %v, want %v", got, want)
+	}
 	// Once the block's own `x := 2` has run, its occurrences reach the block's x only.
 	after := "x = 0\nif true {\n  false && (x := 1)\n  print(x)\n  x := 2\n  print(x)\n}\nprint(x)\n"
 	if got, want := refsFor(t, after, "x", 0, true), []string{"0:0-1", "2:12-13", "3:8-9", "7:6-7"}; !reflect.DeepEqual(got, want) {
