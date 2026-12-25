@@ -123,9 +123,11 @@ this one MINOR:
   that function is not: which binding it writes, and which writes come after it, depend on
   when the body is called, which the compiler cannot see. Part 2 first tried carrying such
   a site to the outer binding, and each attempt left a case where source order or call
-  order picked the wrong code. That write is reported as `assign-outward` instead, the
-  conservative choice: the warning sits on the declaration that reaches outward, and
-  renaming it is the fix.
+  order picked the wrong code. That write is decided like any other function-body write:
+  a `const` it reaches is still an error and a `fn` or `record` it reaches is still
+  `assign-to-declaration`, and otherwise it is `assign-outward`. That is the conservative
+  choice: the warning sits on the declaration that reaches outward, and renaming it is the
+  fix.
 * `assign-outward`: a plain `=` (or a destructuring `=`, or a nested named `fn` or
   `record`) in a named `fn`'s body writing a binding outside that function, with no read of
   the name earlier in the body. A compound operator reads its target before its value
