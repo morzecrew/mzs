@@ -392,21 +392,24 @@ and `cmd/mzs/lsp`, with SPEC §15.3 and §17, `docs/cli/tools.md` and
     renamed to a name one would answer there. Host functions an embedding program
     registers are unknown to the server, so this cannot cover them.
   - A named argument names a parameter of its callee (§8.7), known only where the callee is
-    a `fn` or `record` the file declares and never writes again, and reached by name or by a
-    `.name` that surely calls it.
+    a `fn` or `record` the file declares once, joins to no other binding of its name, and
+    never writes again, and reached by name or by a `.name` that surely calls it.
 * **A rename is proved, not trusted.** The renamed text is compiled and every occurrence,
   in source order, must reach the binding it reached before, or the same builtin, with the
-  same kind of use, and names the run time joins must stay joined, one to one, with none
-  merged or parted. That one check covers capture by a shadow, by a builtin, by an `it`, by
-  a binding a function body reaches later, and a method call that would start trying the
-  new name (§8.7). Where one occurrence changes, the message names its line.
+  same kind of use (a `{name}` entry may become `{name: new}`, which reads the same), and
+  names the run time joins must stay joined, one to one, with none merged or parted. A
+  name of the group that a builtin answers until its binding exists, or that the new
+  name's builtin would answer, is refused before the check. That one check covers capture
+  by a shadow, by a builtin, by an `it`, by a binding a function body reaches later, and a
+  method call that would start trying the new name (§8.7). Where one occurrence changes, the message names its line.
 * **What cannot be followed is refused, never guessed.**
   - A record field is read through values (`m.amount`), and the server has no types.
   - A built-in module's name is not the program's to choose.
   - The implicit `it` has no spelling to change.
   - A `.name` that is a method or field as well as a binding in scope reaches one or the
-    other depending on the value, unless the binding is a `fn` nothing writes again, no
-    record of the file has the field, and the file neither includes a script nor exports.
+    other depending on the value, unless every binding joined under the name is a `fn`
+    and nothing writes it again, no record of the file has the field, and the file
+    neither includes a script nor exports.
   - A parameter passed with `**`, whose keys are values, or one whose function a call the
     server cannot tie may reach while passing that name (or while the file exports).
   - An exported name, and a parameter of an exported function, is used by files this one

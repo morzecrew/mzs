@@ -56,7 +56,8 @@ Nothing yet.
     assigns before it is declared;
   - a new variable declared where the declaration might not run, as `x` in a block's
     `false && (x := 1)`, a name whose uses may reach it or the variable around it, or a
-    variable renamed to the name such a declaration uses;
+    variable renamed to the name of such a declaration when a later use reaches that
+    declaration and the declaration is inside the renamed variable's scope;
   - a `.name` that may be a method or field as well as the binding, which in a file that
     includes another script or exports names is every `.name` that is also a method and every `?.name`;
   - a parameter passed by name, or with `**`, in a call that may reach its function

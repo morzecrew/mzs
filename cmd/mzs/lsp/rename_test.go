@@ -155,6 +155,11 @@ func TestReferencesListWhatADeclarationThatMayNotRunLeavesToTheOuterVariable(t *
 	if got, want := refsFor(t, shadow, "x", 3, true), []string{"2:2-3", "4:14-15", "5:10-11"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("the inner x past a block's own x: %v, want %v", got, want)
 	}
+	// Inside its own value the block's x does not exist yet, so the file's x is reached.
+	own := "x = 0\nif true {\n  x := if true {\n    false && (x := 2)\n    print(x)\n  }\n}\nprint(x)\n"
+	if got, want := refsFor(t, own, "x", 0, true), []string{"0:0-1", "3:14-15", "4:10-11", "7:6-7"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("inside a block's own x's value: %v, want %v", got, want)
+	}
 	// Declared after the inner block, the block's x does not yet stand between.
 	late := "x = 0\nif true {\n  if true {\n    false && (x := 2)\n    print(x)\n  }\n  x := 1\n}\nprint(x)\n"
 	if got, want := refsFor(t, late, "x", 0, true), []string{"0:0-1", "3:14-15", "4:10-11", "8:6-7"}; !reflect.DeepEqual(got, want) {

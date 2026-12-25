@@ -65,8 +65,11 @@ type names struct {
 	// paramAt and builtinAt are the positions of parameter and field names, and of
 	// `include name` of a built-in module (declSites).
 	paramAt, builtinAt map[token.Pos]bool
-	decls              map[*resolve.Binding]fnDecl
-	sure               map[*resolve.Binding]bool // surelyFunction, by group representative
+	// assigns are the spans of the file's assignments: a name its target declares
+	// exists only once its value has run.
+	assigns []assignSpan
+	decls   map[*resolve.Binding]fnDecl
+	sure    map[*resolve.Binding]bool // surelyFunction, by group representative
 }
 
 // fnDecl is the parameter list of a `fn` or `record` binding, when calls of its name reach
@@ -680,13 +683,41 @@ func (n *names) mayReach(b *resolve.Binding) []*resolve.Binding {
 	return out
 }
 
+// assignSpan is an assignment: its target runs from start to target, its value ends at end.
+type assignSpan struct{ start, target, end int }
+
+// activeAt is the offset from which binding b exists: past the value of the assignment
+// whose target declares it, which runs before the name is bound, or else its name.
+func (n *names) activeAt(b *resolve.Binding) int {
+	if n.assigns == nil {
+		n.assigns = []assignSpan{}
+		ast.Walk(n.tree, func(x ast.Node) bool {
+			switch a := x.(type) {
+			case *ast.AssignExpr:
+				n.assigns = append(n.assigns, assignSpan{a.Pos().Offset, a.Target.End().Offset, a.End().Offset})
+			case *ast.DestructureAssign:
+				n.assigns = append(n.assigns, assignSpan{a.Pos().Offset, a.Pattern.End().Offset, a.End().Offset})
+			}
+			return true
+		})
+	}
+	at := b.Pos.Offset
+	for _, a := range n.assigns {
+		if a.start <= b.Pos.Offset && b.Pos.Offset <= a.target && a.end > at {
+			at = a.end
+		}
+	}
+	return at
+}
+
 // shadowed reports whether a binding that always exists stands between inner, which
 // may not have been made, and outer, whose scope encloses inner's: one spelled the same,
-// declared before inner in a scope strictly between the two. Until inner's declaration
-// runs, its name then reaches that binding, never outer.
+// in a scope strictly between the two, that exists before inner is declared (its own
+// value, still running, does not count). Until inner's declaration runs, its name then
+// reaches that binding, never outer.
 func (n *names) shadowed(inner, outer *resolve.Binding) bool {
 	for _, k := range n.res.Bindings {
-		if k.Name == inner.Name && !k.Maybe && k.Pos.Offset < inner.Pos.Offset &&
+		if k.Name == inner.Name && !k.Maybe && n.activeAt(k) < inner.Pos.Offset &&
 			k.Scope != inner.Scope && k.Scope != outer.Scope &&
 			inScope(inner.Scope, k.Scope) && inScope(k.Scope, outer.Scope) {
 			return true
