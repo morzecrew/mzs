@@ -101,7 +101,7 @@ fn solve(m, b) {
     }
   }
 
-  x = (0..<n).map { (_) -> 0.0 }
+  x := (0..<n).map { (_) -> 0.0 }
   (n - 1).downto(0).each { (r) ->
     known = ((r + 1)..<n).sum { (c) -> aug[r][c] * x[c] }
     x[r] = (aug[r][n] - known) / aug[r][r]

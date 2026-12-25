@@ -49,6 +49,9 @@ Nothing yet.
 - `examples/33_destructuring.mzs`: the calculator's `step` popped into `a` and `b` with `=`,
   which rewrote the file's `a` and `b` from earlier in the example; it binds locals with
   `:=`. The new warning found it.
+- `examples/21_matrix_ops.mzs` and `examples/34_bits_and_bytes.mzs`: `solve` wrote its
+  result vector to `x`, and `ip_to_int`'s closure each byte to `b`, both names the file binds
+  further down, so a later call rewrote the file's `x` or `b`; both bind locals with `:=`.
 
 **Staged break (SPEC §21.4), step one.** Both warnings change nothing a program means, and
 for this MINOR `StrictWarnings` does not promote these two codes, so a strict host's

@@ -127,7 +127,12 @@ this one MINOR:
   name. A closure is how mzs spells a callback, and writing the enclosing function's
   variables is what it is for; the accident this warning is about is a named function
   reusing a name it meant as a local. A `for` header's names are loop variables and are not
-  reported either.
+  reported either. "Earlier" is source order: a read in a branch that did not run still
+  counts. Like the const check, the write is decided once every scope around it is known:
+  it is reported when the nearest binding outside the function receives it, including a
+  file name bound below the function, and not when the function itself binds the name
+  anywhere (a closure's `x = 1` before the function's own `x := 2` may run either way, and
+  is given the benefit of the doubt).
 
 **Still to come (part 3, in 0.8.0):** promote both codes under `StrictWarnings`, and make
 a write `assign-to-declaration` reports a compile error, as a write to a `const` is.

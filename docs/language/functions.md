@@ -319,7 +319,8 @@ Because `=` reaches outward, a named function that means a local but reuses a fi
 rewrites the file's variable. `mzs --check` warns when a named function's `=` writes a
 binding outside it that its body has not read first (`assign-outward`): use `:=` for the
 local. A counter (`n = n + 1`, `n += 1`) reads first and is not reported, and neither is a
-closure setting a variable of the function it is in.
+closure setting a variable of the function it is in. "First" is source order: a read in a
+branch that did not run still counts.
 
 ## `const`
 

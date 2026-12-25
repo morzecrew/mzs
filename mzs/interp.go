@@ -218,6 +218,12 @@ type pendingWrite struct {
 	scope    *cscope
 	own      bool
 	deferred bool
+	// outFn is the nearest named `fn` scope around a plain `=` write, for assign-outward;
+	// read is whether that body had read the name before the write, and outside that
+	// the write has moved past outFn unsettled (RFC 0004).
+	outFn   *cscope
+	read    bool
+	outside bool
 }
 
 type compiler struct {
@@ -227,6 +233,9 @@ type compiler struct {
 	// namedFn is set while a named `fn` is about to open its body, so funcScope can mark
 	// the scope (cscope.named).
 	namedFn bool
+	// outward is set while the target of a plain `=` is bound, so the write it records is
+	// a candidate for assign-outward (pendingWrite.outFn).
+	outward bool
 	// fnDepth counts the function bodies being compiled. A variable is a local only in
 	// one; at file scope a name is the program's, and a one-liner's `x = 1` is not dead.
 	fnDepth int
@@ -650,25 +659,12 @@ func (c *compiler) declWarn(name string, pos token.Pos, d declSite) {
 // warnOutward is assign-outward (RFC 0004): a plain `=` in a named function's body that
 // writes a binding outside that function which the body has not read first. A counter
 // (`n = n + 1`, `n += 1`) reads first and stays quiet; a closure inside the function is
-// part of its body, so one setting a flag of the function it is in is not reported. A
-// write the assign-to-declaration warning covers is left to it.
+// part of its body, so one setting a flag of the function it is in is not reported. The
+// write is decided where it settles (settlePending), once every scope it passes is known:
+// a binding the function itself makes later may receive it, an include mark does not, and
+// a write the assign-to-declaration warning covers is left to it.
 func (c *compiler) warnOutward(name string, pos token.Pos) {
-	var fn *cscope
-	for s := c.scope; s != nil; s = s.parent {
-		if s.names[name] {
-			if fn == nil || fn.reads[name] {
-				return
-			}
-			if _, ok := s.decls[name]; ok {
-				return
-			}
-			c.warnAt(pos, "assign-outward", "'=' assigns to '%s' declared outside this function; use ':=' for a local", name)
-			return
-		}
-		if s.named && fn == nil {
-			fn = s
-		}
-	}
+	c.warnAt(pos, "assign-outward", "'=' assigns to '%s' declared outside this function; use ':=' for a local", name)
 }
 
 // inFunc reports whether the code being compiled runs when a function is called rather
@@ -687,9 +683,19 @@ func (c *compiler) inFunc() bool {
 // that local is only made if the name is still unbound when the write runs, so it does
 // not stand between the write and an enclosing const.
 func (c *compiler) notePending(name string, pos token.Pos, own bool) {
-	if c.inFunc() {
-		c.scope.pending = append(c.scope.pending, &pendingWrite{name: name, pos: pos, scope: c.scope, own: own})
+	if !c.inFunc() {
+		return
 	}
+	w := &pendingWrite{name: name, pos: pos, scope: c.scope, own: own}
+	if c.outward {
+		for s := c.scope; s != nil; s = s.parent {
+			if s.named {
+				w.outFn, w.read = s, s.reads[name]
+				break
+			}
+		}
+	}
+	c.scope.pending = append(c.scope.pending, w)
 }
 
 // settlePending decides, as the current scope closes, each pending write it holds. A
@@ -712,8 +718,12 @@ func (c *compiler) settlePending() {
 			continue
 		}
 		if s.names[w.name] && !s.marks[w.name] && (s != w.scope || !w.own) {
+			if _, decl := s.decls[w.name]; w.outside && !w.read && !decl {
+				c.warnOutward(w.name, w.pos)
+			}
 			continue
 		}
+		w.outside = w.outside || s == w.outFn
 		w.deferred = w.deferred || s.fn
 		up = append(up, w)
 	}
@@ -1195,6 +1205,27 @@ func (c *compiler) fnName(n *ast.FnDecl) {
 	}
 	c.writeKnown(n.Name, n.NamePos)
 	c.useAt(n.Name, n.NamePos, resolve.Name, true)
+	c.noteDeclAt(n.Name, n.NamePos, "function")
+}
+
+// noteDeclAt records a named `fn` or a `record` that writes a binding already there,
+// on the binding it writes, keeping a site recorded first. Across a function boundary
+// the binding a declaration writes depends on when the body runs, so none is recorded.
+func (c *compiler) noteDeclAt(name string, pos token.Pos, kind string) {
+	for s := c.scope; s != nil; s = s.parent {
+		if s.names[name] && !s.marks[name] {
+			if _, ok := s.decls[name]; !ok {
+				if s.decls == nil {
+					s.decls = map[string]declSite{}
+				}
+				s.decls[name] = declSite{pos: pos, kind: kind}
+			}
+			return
+		}
+		if s.fn {
+			return
+		}
+	}
 }
 
 // block walks a body block in a scope of its own and records the frame it needs.
@@ -1268,6 +1299,7 @@ func (c *compiler) record(n *ast.RecordDecl) {
 	} else {
 		c.writeKnown(n.Name, n.NamePos)
 		c.useAt(n.Name, n.NamePos, resolve.Name, true)
+		c.noteDeclAt(n.Name, n.NamePos, "record")
 	}
 	c.declareRecord(n)
 	c.funcScope(n.Fields, nil, false, resolve.Field)
@@ -1697,6 +1729,8 @@ func (c *compiler) assign(n *ast.AssignExpr) {
 			c.bindAt(t.Name, t.Start, resolve.Declared, resolve.Name)
 			c.noteLocal(t)
 		case token.ASSIGN, token.OR_EQ, token.NIL_EQ:
+			c.outward = n.Op == token.ASSIGN
+			defer func() { c.outward = false }()
 			if !c.known(t.Name) {
 				c.declare(t.Name)
 				c.bindAt(t.Name, t.Start, resolve.Assigned, resolve.Name)
@@ -1705,9 +1739,6 @@ func (c *compiler) assign(n *ast.AssignExpr) {
 			} else {
 				c.writeKnown(t.Name, t.Start)
 				c.useAt(t.Name, t.Start, resolve.Name, true)
-				if n.Op == token.ASSIGN {
-					c.warnOutward(t.Name, t.Start)
-				}
 				if n.Op != token.ASSIGN {
 					// `||=` and `??=` read the binding to decide whether to write it.
 					c.markUsed(t.Name)
@@ -1809,6 +1840,8 @@ func (c *compiler) arrayTargets(pat *ast.ArrayPattern, op token.Kind) {
 // only where no enclosing scope already has it, exactly as a single `=` does (§8.2).
 func (c *compiler) target(t *ast.Ident, op token.Kind, use resolve.UseKind) {
 	t.Slot, t.Ref = -1, ast.RefLocal
+	c.outward = op == token.ASSIGN && !c.loopHeader
+	defer func() { c.outward = false }()
 	if op == token.DECLARE {
 		if d, ok := c.scope.consts[t.Name]; ok {
 			c.constError(t.Name, t.Start, d)
@@ -1837,9 +1870,6 @@ func (c *compiler) target(t *ast.Ident, op token.Kind, use resolve.UseKind) {
 	}
 	c.writeKnown(t.Name, t.Start)
 	c.useAt(t.Name, t.Start, use, true)
-	if op == token.ASSIGN && !c.loopHeader {
-		c.warnOutward(t.Name, t.Start)
-	}
 }
 
 // shortUse is how a dict pattern entry's binding is recorded: a `{name}` entry spells the
