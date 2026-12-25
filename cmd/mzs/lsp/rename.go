@@ -465,6 +465,40 @@ func (n *names) occurrences(b *resolve.Binding) []occurrence {
 	return out
 }
 
+// reachableOccurrences is the occurrences of g's group that may reach b's variable. When
+// g is a declaration that might not run inside b's scope, an occurrence in g's own scope
+// from where g surely exists (Sure) reaches g whatever ran before, so it is left out.
+func (n *names) reachableOccurrences(g, b *resolve.Binding) []occurrence {
+	all := n.occurrences(g)
+	if !g.Maybe || !g.Sure.IsValid() {
+		return all
+	}
+	inside := false
+	for o := range n.members(b) {
+		if g.Scope != o.Scope && inScope(g.Scope, o.Scope) {
+			inside = true
+			break
+		}
+	}
+	if !inside {
+		return all
+	}
+	sure := n.activeAt(g.Sure)
+	drop := map[token.Pos]bool{}
+	for i, u := range n.uses {
+		if n.inGroup(i, g) && u.Scope == g.Scope && (u.Pos == g.Sure || u.Pos.Offset > sure) {
+			drop[u.Pos] = true
+		}
+	}
+	out := all[:0]
+	for _, o := range all {
+		if !drop[o.pos] {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
 func (n *names) span(o occurrence) rng {
 	return rng{
 		Start: n.d.lspPosition(o.pos.Line, o.pos.Col),
@@ -486,8 +520,9 @@ func references(d *document, p position, withDecl bool) []location {
 	}
 	out := []location{}
 	var occ []occurrence
-	for _, g := range append([]*resolve.Binding{b}, n.mayReach(b)...) {
-		occ = append(occ, n.occurrences(g)...)
+	occ = n.occurrences(b)
+	for _, g := range n.mayReach(b) {
+		occ = append(occ, n.reachableOccurrences(g, b)...)
 	}
 	sort.Slice(occ, func(i, j int) bool { return posLess(occ[i].pos, occ[j].pos) })
 	for _, o := range occ {
