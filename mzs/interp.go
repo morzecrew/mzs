@@ -423,9 +423,11 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 				case j > i:
 					in = append(in, q.Default)
 				default:
+					// A `{ … }` closure or an anonymous or named `fn` (an FnDecl).
 					ast.Walk(q.Default, func(m ast.Node) bool {
-						if fl, ok := m.(*ast.FuncLit); ok {
-							in = append(in, fl)
+						switch m.(type) {
+						case *ast.FuncLit, *ast.FnDecl:
+							in = append(in, m)
 							return false
 						}
 						return true
