@@ -2159,21 +2159,42 @@ func (c *compiler) arrayBindings(pat *ast.ArrayPattern) {
 	}
 }
 
-// calleeBase is the name a computed callee starts from: d under `d["f"]`, `d.f()` or
-// `d()`. The call evaluates it before the arguments; a function literal has none.
-func calleeBase(e ast.Expr) *ast.Ident {
+// calleeReads visits the names a computed callee reads before the call's arguments
+// run: the one it starts from (d under `d["f"]`, `d.f()` or `d()`) and each bare name
+// along the way, an index or an argument (k in `d[k]`, `d.get(k)` or `mk(k)`). A
+// deeper operand (`d[k + 1]`) is not visited, which can only leave a warning standing;
+// a function literal reads nothing until it is called.
+func calleeReads(e ast.Expr, visit func(*ast.Ident)) {
+	operand := func(x ast.Expr) {
+		if id, ok := x.(*ast.Ident); ok {
+			visit(id)
+		}
+	}
+	operands := func(args []ast.Expr, named []ast.NamedArg) {
+		for _, a := range args {
+			operand(a)
+		}
+		for _, a := range named {
+			operand(a.Value)
+		}
+	}
 	for {
 		switch x := e.(type) {
 		case *ast.Ident:
-			return x
+			visit(x)
+			return
 		case *ast.IndexExpr:
+			operand(x.Index)
+			operand(x.Index2)
 			e = x.X
 		case *ast.MethodCall:
+			operands(x.Args, x.Named)
 			e = x.Recv
 		case *ast.CallExpr:
+			operands(x.Args, x.Named)
 			e = x.Fn
 		default:
-			return nil
+			return
 		}
 	}
 }
@@ -2203,14 +2224,18 @@ func (c *compiler) call(n *ast.CallExpr) ast.Expr {
 	// looks the binding up before any function of that name when it runs. Any other
 	// callee still compiles after the arguments: a function literal's body may read a
 	// name an argument binds (`{ (a) -> n + a }((n := 1))`), and runs after it. Only the
-	// read is credited early, for the name a computed callee starts from: `d["f"]((d =
-	// g))` reads d before the argument writes it.
+	// read is credited early, for the names a computed callee reads (calleeReads):
+	// `d[k]((d = g))` reads d and k before the argument writes either.
 	if isName {
 		if c.localCandidate(id.Name) {
 			c.markUsed(id.Name)
 		}
-	} else if b := calleeBase(n.Fn); b != nil && c.localCandidate(b.Name) {
-		c.markUsed(b.Name)
+	} else {
+		calleeReads(n.Fn, func(id *ast.Ident) {
+			if c.localCandidate(id.Name) {
+				c.markUsed(id.Name)
+			}
+		})
 	}
 	for i := range n.Args {
 		n.Args[i] = c.expr(n.Args[i])
