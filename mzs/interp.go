@@ -2120,6 +2120,15 @@ func (c *compiler) call(n *ast.CallExpr) ast.Expr {
 			}
 		}
 	}
+	// The callee stands before its arguments, so it is read first in source order, which
+	// is the order assign-outward counts (§17): `cb((cb = g))` reads cb before writing it.
+	if isName {
+		if c.known(id.Name) && !c.knownModule(id.Name) {
+			c.markUsed(id.Name)
+		}
+	} else {
+		n.Fn = c.expr(n.Fn)
+	}
 	for i := range n.Args {
 		n.Args[i] = c.expr(n.Args[i])
 	}
@@ -2127,7 +2136,6 @@ func (c *compiler) call(n *ast.CallExpr) ast.Expr {
 		n.Named[i].Value = c.expr(n.Named[i].Value)
 	}
 	if !isName {
-		n.Fn = c.expr(n.Fn)
 		return n
 	}
 	id.Slot = -1
