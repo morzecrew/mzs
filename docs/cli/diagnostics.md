@@ -204,7 +204,7 @@ is stable; the wording is not. The current set:
 | `empty-else` | `this 'else { }' discards every error and answers {}; write 'else nil' to discard on purpose` |
 | `empty-ensure` | `this 'ensure' block is empty and does nothing` |
 | `assign-to-declaration` | `'f' is a function declared at 1:4; assigning to it replaces it` — also for a `record`, a second declaration of the name, an `include` of it, and a `:=` of it in the same scope |
-| `assign-outward` | `'=' assigns to 'rate' declared outside this function; use ':=' for a local` — a named `fn` writing a binding outside it that its body has not read first. A nested `fn` or `record` that does so, and does not reach a `fn`'s or a `record`'s binding (that is `assign-to-declaration`), says `this function replaces 'rate' declared outside this function; rename it for a local` (`this record replaces …` for a record); "first" is source order, so a read in a branch that did not run still counts |
+| `assign-outward` | `'=' assigns to 'rate' declared outside this function; use ':=' for a local` — a named `fn` writing a binding outside it that its body has not read first. A nested `fn` or `record` that does so, and does not reach a `fn`'s or a `record`'s binding (that is `assign-to-declaration`), says `this function replaces 'rate' declared outside this function; rename it for a local` (`this record replaces …` for a record); "first" is source order, so a read in a branch that did not run still counts, and so does `xs.rate(…)`, which may call the binding (a record field of that name would answer instead, which the compiler cannot see) |
 
 A rule can be allowed where it is deliberate. `# mzs:allow` and the codes, after code on
 the same line or alone on the line above, silence those codes there:
