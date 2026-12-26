@@ -2200,8 +2200,10 @@ func (c *compiler) creditCallee(e ast.Expr) {
 			c.creditArgs(x.Args, x.Named)
 			return
 		case *ast.CallExpr:
-			if id, ok := x.Fn.(*ast.Ident); ok && id.Name == definedName && !c.known(id.Name) && len(x.Args) == 1 {
+			if id, ok := x.Fn.(*ast.Ident); ok && id.Name == definedName && !c.known(id.Name) && !c.rebound[id.Name] && len(x.Args) == 1 {
 				// The form call treats as a question about a name, not a read of it.
+				// A binding of defined anywhere in the unit can shadow it at run time
+				// (evalCallExpr looks the name up), so that case counts as a read.
 				switch x.Args[0].(type) {
 				case *ast.Ident, *ast.GlobalVar:
 					continue

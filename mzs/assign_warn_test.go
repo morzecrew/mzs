@@ -62,6 +62,7 @@ func TestAssignWarnings(t *testing.T) {
 		{"a write in a ternary index stops the callee's reads", "d = [{ (x) -> x }, { (x) -> x }]\nk = 0\nc = false\nfn g() {\n  d[c ? (k = 1) : 0]((k = 0))\n}\ng()", []string{"5:assign-outward", "5:assign-outward"}},
 		{"a group of statements in a callee stops its reads", "d = [{ (x) -> x }]\nk = 0\nfn g() {\n  d[(j := 0; k)]((k = 0))\n}\ng()", []string{"4:assign-outward"}},
 		{"a range in a callee is read before the arguments", "fn mk(r) { { (x) -> x } }\nk = 1\nfn g() {\n  mk(0..k)((k = 2))\n}\ng()", nil},
+		{"defined bound later in the unit reads its argument in a callee", "k = 0\nfn f(flag) {\n  if flag { defined(k)(1) }\n  k = 1\n}\ndefined = { (v) -> { (x) -> x } }\nf(true)", nil},
 		{"defined(k) in a callee does not read k", "k = 0\nfn f(flag) {\n  if flag { defined(k)(1) }\n  k = 1\n}\nf(false)", []string{"4:assign-outward"}},
 		{"a program's own defined does read its argument", "fn defined(v) { { (x) -> x } }\nk = 0\nfn f(flag) {\n  if flag { defined(k)(1) }\n  k = 1\n}\nf(false)", nil},
 		{"a literal callee is not a read of what its argument writes", "d = 1\nfn g() {\n  { (x) -> x }((d = 2))\n}\ng()", []string{"3:assign-outward"}},
