@@ -130,9 +130,9 @@ this one MINOR:
   outside the closure, not even its own function's: which binding it writes depends on when
   the closure runs, and a site recorded early can name a binding it never writes. A later
   write to that binding is then not reported; missing it is the safe side, because 0.8.0
-  makes the warning an error. That is the conservative
-  choice: the warning sits on the declaration that reaches outward, and renaming it is the
-  fix.
+  makes the warning an error. When such a declaration reaches its named function's own
+  binding, neither it nor that later write is reported. In every other case the warning
+  sits on the declaration that reaches outward, and renaming it is the fix.
 * `assign-outward`: a plain `=` (or a destructuring `=`, or a nested named `fn` or
   `record`) in a named `fn`'s body writing a binding outside that function, with no read of
   the name earlier in the body. A compound operator reads its target before its value
