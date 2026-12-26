@@ -426,9 +426,12 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 				add(m)
 				return false
 			case *ast.CallExpr:
-				now, ok := calledNow(t.Fn)
+				now, later, ok := calledNow(t.Fn)
 				if !ok {
 					return true
+				}
+				if later != nil {
+					add(later)
 				}
 				for _, a := range t.Args {
 					now = append(now, a)
@@ -619,6 +622,7 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 		// defaults ran before the body and stay outside.
 		if _, ok := reach[in]; !ok {
 			reach[in] = nil
+			// Once per scope: every later site in it adds the same spans.
 			if ps, ok := bodies[in]; ok {
 				for _, q := range ps {
 					if q.Default == nil {
@@ -629,8 +633,8 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 					})
 				}
 			}
+			c.definedScopes = append(c.definedScopes, reach[in]...)
 		}
-		c.definedScopes = append(c.definedScopes, reach[in]...)
 	}
 	// Only whether some extent holds an offset is asked, so their union is kept: sorted,
 	// disjoint, searched in log time however many bindings and calls a unit has.
@@ -651,32 +655,42 @@ type span struct{ from, to int }
 
 // calledNow reports whether a callee is an anonymous function literal, bare or as the
 // last statement of a group, and lists what calling it runs at once: the group's earlier
-// statements, then the literal's defaults and body. A record or a named `fn` has a name
-// that can call it again later, so neither counts.
-func calledNow(fn ast.Node) ([]ast.Node, bool) {
+// statements, then the literal's defaults and body. An async literal's body runs later,
+// as a task, and comes back as later. A record or a named `fn` has a name that can call
+// it again later, so neither counts.
+func calledNow(fn ast.Node) (now []ast.Node, later ast.Node, ok bool) {
 	var pre []ast.Node
 	for {
 		switch f := fn.(type) {
 		case *ast.FuncLit:
-			return append(pre, defaultsAndBody(f.Params, f.Body)...), true
+			return append(pre, defaultsAndBody(f.Params, f.Body)...), nil, true
 		case *ast.FnDecl:
 			// A named one can be called again later by its name, so it stays deferred.
 			if f.Name != "" {
-				return nil, false
+				return nil, nil, false
 			}
-			return append(pre, defaultsAndBody(f.Params, f.Body)...), true
+			// An async one binds its defaults now but runs its body as a task, once the
+			// caller lets go, so the body stays deferred.
+			if f.Async {
+				now = append(pre, defaultsAndBody(f.Params, nil)...)
+				if f.Body != nil {
+					later = f.Body
+				}
+				return now, later, true
+			}
+			return append(pre, defaultsAndBody(f.Params, f.Body)...), nil, true
 		case *ast.ExprStmt:
 			fn = f.X
 		case *ast.GroupExpr:
 			if len(f.Stmts) == 0 {
-				return nil, false
+				return nil, nil, false
 			}
 			for _, st := range f.Stmts[:len(f.Stmts)-1] {
 				pre = append(pre, st)
 			}
 			fn = f.Stmts[len(f.Stmts)-1]
 		default:
-			return nil, false
+			return nil, nil, false
 		}
 	}
 }
