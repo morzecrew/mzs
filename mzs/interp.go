@@ -2234,7 +2234,8 @@ func (c *compiler) creditArgs(args []ast.Expr, named []ast.NamedArg) bool {
 // first part that could. A nil operand (`d[k]` has no second index) is pure.
 func (c *compiler) creditPure(e ast.Expr) bool {
 	switch x := e.(type) {
-	case nil, *ast.NilLit, *ast.BoolLit, *ast.IntLit, *ast.FloatLit:
+	case nil, *ast.NilLit, *ast.BoolLit, *ast.IntLit, *ast.FloatLit, *ast.GlobalVar:
+		// A $var reads the globals table, never a name a function could write.
 		return true
 	case *ast.StrLit:
 		// An interpolated part is an expression like any other, in source order.

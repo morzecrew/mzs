@@ -63,6 +63,8 @@ func TestAssignWarnings(t *testing.T) {
 		{"a group of statements in a callee stops its reads", "d = [{ (x) -> x }]\nk = 0\nfn g() {\n  d[(j := 0; k)]((k = 0))\n}\ng()", []string{"4:assign-outward"}},
 		{"a range in a callee is read before the arguments", "fn mk(r) { { (x) -> x } }\nk = 1\nfn g() {\n  mk(0..k)((k = 2))\n}\ng()", nil},
 		{"defined bound later in the unit reads its argument in a callee", "k = 0\nfn f(flag) {\n  if flag { defined(k)(1) }\n  k = 1\n}\ndefined = { (v) -> { (x) -> x } }\nf(true)", nil},
+		{"a global variable in a callee's index does not stop its reads", "$off = 0\nd = [{ (x) -> x }]\nk = 0\nfn g() {\n  d[$off + k]((k = 0))\n}\ng()", nil},
+		{"a later binding of defined makes defined(k) an ordinary call that stops a callee", "d = [{ (x) -> x }]\nj = 0\nk = 0\nfn g() {\n  defined(j)[k]((k = 0))\n}\ndefined = { (v) -> d }\ng()", []string{"5:assign-outward"}},
 		{"defined(k) in a callee does not read k", "k = 0\nfn f(flag) {\n  if flag { defined(k)(1) }\n  k = 1\n}\nf(false)", []string{"4:assign-outward"}},
 		{"a program's own defined does read its argument", "fn defined(v) { { (x) -> x } }\nk = 0\nfn f(flag) {\n  if flag { defined(k)(1) }\n  k = 1\n}\nf(false)", nil},
 		{"a literal callee is not a read of what its argument writes", "d = 1\nfn g() {\n  { (x) -> x }((d = 2))\n}\ng()", []string{"3:assign-outward"}},
