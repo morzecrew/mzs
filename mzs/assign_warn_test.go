@@ -87,6 +87,7 @@ func TestAssignWarnings(t *testing.T) {
 		{"an earlier defined field shadows in a later default", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f() {\n  record R(defined = 1, g = defined(j).k()((k = 0)))\n  R().g\n}\nf()", []string{"4:assign-outward"}},
 		{"a later defined field shadows in an earlier default's fn", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f() {\n  record R(g = fn() { defined(j).k()((k = 0)) }, defined = fn(v) { true })\n  R().g()\n}\nf()", []string{"4:assign-outward"}},
 		{"a later defined parameter shadows in an earlier default's named fn", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(g = fn inner() { defined(j).k()((k = 0)) }, defined = fn(v) { true }) { g() }\nf()", []string{"3:assign-outward"}},
+		{"a later defined parameter shadows in a record an earlier default builds", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(C = (record R(x = defined(j).k()((k = 0))); R),\n     defined = fn(v) { true }) {\n  C().x\n}\nf()", []string{"3:assign-outward"}},
 		{"a later defined parameter is not bound in an earlier default", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(g = defined(j).k()((k = 0)), defined = 1) { g }\nf()", nil},
 		{"a defined parameter shadows in the body", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(defined = 1) { defined(j).k()((k = 0)) }\nf()", []string{"3:assign-outward"}},
 		{"a value pattern binds nothing", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f() {\n  match true {\n    defined(j) if defined(j).k()((k = 0)) -> 0\n  }\n}\nf()", nil},

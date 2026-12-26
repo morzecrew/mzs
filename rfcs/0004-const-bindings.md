@@ -178,7 +178,7 @@ unrelated function made `defined(j).k()((k = 0))` stop the walk at `defined(j)`,
 callee's read of `k` was missed and a false `assign-outward` reported — fatal under
 `StrictWarnings` now that the code is promoted. A binding of `defined` shadows the builtin
 only for calls inside the scope that holds it: a parameter or field reaches the defaults
-after it, the functions (`{ … }` or `fn`) its own and earlier defaults build, and the body (parameters bind
+after it, the functions (`{ … }`, `fn` or a record constructor) its own and earlier defaults build, and the body (parameters bind
 in order, §8.7); a loop's names its body; a rescue variable its fallback; the names a match
 arm's pattern binds (a value pattern binds none) its guard and body; an assignment's or
 declaration's name its innermost block, or the file.

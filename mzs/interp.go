@@ -413,6 +413,11 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 	// once every name is bound), and the body, nil for a record.
 	params := func(ps []ast.Param, body *ast.BlockStmt) {
 		for i, p := range ps {
+			if p.Name != definedName {
+				// Only defined's extents are kept, so another name costs one write.
+				c.rebound[p.Name] = true
+				continue
+			}
 			var in []ast.Node
 			if body != nil {
 				in = append(in, body)
@@ -423,10 +428,11 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 				case j > i:
 					in = append(in, q.Default)
 				default:
-					// A `{ … }` closure or an anonymous or named `fn` (an FnDecl).
+					// A `{ … }` closure, an anonymous or named `fn` (an FnDecl), or a
+					// record, whose constructor runs its field defaults when called.
 					ast.Walk(q.Default, func(m ast.Node) bool {
 						switch m.(type) {
-						case *ast.FuncLit, *ast.FnDecl:
+						case *ast.FuncLit, *ast.FnDecl, *ast.RecordDecl:
 							in = append(in, m)
 							return false
 						}
