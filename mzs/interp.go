@@ -372,6 +372,13 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 	c.rebound = map[string]bool{}
 	var blocks []span
 	var sites []int
+	// fns notes each function's body and parameters, for the deferred defaults a binding
+	// in that body reaches.
+	type fnScope struct {
+		body span
+		ps   []ast.Param
+	}
+	var fns []fnScope
 	// at notes a binding of name at off, scoped to the innermost block around it; within
 	// notes one scoped to the node it belongs to, as a parameter is to its function.
 	at := func(name string, off int) {
@@ -407,6 +414,37 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 			return true
 		})
 	}
+	// deferred calls add for each function a default builds that may run later: a
+	// `{ … }` closure, an anonymous or named `fn` (an FnDecl), or a record, whose
+	// constructor runs its field defaults when called. One called on the spot, as in
+	// `{ … }()`, runs now instead, so only what it builds in turn is looked for.
+	deferred := func(x ast.Node, add func(ast.Node)) {
+		var visit func(ast.Node) bool
+		visit = func(m ast.Node) bool {
+			switch t := m.(type) {
+			case *ast.FuncLit, *ast.FnDecl, *ast.RecordDecl:
+				add(m)
+				return false
+			case *ast.CallExpr:
+				now, ok := calledNow(t.Fn)
+				if !ok {
+					return true
+				}
+				for _, a := range t.Args {
+					now = append(now, a)
+				}
+				for _, a := range t.Named {
+					now = append(now, a.Value)
+				}
+				for _, n := range now {
+					ast.Walk(n, visit)
+				}
+				return false
+			}
+			return true
+		}
+		ast.Walk(x, visit)
+	}
 	// params notes a parameter list, or a record's fields. They are bound in order
 	// (§8.7), so a default sees only those before it: a name reaches the defaults after
 	// its own, any function a default up to and including its own builds (which runs
@@ -439,16 +477,7 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 				case j > i:
 					in = append(in, q.Default)
 				default:
-					// A `{ … }` closure, an anonymous or named `fn` (an FnDecl), or a
-					// record, whose constructor runs its field defaults when called.
-					ast.Walk(q.Default, func(m ast.Node) bool {
-						switch m.(type) {
-						case *ast.FuncLit, *ast.FnDecl, *ast.RecordDecl:
-							in = append(in, m)
-							return false
-						}
-						return true
-					})
+					deferred(q.Default, func(m ast.Node) { in = append(in, m) })
 				}
 			}
 			within(p.Name, in...)
@@ -507,10 +536,16 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 			// Its defaults run in the call's own scope, so what they bind lives in the
 			// function. The extent starts past the name, which binds outside.
 			blocks = append(blocks, span{d.Pos().Offset + 1, d.End().Offset})
+			if d.Body != nil {
+				fns = append(fns, fnScope{span{d.Body.Pos().Offset, d.Body.End().Offset}, d.Params})
+			}
 			at(d.Name, d.Pos().Offset)
 			params(d.Params, d.Body, false)
 		case *ast.FuncLit:
 			blocks = append(blocks, span{d.Pos().Offset + 1, d.End().Offset})
+			if d.Body != nil {
+				fns = append(fns, fnScope{span{d.Body.Pos().Offset, d.Body.End().Offset}, d.Params})
+			}
 			params(d.Params, d.Body, false)
 		case *ast.RecordDecl:
 			// The same for a constructor's field defaults.
@@ -557,6 +592,13 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 	slices.Sort(sites)
 	var open []span
 	bi := 0
+	bodies := make(map[span][]ast.Param, len(fns))
+	if len(sites) > 0 {
+		for _, f := range fns {
+			bodies[f.body] = f.ps
+		}
+	}
+	reach := map[span][]span{}
 	for _, off := range sites {
 		for ; bi < len(blocks) && blocks[bi].from <= off; bi++ {
 			for len(open) > 0 && open[len(open)-1].to < blocks[bi].from {
@@ -572,6 +614,23 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 			in = open[len(open)-1]
 		}
 		c.definedScopes = append(c.definedScopes, in)
+		// A binding in a function's body also reaches the functions its defaults built:
+		// they run in the same call scope, after the body has bound it. Its immediate
+		// defaults ran before the body and stay outside.
+		if _, ok := reach[in]; !ok {
+			reach[in] = nil
+			if ps, ok := bodies[in]; ok {
+				for _, q := range ps {
+					if q.Default == nil {
+						continue
+					}
+					deferred(q.Default, func(m ast.Node) {
+						reach[in] = append(reach[in], span{m.Pos().Offset, m.End().Offset})
+					})
+				}
+			}
+		}
+		c.definedScopes = append(c.definedScopes, reach[in]...)
 	}
 	// Only whether some extent holds an offset is asked, so their union is kept: sorted,
 	// disjoint, searched in log time however many bindings and calls a unit has.
@@ -589,6 +648,53 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 
 // span is an extent of the source as rune offsets, both ends included.
 type span struct{ from, to int }
+
+// calledNow reports whether a callee is an anonymous function literal, bare or as the
+// last statement of a group, and lists what calling it runs at once: the group's earlier
+// statements, then the literal's defaults and body. A record or a named `fn` has a name
+// that can call it again later, so neither counts.
+func calledNow(fn ast.Node) ([]ast.Node, bool) {
+	var pre []ast.Node
+	for {
+		switch f := fn.(type) {
+		case *ast.FuncLit:
+			return append(pre, defaultsAndBody(f.Params, f.Body)...), true
+		case *ast.FnDecl:
+			// A named one can be called again later by its name, so it stays deferred.
+			if f.Name != "" {
+				return nil, false
+			}
+			return append(pre, defaultsAndBody(f.Params, f.Body)...), true
+		case *ast.ExprStmt:
+			fn = f.X
+		case *ast.GroupExpr:
+			if len(f.Stmts) == 0 {
+				return nil, false
+			}
+			for _, st := range f.Stmts[:len(f.Stmts)-1] {
+				pre = append(pre, st)
+			}
+			fn = f.Stmts[len(f.Stmts)-1]
+		default:
+			return nil, false
+		}
+	}
+}
+
+// defaultsAndBody lists what runs when a function or constructor is called: each default,
+// then the body, if any.
+func defaultsAndBody(ps []ast.Param, body *ast.BlockStmt) []ast.Node {
+	var out []ast.Node
+	for _, p := range ps {
+		if p.Default != nil {
+			out = append(out, p.Default)
+		}
+	}
+	if body != nil {
+		out = append(out, body)
+	}
+	return out
+}
 
 // definedReaches reports whether a binding of `defined` may be visible at off: whether
 // off lies in a scope that binds the name somewhere (collectRebinds). A binding written

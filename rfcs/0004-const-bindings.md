@@ -178,10 +178,13 @@ unrelated function made `defined(j).k()((k = 0))` stop the walk at `defined(j)`,
 callee's read of `k` was missed and a false `assign-outward` reported — fatal under
 `StrictWarnings` now that the code is promoted. A binding of `defined` shadows the builtin
 only for calls inside the scope that holds it: a parameter or field reaches the defaults
-after it, the functions (`{ … }`, `fn` or a record constructor) its own and earlier defaults build, and the body (parameters bind
+after it, the functions (`{ … }`, `fn` or a record constructor) its own and earlier defaults build
+(not an anonymous one called on the spot, which runs at once), and the body (parameters bind
 in order, §8.7); a loop's names its body; a rescue variable its fallback; the names a match
 arm's pattern binds (a value pattern binds none) its guard and body; an assignment's or
-declaration's name its innermost block, or the file.
+declaration's name its innermost block, a default's its function, or the file. A binding in
+a function's body also reaches the functions its defaults built, which run in the same call
+scope.
 
 **Left for a later RFC:** a module that `include … from` loads during a run is compiled then,
 and its warnings are not handed back to the host or printed by the CLI; `mzs --check`

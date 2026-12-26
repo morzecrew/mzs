@@ -56,8 +56,10 @@ function's `defined(x)` is read by `assign-outward`. It made `fn f() { defined(j
 error. A binding of `defined` counts only for calls inside the scope that holds it: a
 loop variable only in the loop body, a rescue variable only in the fallback, a name a match
 arm's pattern binds (not a value pattern) only in its guard and body, and a parameter or
-record field in the defaults after it, the functions (`{ … }`, `fn` or a record constructor) its own and earlier defaults build,
-and the function body.
+record field in the defaults after it, the functions (`{ … }`, `fn` or a record constructor) its own and earlier defaults build
+(not an anonymous one called on the spot, which runs at once), and the function body. A binding
+made in a default lives in its function, and one made in the body also reaches the functions the
+defaults built.
 
 ## 0.7.1 — 2026-12-26
 
