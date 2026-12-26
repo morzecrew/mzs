@@ -360,9 +360,10 @@ rate = 0.1
 * It binds names only. `const a, b = pair` and `const {host, port} = config` make every
   name constant; `const $x = 1` and `const d["k"] = 1` are syntax errors.
 
-A name a named `fn` or a `record` declared is treated the same way, in two steps: writing
-it (`f = 2`, a second `fn f`, or `f := 2` in the same scope) is the `assign-to-declaration`
-warning in 0.7.0, and a compile error from 0.8.0.
+A name a named `fn` or a `record` declared is constant too: `f = 2`, `include f` or
+`f := 2` in the same scope is a compile error (from 0.8.0; 0.7.0 warned). A second `fn f`
+is not an assignment: it replaces the first, with the `assign-to-declaration` warning, so
+writing a function again at the REPL prompt still works.
 
 `const` is not a keyword. It is read positionally, at the start of a statement, and only
 in a declaration's shape: a name then `=` or `,`, or a `{…}` pattern then `=`. A name

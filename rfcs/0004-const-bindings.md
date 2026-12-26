@@ -1,6 +1,6 @@
 # RFC 0004 — `const`: a binding that cannot be reassigned
 
-**Status:** Draft (partially landed) · **Area:** language · **Depends on:** — · **Audit:** L9
+**Status:** Landed (#46, #47, #49) · **Area:** language · **Depends on:** — · **Audit:** L9
 
 ## Summary
 
@@ -155,8 +155,30 @@ this one MINOR:
   anywhere (a closure's `x = 1` before the function's own `x := 2` may run either way, and
   is given the benefit of the doubt).
 
-**Still to come (part 3, in 0.8.0):** promote both codes under `StrictWarnings`, and make
-a write `assign-to-declaration` reports a compile error, as a write to a `const` is.
+**Landed in part 3 (#49, 0.8.0):** `StrictWarnings` promotes both codes like any other, and
+an assignment the compile pass resolves to a declared name is a compile error worded as a
+const's: `cannot assign to function 'f' (declared at 1:4); a declared name is constant, so
+use ':=' in an inner scope or another name`. Two choices were left open here and settled on
+the conservative side:
+
+* **A second declaration stays legal.** `fn f() { 2 }` after `fn f() { 1 }` (or a second
+  `record P`) replaces the first with the `assign-to-declaration` warning rather than an
+  error. The REPL compiles a session's history as one program, so refusing it would make
+  "write the function again" — the edit loop at the prompt — a compile error. Every other
+  write (`=`, a compound operator, a destructuring, `include`, a same-scope `:=`) is
+  refused.
+* **No run-time flag.** A const's binding is guarded at run time as well; a declaration's is
+  not. The compile pass refuses every write it resolves, and a flag on the hoisted binding
+  would refuse the declaration statement's own second write (§8.2) or need a second kind of
+  flag to tell the two apart.
+
+Part 3 also narrows the shadowed-`defined` test of the assign-outward read walk, which
+the post-merge review of #47 found to be unit-wide. A parameter named `defined` in an
+unrelated function made `defined(j).k()((k = 0))` stop the walk at `defined(j)`, so the
+callee's read of `k` was missed and a false `assign-outward` reported — fatal under
+`StrictWarnings` now that the code is promoted. A binding of `defined` shadows the builtin
+only for calls inside the scope that holds it (a parameter's function, an assignment's or
+declaration's innermost block, or the file).
 
 **Left for a later RFC:** a module that `include … from` loads during a run is compiled then,
 and its warnings are not handed back to the host or printed by the CLI; `mzs --check`

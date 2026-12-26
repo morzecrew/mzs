@@ -68,21 +68,13 @@ func (in *Interp) Compile(name, src string) (p *Program, err error) {
 	warns = in.keepWarnings(name, src, warns)
 	if in.opts.StrictWarnings {
 		for _, w := range warns {
-			if !stagedWarnings[w.Code] {
-				return nil, (&Error{Kind: ErrKindSyntax, Msg: w.Msg, Fix: w.Fix}).At(name, w.Line, w.Col)
-			}
+			return nil, (&Error{Kind: ErrKindSyntax, Msg: w.Msg, Fix: w.Fix}).At(name, w.Line, w.Col)
 		}
 	}
 	p = newProgram(name, src, file, warns)
 	in.progs.Add(key, p)
 	return p, nil
 }
-
-// stagedWarnings are the warning codes StrictWarnings does not promote yet (§17). Each is
-// the first step of a staged break (§21.4, RFC 0004): a host running strict would
-// otherwise see programs stop compiling in the very release meant to be the gentle step.
-// The next MINOR, 0.8.0, is planned to promote them like any other code.
-var stagedWarnings = map[string]bool{"assign-to-declaration": true, "assign-outward": true}
 
 // compilePass is §6.3. One walk compiles every regex literal, resolves UFCS, resolves
 // every identifier, folds constants, rejects `==` against a regex literal and records
@@ -188,9 +180,8 @@ type cscope struct {
 	// that no scope has settled yet (pendingWrite).
 	pending []*pendingWrite
 	// decls maps each name a named `fn` or a `record` declared in this scope to where,
-	// for the assign-to-declaration warning (RFC 0004). A `:=` of the name here is itself
-	// reported and keeps the entry, as a const's is kept: a body that runs before it still
-	// writes the declaration, and from 0.8.0 that `:=` is refused.
+	// for declWarn (RFC 0004). A `:=` of the name here is itself refused and keeps the
+	// entry, as a const's is kept: a body that runs before it still writes the declaration.
 	decls map[string]declSite
 	// named marks the scope of a named `fn`'s body, which the assign-outward warning
 	// measures from; a closure inside it is part of that body (RFC 0004).
@@ -247,6 +238,9 @@ type compiler struct {
 	in    *Interp
 	file  string
 	scope *cscope
+	// declAt maps where a `fn` or `record` declaration names what it binds to its kind,
+	// so declWarn tells a write the declaration makes from an assignment.
+	declAt map[token.Pos]string
 	// namedFn is set while a named `fn` is about to open its body, so funcScope can mark
 	// the scope (cscope.named).
 	namedFn bool
@@ -299,6 +293,9 @@ type compiler struct {
 	// because a function body compiled before the rebinding may run after it and read
 	// a dict, or a script module, that has the member (§12.13).
 	rebound map[string]bool
+	// definedScopes is the extent of every scope that may bind `defined` (collectRebinds):
+	// only a call inside one of them can reach such a binding instead of the builtin.
+	definedScopes []span
 	// bound is every name the unit binds anywhere: an assignment, a `fn`, a parameter, a
 	// loop or `try` variable. It is what lets a method call compiled before the binding
 	// still try it at run time (§8.7), the way a prefix call reaches it by name.
@@ -367,46 +364,67 @@ func (c *compiler) collectBound(file *ast.Program) {
 // collectRebinds fills c.rebound. It over-approximates — a name that is only compared in
 // a match arm counts too — because the cost of a name it wrongly includes is a diagnostic
 // that arrives at run time instead of compile time, with the same text.
+//
+// It also records, in c.definedScopes, the extent of every scope that may hold a binding
+// of `defined`: such a binding shadows the builtin only for calls inside that scope.
 func (c *compiler) collectRebinds(file *ast.Program) {
 	c.rebound = map[string]bool{}
+	var blocks []span
+	var sites []int
+	// at notes a binding of name at off, scoped to the innermost block around it; within
+	// notes one scoped to the node it belongs to, as a parameter is to its function.
+	at := func(name string, off int) {
+		c.rebound[name] = true
+		if name == definedName {
+			sites = append(sites, off)
+		}
+	}
+	within := func(name string, n ast.Node) {
+		c.rebound[name] = true
+		if name == definedName {
+			c.definedScopes = append(c.definedScopes, span{n.Pos().Offset, n.End().Offset})
+		}
+	}
 	names := func(n ast.Node) {
 		if n == nil {
 			return
 		}
 		ast.Walk(n, func(m ast.Node) bool {
 			if id, ok := m.(*ast.Ident); ok {
-				c.rebound[id.Name] = true
+				at(id.Name, id.Pos().Offset)
 			}
 			return true
 		})
 	}
-	params := func(ps []ast.Param) {
+	params := func(ps []ast.Param, fn ast.Node) {
 		for _, p := range ps {
-			c.rebound[p.Name] = true
+			within(p.Name, fn)
 		}
 	}
 	ast.Walk(file, func(n ast.Node) bool {
 		switch d := n.(type) {
+		case *ast.BlockStmt:
+			blocks = append(blocks, span{d.Pos().Offset, d.End().Offset})
 		case *ast.AssignExpr:
 			if id, ok := d.Target.(*ast.Ident); ok {
-				c.rebound[id.Name] = true
+				at(id.Name, id.Pos().Offset)
 			}
 		case *ast.DestructureAssign:
 			names(d.Pattern)
 		case *ast.IncludeDecl:
 			if d.HasPath {
-				c.rebound[d.Name] = true
+				at(d.Name, d.Pos().Offset)
 			}
 		case *ast.FnDecl:
-			c.rebound[d.Name] = true
-			params(d.Params)
+			at(d.Name, d.Pos().Offset)
+			params(d.Params, d)
 		case *ast.FuncLit:
-			params(d.Params)
+			params(d.Params, d)
 		case *ast.RecordDecl:
-			c.rebound[d.Name] = true
+			at(d.Name, d.Pos().Offset)
 		case *ast.ForExpr:
-			c.rebound[d.KeyVar] = true
-			c.rebound[d.ValVar] = true
+			at(d.KeyVar, d.Pos().Offset)
+			at(d.ValVar, d.Pos().Offset)
 			if d.KeyPat != nil {
 				names(d.KeyPat)
 			}
@@ -414,7 +432,7 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 				names(d.ValPat)
 			}
 		case *ast.TryExpr:
-			c.rebound[d.Var] = true
+			at(d.Var, d.Pos().Offset)
 		case *ast.MatchExpr:
 			for _, arm := range d.Arms {
 				for _, p := range arm.Pats {
@@ -424,6 +442,33 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 		}
 		return true
 	})
+	// A binding made by `=`, `:=`, a declaration or a pattern lives in the innermost block
+	// around it, or in the file. Taking the block of the site, rather than of the scope the
+	// compile pass later settles on, can only make the extent larger.
+	for _, off := range sites {
+		in := span{0, math.MaxInt}
+		for _, b := range blocks {
+			if b.from <= off && off <= b.to && b.to-b.from < in.to-in.from {
+				in = b
+			}
+		}
+		c.definedScopes = append(c.definedScopes, in)
+	}
+}
+
+// span is an extent of the source as rune offsets, both ends included.
+type span struct{ from, to int }
+
+// definedReaches reports whether a binding of `defined` may be visible at off: whether
+// off lies in a scope that binds the name somewhere (collectRebinds). A binding written
+// later in such a scope counts, since a function body may run after it.
+func (c *compiler) definedReaches(off int) bool {
+	for _, s := range c.definedScopes {
+		if s.from <= off && off <= s.to {
+			return true
+		}
+	}
+	return false
 }
 
 // localCandidate reports whether a method call spelled name must try a binding of that
@@ -685,14 +730,33 @@ func (c *compiler) declWarnAt(name string, pos token.Pos, d declSite) {
 	c.declWarn(name, pos, d)
 }
 
-// declWarn is assign-to-declaration (RFC 0004): a write to a name a named `fn` or a
-// `record` bound. The declaration's own write, a hoisted one reaching its binding, is
-// not one. The warning is the first step of a staged break: the next MINOR refuses it.
+// declWarn reports a write to a name a named `fn` or a `record` bound (RFC 0004). The
+// declaration's own write, a hoisted one reaching its binding, is not one.
+//
+// A declared name is constant, so an assignment, a `:=` in its scope, a destructuring or
+// an `include` that writes it is a compile error, worded as a write to a `const` is. A
+// `fn` or `record` declaration that replaces it is only warned about
+// (assign-to-declaration): writing the definition again is how a REPL session and an
+// edit loop fix a function, and the REPL compiles its whole history each time.
 func (c *compiler) declWarn(name string, pos token.Pos, d declSite) {
 	if pos == d.pos {
 		return
 	}
-	c.warnAt(pos, "assign-to-declaration", "'%s' is a %s declared at %d:%d; assigning to it replaces it", name, d.kind, d.pos.Line, d.pos.Col)
+	if kind, ok := c.declAt[pos]; ok {
+		c.warnAt(pos, "assign-to-declaration", "'%s' is a %s declared at %d:%d; this %s replaces it", name, d.kind, d.pos.Line, d.pos.Col, kind)
+		return
+	}
+	c.syntaxErrorf(pos, "cannot assign to %s '%s' (declared at %d:%d); a declared name is constant, so use ':=' in an inner scope or another name", d.kind, name, d.pos.Line, d.pos.Col)
+}
+
+// noteDeclName records that the name at pos is the name a `fn` or `record` declaration
+// binds, so a write it makes to another declaration is a replacement and not an
+// assignment (declWarn).
+func (c *compiler) noteDeclName(pos token.Pos, kind string) {
+	if c.declAt == nil {
+		c.declAt = map[token.Pos]string{}
+	}
+	c.declAt[pos] = kind
 }
 
 // warnOutward is assign-outward (RFC 0004): a plain `=` in a named function's body that
@@ -1267,6 +1331,7 @@ func (c *compiler) stmt(s ast.Stmt) ast.Stmt {
 // nearest binding of the name when there is one (§8.2) — a top-level `fn` was declared
 // ahead, to hoist — and declares one here otherwise. The anonymous form binds nothing.
 func (c *compiler) fnName(n *ast.FnDecl) {
+	c.noteDeclName(n.NamePos, "function")
 	if !c.known(n.Name) {
 		c.declare(n.Name)
 		c.bindAt(n.Name, n.NamePos, resolve.Fn, resolve.Name)
@@ -1288,8 +1353,8 @@ func (c *compiler) fnName(n *ast.FnDecl) {
 func (c *compiler) noteDeclAt(name string, pos token.Pos, kind string) {
 	// Any function boundary stops the search, a closure's included: which binding a body's
 	// declaration reaches is decided when the body runs, so a site recorded across one could
-	// name a binding the declaration never writes. Missing that warning is the conservative
-	// side, as 0.8.0 is planned to make assign-to-declaration an error (RFC 0004).
+	// name a binding the declaration never writes. Missing that diagnostic is the
+	// conservative side, now that most such writes are errors (RFC 0004).
 	for s := c.scope; s != nil; s = s.parent {
 		if s.names[name] && !s.marks[name] {
 			if _, ok := s.decls[name]; !ok {
@@ -1390,6 +1455,7 @@ func (c *compiler) record(n *ast.RecordDecl) {
 	if n.Name == "" {
 		return
 	}
+	c.noteDeclName(n.NamePos, "record")
 	if !c.known(n.Name) {
 		c.declare(n.Name)
 		c.bindAt(n.Name, n.NamePos, resolve.Record, resolve.Name)
@@ -2202,10 +2268,10 @@ func (c *compiler) creditCallee(e ast.Expr) {
 			c.creditArgs(x.Args, x.Named)
 			return
 		case *ast.CallExpr:
-			if id, ok := x.Fn.(*ast.Ident); ok && id.Name == definedName && !c.known(id.Name) && !c.rebound[id.Name] && len(x.Args) == 1 {
+			if id, ok := x.Fn.(*ast.Ident); ok && id.Name == definedName && !c.known(id.Name) && !c.definedReaches(id.Pos().Offset) && len(x.Args) == 1 {
 				// The form call treats as a question about a name, not a read of it.
-				// A binding of defined anywhere in the unit can shadow it at run time
-				// (evalCallExpr looks the name up), so that case counts as a read.
+				// A binding of defined in a scope around the call can shadow it at run
+				// time (evalCallExpr looks the name up), so that case counts as a read.
 				switch x.Args[0].(type) {
 				case *ast.Ident, *ast.GlobalVar:
 					continue

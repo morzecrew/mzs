@@ -28,6 +28,33 @@ everything since.
 
 Nothing yet.
 
+## 0.8.0 — 2026-12-26
+
+RFC 0004 part 3: a name a named `fn` or a `record` declared is constant. This completes
+the staged change that 0.7.0 began with a warning.
+
+**Breaking (SPEC §21.4).**
+
+- **An assignment to a declared name is a compile error.** `fn f() { 1 }; f = 2` was the
+  `assign-to-declaration` warning in 0.7.0 and is now `syntax: cannot assign to function
+  'f' (declared at 1:4); a declared name is constant, so use ':=' in an inner scope or
+  another name`. The same goes for a compound operator, a destructuring, an `include` of
+  the name and a `:=` of it in the declaration's own scope, and for a `record`. A `:=` in
+  an inner scope and a parameter still make a new binding.
+- **`StrictWarnings` promotes `assign-to-declaration` and `assign-outward`.** In 0.7.0 it
+  left these two codes alone; now it promotes every code.
+
+Not refused: a second `fn` or `record` declaration of the name replaces the first, with the
+`assign-to-declaration` warning (now worded `this function replaces it`). The REPL compiles
+a session's history as one program, so writing a function again at the prompt keeps
+working. A declaration's binding is checked at compile time only; unlike a `const`'s, it
+carries no run-time flag.
+
+**Fixed.** A parameter named `defined` in one function no longer changes how another
+function's `defined(x)` is read by `assign-outward`. It made `fn f() { defined(j).k()((k =
+0)) }` report a false `assign-outward`, which `StrictWarnings` would now turn into a compile
+error. A binding of `defined` counts only for calls inside the scope that holds it.
+
 ## 0.7.1 — 2026-12-26
 
 Fixes to the RFC 0004 warnings that 0.7.0 shipped.
