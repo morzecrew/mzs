@@ -379,22 +379,26 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 			sites = append(sites, off)
 		}
 	}
-	within := func(name string, n ast.Node) {
+	within := func(name string, ns ...ast.Node) {
 		c.rebound[name] = true
 		if name == definedName {
-			c.definedScopes = append(c.definedScopes, span{n.Pos().Offset, n.End().Offset})
+			for _, n := range ns {
+				if n != nil {
+					c.definedScopes = append(c.definedScopes, span{n.Pos().Offset, n.End().Offset})
+				}
+			}
 		}
 	}
 	// names notes every name in a pattern: at its site for an assignment's, or within
 	// scope for a loop's or a match arm's, whose names do not outlive the construct.
-	names := func(n ast.Node, scope ast.Node) {
+	names := func(n ast.Node, scope ...ast.Node) {
 		if n == nil {
 			return
 		}
 		ast.Walk(n, func(m ast.Node) bool {
 			if id, ok := m.(*ast.Ident); ok {
-				if scope != nil {
-					within(id.Name, scope)
+				if len(scope) > 0 {
+					within(id.Name, scope...)
 				} else {
 					at(id.Name, id.Pos().Offset)
 				}
@@ -416,7 +420,7 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 				at(id.Name, id.Pos().Offset)
 			}
 		case *ast.DestructureAssign:
-			names(d.Pattern, nil)
+			names(d.Pattern)
 		case *ast.IncludeDecl:
 			if d.HasPath {
 				at(d.Name, d.Pos().Offset)
@@ -431,22 +435,32 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 			// A field's default runs in the constructor's frame, where every field is bound.
 			params(d.Fields, d)
 		case *ast.ForExpr:
-			// A loop's names, a rescue variable and a match arm's names live only inside
-			// their construct, so its extent is theirs.
-			within(d.KeyVar, d)
-			within(d.ValVar, d)
+			// A loop's names live in its body only: the iterable runs before they are bound.
+			within(d.KeyVar, d.Body)
+			within(d.ValVar, d.Body)
 			if d.KeyPat != nil {
-				names(d.KeyPat, d)
+				names(d.KeyPat, d.Body)
 			}
 			if d.ValPat != nil {
-				names(d.ValPat, d)
+				names(d.ValPat, d.Body)
 			}
 		case *ast.TryExpr:
-			within(d.Var, d)
+			// A rescue variable lives in the fallback only (§8.11).
+			if d.Var != "" {
+				within(d.Var, d.Fallback)
+			}
 		case *ast.MatchExpr:
+			// An arm's names live in its guard and body only.
 			for _, arm := range d.Arms {
+				var in []ast.Node
+				if arm.Guard != nil {
+					in = append(in, arm.Guard)
+				}
+				if arm.Body != nil {
+					in = append(in, arm.Body)
+				}
 				for _, p := range arm.Pats {
-					names(p, d)
+					names(p, in...)
 				}
 			}
 		}

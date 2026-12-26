@@ -178,7 +178,7 @@ unrelated function made `defined(j).k()((k = 0))` stop the walk at `defined(j)`,
 callee's read of `k` was missed and a false `assign-outward` reported — fatal under
 `StrictWarnings` now that the code is promoted. A binding of `defined` shadows the builtin
 only for calls inside the scope that holds it (a parameter's or field's function or
-record, a loop's, rescue's or match arm's construct, an assignment's or declaration's
+record, a loop's body, a rescue's fallback, a match arm's guard and body, an assignment's or declaration's
 innermost block, or the file).
 
 **Left for a later RFC:** a module that `include … from` loads during a run is compiled then,

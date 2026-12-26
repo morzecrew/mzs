@@ -54,8 +54,8 @@ carries no run-time flag.
 function's `defined(x)` is read by `assign-outward`. It made `fn f() { defined(j).k()((k =
 0)) }` report a false `assign-outward`, which `StrictWarnings` would now turn into a compile
 error. A binding of `defined` counts only for calls inside the scope that holds it: a
-loop variable, a rescue variable and a match arm's name only inside their construct, and a
-record field inside the record's field defaults.
+loop variable only in the loop body, a rescue variable only in the fallback, a match arm's
+name only in its guard and body, and a record field inside the record's field defaults.
 
 ## 0.7.1 — 2026-12-26
 
