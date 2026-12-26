@@ -203,6 +203,8 @@ is stable; the wording is not. The current set:
 | `self-compare` | `'x == x' compares a value with itself; to test for NaN write x.is_nan` |
 | `empty-else` | `this 'else { }' discards every error and answers {}; write 'else nil' to discard on purpose` |
 | `empty-ensure` | `this 'ensure' block is empty and does nothing` |
+| `assign-to-declaration` | `'f' is a function declared at 1:4; assigning to it replaces it` — also for a `record`, a second declaration of the name, an `include` of it, and a `:=` of it in the same scope |
+| `assign-outward` | `'=' assigns to 'rate' declared outside this function; use ':=' for a local` — a named `fn` writing a binding outside it that its body has not read first. A nested `fn` or `record` that does so, and does not reach a `fn`'s or a `record`'s binding (that is `assign-to-declaration`), says `this function replaces 'rate' declared outside this function; rename it for a local` (`this record replaces …` for a record); "first" is source order, so a read in a branch that did not run still counts, and so does `xs.rate(…)`, which may call the binding (a record field of that name would answer instead, which the compiler cannot see) |
 
 A rule can be allowed where it is deliberate. `# mzs:allow` and the codes, after code on
 the same line or alone on the line above, silence those codes there:
@@ -218,6 +220,26 @@ f()'
 
 An embedder can allow a code everywhere with `Options.AllowWarnings`.
 
+The last two codes catch the accident `const` prevents, for bindings nobody marked. A
+function that meant a local but wrote the file's variable:
+
+```sh
+$ mzs --check -e 'rate = 0.2
+fn total(items) {
+  rate = 0.1
+  items.sum * (1 + rate)
+}
+total([10])'
+-e:3:3: warning: '=' assigns to 'rate' declared outside this function; use ':=' for a local [assign-outward]
+    rate = 0.1
+    ^
+-e: ok
+```
+
+A counter reads the binding first and is not reported. Both codes are new in 0.7.0 and,
+for that MINOR only, `StrictWarnings` leaves them alone; 0.8.0 is planned to promote them,
+and to make assigning to a `fn` or `record` name a compile error.
+
 ```sh
 $ mzs -e '"food" ~ /\\bfood\\b/'
 -e:1:10: warning: "\\b" matches a literal backslash; did you mean "\b"? (pattern probably came from a JSON string) [regex-word-boundary]
@@ -230,6 +252,13 @@ false
 
 Compile without running: report errors and warnings, print `<name>: ok` on stdout and exit
 0, or exit 1 with the diagnostics on stderr.
+
+It checks the file it is given. A module that `include name from "./file.mzs"` loads is
+compiled when the include runs, so neither `--check` on the entry script nor running it
+shows that module's warnings: check each module file too (`mzs --check lib.mzs`), which
+matters before 0.8.0 turns `assign-to-declaration` into an error (RFC 0004). A module that
+includes files through its entry's directory (`../`) may not compile on its own: that
+error means the check did not run, not that the module is clean.
 
 ```sh
 $ mzs --check examples/05_arrays_pipeline.mzs

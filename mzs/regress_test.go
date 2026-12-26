@@ -352,3 +352,12 @@ func TestCompileErrorsAreBounded(t *testing.T) {
 		})
 	}
 }
+
+// A function literal called where it stands reads a name its argument binds: the
+// argument runs first, so the body finds it. RFC 0004 part 2 briefly compiled the
+// callee before the arguments, which refused this as an undefined name.
+func TestCalledLiteralReadsAnArgumentsBinding(t *testing.T) {
+	if got := evalStr(t, `{ (a) -> n + a }((n := 1))`); got != "2" {
+		t.Fatalf("got %s, want 2", got)
+	}
+}

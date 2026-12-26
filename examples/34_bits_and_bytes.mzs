@@ -63,7 +63,7 @@ fn ip_to_int(s) {
   parts = s.split(".")
   raise("not an IPv4 address: ${inspect(s)}") if parts.len != 4
   parts.reduce(0) { (acc, p) ->
-    b = p.int
+    b := p.int
     raise("byte out of range in ${inspect(s)}: ${p}") if b < 0 || b > 255
     acc.shl(8).bor(b)
   }

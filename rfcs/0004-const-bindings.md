@@ -111,9 +111,58 @@ conservative side:
 `ConstTarget` also takes `*IDENT`, so `const head, *rest = xs` works: a rest element binds a
 name like any other leaf.
 
-**Still to come (part 2):** the warning, then the error, for assigning to a name a `fn` or
-`record` declared, and the companion warning for `=` that writes outward without reading,
-both with warning codes that `StrictWarnings` leaves alone for one MINOR.
+**Part 2 (#47, 0.7.0)** is the two warnings, with codes `StrictWarnings` leaves alone for
+this one MINOR:
+
+* `assign-to-declaration`: `'f' is a function declared at 1:4; assigning to it replaces it`,
+  for every write the const check refuses, aimed at a name a named `fn` or a `record`
+  bound. That includes a second `fn` or `record` of the name and a `:=` of it in the same
+  scope; an inner scope's `:=` and a parameter stay new bindings. A function body that runs
+  later counts, as it does for a const. A `fn` or `record` is a declaration only for a
+  binding in its own function. One inside a function body that writes a binding outside
+  that function is not: which binding it writes, and which writes come after it, depend on
+  when the body is called, which the compiler cannot see. Part 2 first tried carrying such
+  a site to the outer binding, and each attempt left a case where source order or call
+  order picked the wrong code. That write is decided like any other function-body write:
+  a `const` it reaches is still an error and a `fn` or `record` it reaches is still
+  `assign-to-declaration`, and otherwise it is `assign-outward` unless the function read
+  the name first. A `fn` or `record` in a closure records no declaration site for a binding
+  outside the closure, not even its own function's: which binding it writes depends on when
+  the closure runs, and a site recorded early can name a binding it never writes. A later
+  write to that binding is then not reported; missing it is the safe side, because 0.8.0
+  makes the warning an error. When such a declaration reaches its named function's own
+  binding, neither it nor that later write is reported. In every other case the warning
+  sits on the declaration that reaches outward, and renaming it is the fix. A `fn` or
+  `record` that binds a name nothing bound yet when its function is compiled is decided
+  when the binding settles: if one declared further out receives it, it is
+  `assign-outward`, and a later write to the name in that function is not reported
+  (renaming the declaration is again the fix); if it stays a local, a later write is
+  `assign-to-declaration`.
+* `assign-outward`: a plain `=` (or a destructuring `=`, or a nested named `fn` or
+  `record`) in a named `fn`'s body writing a binding outside that function, with no read of
+  the name earlier in the body. A compound operator reads its target before its value
+  runs. The design
+  says "a function body"; part 2 takes the narrower reading: a **closure** inside a function
+  is part of that function's body, so `xs.each { (x) -> found = true }` setting a flag of
+  the function it is in is not reported, nor is a closure at file scope writing a file
+  name. A closure is how mzs spells a callback, and writing the enclosing function's
+  variables is what it is for; the accident this warning is about is a named function
+  reusing a name it meant as a local. A `for` header's names are loop variables and are not
+  reported either. "Earlier" is source order: a read in a branch that did not run still
+  counts. Like the const check, the write is decided once every scope around it is known:
+  it is reported when the nearest binding outside the function receives it, including a
+  file name bound below the function, and not when the function itself binds the name
+  anywhere (a closure's `x = 1` before the function's own `x := 2` may run either way, and
+  is given the benefit of the doubt).
+
+**Still to come (part 3, in 0.8.0):** promote both codes under `StrictWarnings`, and make
+a write `assign-to-declaration` reports a compile error, as a write to a `const` is.
+
+**Left for a later RFC:** a module that `include … from` loads during a run is compiled then,
+and its warnings are not handed back to the host or printed by the CLI; `mzs --check`
+checks only the file it is given, and a module that resolves includes through its entry's
+root may not compile on its own. A loader that surfaces a module's warnings, or a
+recursive `--check`, needs a new host API and belongs in the next audit pack.
 
 ## Alternatives
 

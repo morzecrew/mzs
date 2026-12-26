@@ -58,6 +58,7 @@ func TestConstRefusesWrites(t *testing.T) {
 		{"an earlier function's block", "fn g() { if true { y = 1 } }; const y = 2", "cannot assign to const 'y'"},
 		{"an earlier closure", "f = { k = 2 }; const k = 1", "cannot assign to const 'k'"},
 		{"an earlier nested fn", "fn g() { fn h() { 1 } }; const h = 2", "cannot assign to const 'h'"},
+		{"a write after an earlier nested fn", "fn g() { fn h() { 1 }; h = 3 }; const h = 2", "1:24: syntax: cannot assign to const 'h' (declared at 1:39)"},
 		{"a later fn declaration", "const f = 1; if true { fn f() { 2 } }", "cannot assign to const 'f'"},
 		{"a later record", "const R = 1; if true { record R(a) }", "cannot assign to const 'R'"},
 		{"an include", "const json = 1; include json", "cannot assign to const 'json'"},

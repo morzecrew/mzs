@@ -2298,7 +2298,8 @@ export const limit = 10            # §12.8: every name it binds is exported
 * The statement's value is the value bound, as an assignment's is.
 
 Named `fn` and `record` declarations are not const yet. RFC 0004 makes them const in two
-steps, first as a warning; neither step has landed.
+steps: 0.7.0 warns on a write to one (`assign-to-declaration`, §17), and 0.8.0 is planned to
+make that write a compile error.
 
 ---
 ## 9. One semantics — no modes
@@ -5310,11 +5311,19 @@ Rules:
   | `self-compare` | `x == x` or `x != x` on one name: true (or false) for every value but NaN, so a typo or a NaN test, which is `is_nan` (§12.5) |
   | `empty-else` | `try { … } else { }`, which discards every error and answers `{}`; `else nil` says that on purpose. The expression form `try x else {}` is a default value and is not warned about |
   | `empty-ensure` | an `ensure { }` with nothing in it |
+  | `assign-to-declaration` | a write to a name a named `fn` or a `record` bound: `=`, a compound operator, a destructuring, a second `fn` or `record` of the name, an `include` of it, or a `:=` of it in the same scope. A `:=` in an inner scope and a parameter make new bindings and are not writes. A `fn` or `record` declares only for a binding in its own function, written directly in it: one in a closure records no declaration site for a binding outside the closure, because the closure runs when it is called (a binding inside the closure is its own): one in a function body that writes a binding outside that function is decided as that function's other writes are, because which binding it writes depends on when the body runs. It is `assign-to-declaration` when the binding is a `fn`'s or a `record`'s, and otherwise `assign-outward` unless the function read the name first (RFC 0004) |
+  | `assign-outward` | a plain `=`, a destructuring `=`, or a named `fn` or `record` declaration in a named `fn`'s body that writes a binding outside that function which the body has not read first, in source order (a read in a branch that does not run still counts; a compound operator reads its target before its value runs; a method or UFCS name counts as a read of the binding it could dispatch to (§8.7), since the compiler cannot tell whether the receiver's own field answers instead; a computed callee's reads come before its call's arguments up to its first part that could write a name, such as a call or an assignment, and the rest count after the arguments; a call in the chain stops the walk after its own receiver, name and arguments). The write is decided as for a const (§8.2): it is reported when a binding outside the function receives it, including one written below the function, and not when the function itself binds the name. A counter reads first (`n = n + 1`, `n += 1`) and is not reported; a closure inside the function is part of its body, and a `for` header's names are loop variables. A write `assign-to-declaration` reports is left to it (RFC 0004) |
 
   A comment `# mzs:allow code[, code…]` allows those codes on its own line when it follows
   code there, and on the next line when it stands alone. `Options.AllowWarnings` allows a
   code everywhere. Both act before `StrictWarnings`, so an allowed rule never fails a
   compile. Warnings are reported in source order.
+
+  `assign-to-declaration` and `assign-outward` are the first step of a staged change
+  (§21.4): for the MINOR that adds them, `StrictWarnings` does not promote these two codes,
+  so a strict host's programs keep compiling. The next MINOR, 0.8.0, is planned to promote
+  them like any other code, and to make a write `assign-to-declaration` reports a compile
+  error, as a write to a `const` is (§8.17).
 
 ---
 

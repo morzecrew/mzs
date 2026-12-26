@@ -75,8 +75,8 @@ println("=== match: the same shape, asked as a question ===")
 fn step(stack, tok) {
   match tok.split(" ") {
     ["push", n]  -> stack.push(n.int)
-    ["add"]      -> (b, a = [stack.pop, stack.pop]; stack.push(a + b))
-    ["mul"]      -> (b, a = [stack.pop, stack.pop]; stack.push(a * b))
+    ["add"]      -> (b, a := [stack.pop, stack.pop]; stack.push(a + b))
+    ["mul"]      -> (b, a := [stack.pop, stack.pop]; stack.push(a * b))
     ["dup"]      -> stack.push(stack.last)
     []           -> stack
     else         -> raise({message: "unknown token: ${tok}", kind: "user"})

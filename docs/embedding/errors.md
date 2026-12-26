@@ -223,9 +223,18 @@ try fatal() else "caught"   => eval:1:5: raise: cannot continue: mzs: fatal
 ## Warnings
 
 `Compile` succeeds with warnings; `Options.StrictWarnings` turns the first one into a
-syntax error. Each `Warning` has a `Code`, the stable name of its rule (CLI diagnostics
-lists them), and `Options.AllowWarnings` drops the codes a host does not want before
-`StrictWarnings` sees them.
+syntax error. In 0.7.0 it does not promote `assign-to-declaration` and `assign-outward`,
+the first step of a staged break (RFC 0004); 0.8.0 does.
+
+A module a `ModuleLoader` resolves during `Run` is compiled then, with the same options. Its
+warnings are not handed back; under `StrictWarnings` a promoted one comes back as `Run`'s
+error, as the module's compile error. To see what 0.8.0 will refuse in a module, compile
+that module's source with `Compile` without `StrictWarnings` (or run `mzs --check` on its
+file) and read its `Warnings()`.
+
+Each `Warning` has a `Code`, the stable name of its rule (CLI diagnostics lists them), and
+`Options.AllowWarnings` drops the codes a host does not want before `StrictWarnings` sees
+them.
 
 ```go
 p, _ := in.Compile("w.mzs", "x = 1\nif x = 2 { 3 }")
