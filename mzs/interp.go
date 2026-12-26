@@ -635,7 +635,9 @@ func (c *compiler) pop() {
 func (c *compiler) writeKnown(name string, pos token.Pos) {
 	crossed := false
 	for s := c.scope; s != nil; s = s.parent {
-		if s.names[name] {
+		// An include's mark is not a binding: the include writes the binding further
+		// out, so the search goes on past it.
+		if s.names[name] && !s.marks[name] {
 			if d, ok := s.consts[name]; ok && !crossed {
 				c.constError(name, pos, d)
 				return
@@ -2234,8 +2236,9 @@ func (c *compiler) creditArgs(args []ast.Expr, named []ast.NamedArg) bool {
 // first part that could. A nil operand (`d[k]` has no second index) is pure.
 func (c *compiler) creditPure(e ast.Expr) bool {
 	switch x := e.(type) {
-	case nil, *ast.NilLit, *ast.BoolLit, *ast.IntLit, *ast.FloatLit, *ast.GlobalVar:
-		// A $var reads the globals table, never a name a function could write.
+	case nil, *ast.NilLit, *ast.BoolLit, *ast.IntLit, *ast.FloatLit, *ast.RegexLit, *ast.GlobalVar:
+		// A regex literal does not interpolate, and a $var reads the globals table:
+		// neither can write a name a function binds.
 		return true
 	case *ast.StrLit:
 		// An interpolated part is an expression like any other, in source order.
