@@ -385,13 +385,19 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 			c.definedScopes = append(c.definedScopes, span{n.Pos().Offset, n.End().Offset})
 		}
 	}
-	names := func(n ast.Node) {
+	// names notes every name in a pattern: at its site for an assignment's, or within
+	// scope for a loop's or a match arm's, whose names do not outlive the construct.
+	names := func(n ast.Node, scope ast.Node) {
 		if n == nil {
 			return
 		}
 		ast.Walk(n, func(m ast.Node) bool {
 			if id, ok := m.(*ast.Ident); ok {
-				at(id.Name, id.Pos().Offset)
+				if scope != nil {
+					within(id.Name, scope)
+				} else {
+					at(id.Name, id.Pos().Offset)
+				}
 			}
 			return true
 		})
@@ -410,7 +416,7 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 				at(id.Name, id.Pos().Offset)
 			}
 		case *ast.DestructureAssign:
-			names(d.Pattern)
+			names(d.Pattern, nil)
 		case *ast.IncludeDecl:
 			if d.HasPath {
 				at(d.Name, d.Pos().Offset)
@@ -422,35 +428,51 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 			params(d.Params, d)
 		case *ast.RecordDecl:
 			at(d.Name, d.Pos().Offset)
+			// A field's default runs in the constructor's frame, where every field is bound.
+			params(d.Fields, d)
 		case *ast.ForExpr:
-			at(d.KeyVar, d.Pos().Offset)
-			at(d.ValVar, d.Pos().Offset)
+			// A loop's names, a rescue variable and a match arm's names live only inside
+			// their construct, so its extent is theirs.
+			within(d.KeyVar, d)
+			within(d.ValVar, d)
 			if d.KeyPat != nil {
-				names(d.KeyPat)
+				names(d.KeyPat, d)
 			}
 			if d.ValPat != nil {
-				names(d.ValPat)
+				names(d.ValPat, d)
 			}
 		case *ast.TryExpr:
-			at(d.Var, d.Pos().Offset)
+			within(d.Var, d)
 		case *ast.MatchExpr:
 			for _, arm := range d.Arms {
 				for _, p := range arm.Pats {
-					names(p)
+					names(p, d)
 				}
 			}
 		}
 		return true
 	})
-	// A binding made by `=`, `:=`, a declaration or a pattern lives in the innermost block
-	// around it, or in the file. Taking the block of the site, rather than of the scope the
-	// compile pass later settles on, can only make the extent larger.
+	// A binding made by `=`, `:=`, a declaration or an assignment's pattern lives in the
+	// innermost block around it, or in the file. Taking the block of the site, rather than
+	// of the scope the compile pass later settles on, can only make the extent larger.
+	// Blocks nest, so one pass in source order with a stack of the open ones finds each.
+	slices.SortFunc(blocks, func(a, b span) int { return a.from - b.from })
+	slices.Sort(sites)
+	var open []span
+	bi := 0
 	for _, off := range sites {
-		in := span{0, math.MaxInt}
-		for _, b := range blocks {
-			if b.from <= off && off <= b.to && b.to-b.from < in.to-in.from {
-				in = b
+		for ; bi < len(blocks) && blocks[bi].from <= off; bi++ {
+			for len(open) > 0 && open[len(open)-1].to < blocks[bi].from {
+				open = open[:len(open)-1]
 			}
+			open = append(open, blocks[bi])
+		}
+		for len(open) > 0 && open[len(open)-1].to < off {
+			open = open[:len(open)-1]
+		}
+		in := span{0, math.MaxInt}
+		if len(open) > 0 {
+			in = open[len(open)-1]
 		}
 		c.definedScopes = append(c.definedScopes, in)
 	}

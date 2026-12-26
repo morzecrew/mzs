@@ -177,8 +177,9 @@ the post-merge review of #47 found to be unit-wide. A parameter named `defined` 
 unrelated function made `defined(j).k()((k = 0))` stop the walk at `defined(j)`, so the
 callee's read of `k` was missed and a false `assign-outward` reported — fatal under
 `StrictWarnings` now that the code is promoted. A binding of `defined` shadows the builtin
-only for calls inside the scope that holds it (a parameter's function, an assignment's or
-declaration's innermost block, or the file).
+only for calls inside the scope that holds it (a parameter's or field's function or
+record, a loop's, rescue's or match arm's construct, an assignment's or declaration's
+innermost block, or the file).
 
 **Left for a later RFC:** a module that `include … from` loads during a run is compiled then,
 and its warnings are not handed back to the host or printed by the CLI; `mzs --check`
