@@ -411,11 +411,15 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 	// (§8.7), so a default sees only those before it: a name reaches the defaults after
 	// its own, any function a default up to and including its own builds (which runs
 	// once every name is bound), and the body, nil for a record.
-	params := func(ps []ast.Param, body *ast.BlockStmt) {
+	params := func(ps []ast.Param, body *ast.BlockStmt, fields bool) {
 		for i, p := range ps {
 			if p.Name != definedName {
-				// Only defined's extents are kept, so another name costs one write.
-				c.rebound[p.Name] = true
+				// Only defined's extents are kept, so another name costs one write. A
+				// field is left out, as before: rebound is unit-wide, and a field named io
+				// would hide the withheld-member check on every io.rm in the file.
+				if !fields {
+					c.rebound[p.Name] = true
+				}
 				continue
 			}
 			var in []ast.Node
@@ -494,12 +498,12 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 			}
 		case *ast.FnDecl:
 			at(d.Name, d.Pos().Offset)
-			params(d.Params, d.Body)
+			params(d.Params, d.Body, false)
 		case *ast.FuncLit:
-			params(d.Params, d.Body)
+			params(d.Params, d.Body, false)
 		case *ast.RecordDecl:
 			at(d.Name, d.Pos().Offset)
-			params(d.Fields, nil)
+			params(d.Fields, nil, true)
 		case *ast.ForExpr:
 			// A loop's names live in its body only: the iterable runs before they are bound.
 			within(d.KeyVar, d.Body)
