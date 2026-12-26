@@ -406,9 +406,67 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 			return true
 		})
 	}
-	params := func(ps []ast.Param, fn ast.Node) {
-		for _, p := range ps {
-			within(p.Name, fn)
+	// params notes a parameter list, or a record's fields. They are bound in order
+	// (§8.7), so a default sees only those before it: a name reaches the defaults after
+	// its own, any function a default up to and including its own builds (which runs
+	// once every name is bound), and the body, nil for a record.
+	params := func(ps []ast.Param, body *ast.BlockStmt) {
+		for i, p := range ps {
+			var in []ast.Node
+			if body != nil {
+				in = append(in, body)
+			}
+			for j, q := range ps {
+				switch {
+				case q.Default == nil:
+				case j > i:
+					in = append(in, q.Default)
+				default:
+					ast.Walk(q.Default, func(m ast.Node) bool {
+						if fl, ok := m.(*ast.FuncLit); ok {
+							in = append(in, fl)
+							return false
+						}
+						return true
+					})
+				}
+			}
+			within(p.Name, in...)
+		}
+	}
+	// binders notes the names a match arm's pattern binds, as the compile pass declares
+	// them (bindings): an array's bare elements and `*rest`, a dict's unmarked values
+	// and `**rest`, at any depth. A value pattern, a comparison, binds nothing.
+	var binders func(x ast.Expr, scope []ast.Node)
+	binders = func(x ast.Expr, scope []ast.Node) {
+		switch t := x.(type) {
+		case *ast.ArrayPattern:
+			for _, el := range t.Elems {
+				switch e := el.(type) {
+				case *ast.Ident:
+					within(e.Name, scope...)
+				case *ast.Splat:
+					if id, ok := e.X.(*ast.Ident); ok {
+						within(id.Name, scope...)
+					}
+				case *ast.ArrayPattern, *ast.DictPattern:
+					binders(e, scope)
+				}
+			}
+		case *ast.DictPattern:
+			for _, en := range t.Entries {
+				switch v := en.Value.(type) {
+				case *ast.Ident:
+					if !en.In {
+						within(v.Name, scope...)
+					}
+				case *ast.ArrayPattern, *ast.DictPattern:
+					binders(v, scope)
+				}
+			}
+			if t.Rest != nil {
+				within(t.Rest.Name, scope...)
+			}
 		}
 	}
 	ast.Walk(file, func(n ast.Node) bool {
@@ -427,13 +485,12 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 			}
 		case *ast.FnDecl:
 			at(d.Name, d.Pos().Offset)
-			params(d.Params, d)
+			params(d.Params, d.Body)
 		case *ast.FuncLit:
-			params(d.Params, d)
+			params(d.Params, d.Body)
 		case *ast.RecordDecl:
 			at(d.Name, d.Pos().Offset)
-			// A field's default runs in the constructor's frame, where every field is bound.
-			params(d.Fields, d)
+			params(d.Fields, nil)
 		case *ast.ForExpr:
 			// A loop's names live in its body only: the iterable runs before they are bound.
 			within(d.KeyVar, d.Body)
@@ -460,7 +517,7 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 					in = append(in, arm.Body)
 				}
 				for _, p := range arm.Pats {
-					names(p, in...)
+					binders(p, in)
 				}
 			}
 		}

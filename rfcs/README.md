@@ -81,7 +81,8 @@ Status · Area · Depends on
 
 Statuses: **Draft** (written, not agreed) → **Accepted** (agreed, not built) → **Landed**
 (in `SPEC.md`; the RFC then only records the reasoning). Every RFC in this directory is a
-**Draft** except 0011, which has landed (#19) with one piece left, and 0009 (#20), 0012
-(#21), 0008 (#22), 0001 (#23), 0002 (#24, #25), 0003 (#26, #27), 0013 (#28), 0014 (#29),
-0015 (#30) and 0017 (#31), which have landed; their *As landed* sections record what the
-implementation decided.
+**Draft** except 0011, which has landed (#19) with one piece left; 0019, which has
+partly landed (#37–#40, #43, #44); and 0009 (#20), 0012 (#21), 0008 (#22), 0001 (#23),
+0002 (#24, #25), 0003 (#26, #27), 0013 (#28), 0014 (#29), 0015 (#30), 0017 (#31), 0016
+(#32–#36) and 0004 (#46, #47, #49), which have landed; their *As landed* sections record
+what the implementation decided.
