@@ -96,7 +96,7 @@ gentle step. So the warnings land with the warning codes of RFC 0019, and for on
 `StrictWarnings` does not promote these two codes; the release after promotes them like
 any other. Both steps are named in `CHANGELOG.md`.
 
-## What has landed
+## As landed
 
 **Part 1 (#46, 0.6.0)** is the `const` statement as designed above: the grammar, the compile
 check over every write before or after the line, the run-time guard, `export const`, `mzs fmt`
