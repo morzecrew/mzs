@@ -2160,6 +2160,25 @@ func (c *compiler) arrayBindings(pat *ast.ArrayPattern) {
 }
 
 // call resolves `f(…)`. A bare name here must be callable; a module is not.
+// calleeBase is the name a computed callee starts from: d under `d["f"]`, `d.f()` or
+// `d()`. The call evaluates it before the arguments; a function literal has none.
+func calleeBase(e ast.Expr) *ast.Ident {
+	for {
+		switch x := e.(type) {
+		case *ast.Ident:
+			return x
+		case *ast.IndexExpr:
+			e = x.X
+		case *ast.MethodCall:
+			e = x.Recv
+		case *ast.CallExpr:
+			e = x.Fn
+		default:
+			return nil
+		}
+	}
+}
+
 func (c *compiler) call(n *ast.CallExpr) ast.Expr {
 	id, isName := n.Fn.(*ast.Ident)
 	if isName && id.Name == definedName && !c.known(id.Name) {
@@ -2183,9 +2202,15 @@ func (c *compiler) call(n *ast.CallExpr) ast.Expr {
 	// writing it. A binding the unit declares further down counts too, since the call
 	// looks the binding up before any function of that name when it runs. Any other
 	// callee still compiles after the arguments: a function literal's body may read a
-	// name an argument binds (`{ (a) -> n + a }((n := 1))`), and runs after it.
-	if isName && c.localCandidate(id.Name) {
-		c.markUsed(id.Name)
+	// name an argument binds (`{ (a) -> n + a }((n := 1))`), and runs after it. Only the
+	// read is credited early, for the name a computed callee starts from: `d["f"]((d =
+	// g))` reads d before the argument writes it.
+	if isName {
+		if c.localCandidate(id.Name) {
+			c.markUsed(id.Name)
+		}
+	} else if b := calleeBase(n.Fn); b != nil && c.localCandidate(b.Name) {
+		c.markUsed(b.Name)
 	}
 	for i := range n.Args {
 		n.Args[i] = c.expr(n.Args[i])
