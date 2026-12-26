@@ -35,6 +35,8 @@ func TestAssignWarnings(t *testing.T) {
 		{"a callee expression is read before its arguments", "d = {f: { (x) -> x }}\nfn g() {\n  d[\"f\"]((d = {f: { (x) -> x }}))\n}\ng()", nil},
 		{"a method name is read before its arguments", "each = { (xs, f) -> xs }\nfn g() {\n  [1].each((each = { (xs, f) -> xs }))\n}\ng()", nil},
 		{"a UFCS name is read before its arguments", "pick = { (xs, f) -> xs }\nfn g() {\n  [1].pick((pick = { (xs, f) -> xs }))\n}\ng()", nil},
+		{"a method name bound further down is read before its arguments", "fn g() {\n  [1].each((each = { (xs, f) -> xs }))\n}\neach = { (xs, f) -> xs }\ng()", nil},
+		{"a callee bound further down is read first", "fn g() {\n  each(1)\n  each = 2\n}\neach = { (x) -> x }\ng()", nil},
 		{"a closure's fn, then a direct one", "fn outer(flag) {\n  x := 0\n  if flag {\n    cb = { fn x() { 1 } }\n    fn x() { 2 }\n    x := 2\n    cb()\n  }\n  x = 3\n}\nouter(true)", []string{"9:assign-to-declaration"}},
 		{"a write before a later local, after a closure's fn", "fn outer() {\n  x := 0\n  {\n    cb = { fn x() { 1 } }\n    x = 5\n    x := 2\n    cb()\n    x\n  }\n  x\n}\nouter()", nil},
 		{"a file-level closure's fn records no site", "x := 0\ncb = { fn x() { 1 } }\ncb()\nx = 2\nx", nil},

@@ -2122,8 +2122,10 @@ func (c *compiler) call(n *ast.CallExpr) ast.Expr {
 	}
 	// The callee stands before its arguments, so it is read first in source order, which
 	// is the order assign-outward counts (§17): `cb((cb = g))` reads cb before writing it.
+	// A binding the unit declares further down counts too, since the call looks the
+	// binding up before any function of that name when it runs.
 	if isName {
-		if c.known(id.Name) && !c.knownModule(id.Name) {
+		if c.localCandidate(id.Name) {
 			c.markUsed(id.Name)
 		}
 	} else {
@@ -2215,10 +2217,11 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 	} else {
 		n.Recv = c.expr(n.Recv)
 	}
-	if !module && c.known(n.Name) && !c.knownModule(n.Name) {
-		// Every branch below credits a known name as read; it stands before the
-		// arguments, so it is read first in source order, which assign-outward counts
-		// (§17): `xs.each((each = g))` reads each before writing it.
+	if !module && c.localCandidate(n.Name) {
+		// A name the unit binds is tried before the stdlib table when this runs (§8.7),
+		// and it stands before the arguments, so it is read first in source order, which
+		// assign-outward counts (§17): `xs.each((each = g))` reads each before writing it,
+		// also where each is declared further down.
 		c.markUsed(n.Name)
 	}
 	if n.Safe {
