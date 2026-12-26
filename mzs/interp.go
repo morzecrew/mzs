@@ -2195,9 +2195,10 @@ func (c *compiler) creditCallee(e ast.Expr) {
 					c.markUsed(x.Name)
 				}
 			}
-			if !c.creditArgs(x.Args, x.Named) {
-				return
-			}
+			// The invocation itself could write a name: its receiver, name and
+			// arguments come first, and the walk stops after them.
+			c.creditArgs(x.Args, x.Named)
+			return
 		case *ast.CallExpr:
 			if id, ok := x.Fn.(*ast.Ident); ok && id.Name == definedName && !c.known(id.Name) && len(x.Args) == 1 {
 				// The form call treats as a question about a name, not a read of it.
@@ -2206,9 +2207,8 @@ func (c *compiler) creditCallee(e ast.Expr) {
 					continue
 				}
 			}
-			if !c.creditArgs(x.Args, x.Named) {
-				return
-			}
+			c.creditArgs(x.Args, x.Named)
+			return
 		}
 	}
 }
@@ -2253,6 +2253,18 @@ func (c *compiler) creditPure(e ast.Expr) bool {
 		return c.creditPure(x.L) && c.creditPure(x.R)
 	case *ast.IndexExpr:
 		return c.creditPure(x.X) && c.creditPure(x.Index) && c.creditPure(x.Index2)
+	case *ast.GroupExpr:
+		if len(x.Stmts) == 1 {
+			if es, ok := x.Stmts[0].(*ast.ExprStmt); ok {
+				return c.creditPure(es.X)
+			}
+		}
+		return false
+	case *ast.TernaryExpr:
+		// Both branches count, even the one that does not run.
+		return c.creditPure(x.Cond) && c.creditPure(x.Then) && c.creditPure(x.Else)
+	case *ast.RangeExpr:
+		return c.creditPure(x.Lo) && c.creditPure(x.Hi)
 	case *ast.ArrayLit:
 		return c.creditArgs(x.Elems, nil)
 	case *ast.DictLit:
