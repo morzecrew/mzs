@@ -17,7 +17,7 @@ func TestAssignWarnings(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name, src string
-		want      []string // "line:code", in source order
+		want      []string // "line:code"; warnings in source order, errors as the compiler reports them
 	}{
 		{"= to a fn", "fn f() { 1 }\nf = 2\nf", []string{"2:error"}},
 		{"= to a record", "record P(x)\nP = 3\nP", []string{"2:error"}},
@@ -205,10 +205,21 @@ func TestAssignWarningsArePromoted(t *testing.T) {
 	t.Parallel()
 	o := DefaultOptions()
 	o.StrictWarnings = true
-	// A parameter named defined in another function does not shadow the builtin in f, so
+	// A binding named defined that cannot reach the call does not shadow the builtin, so
 	// the callee's .k() is read before the argument writes k: no assign-outward to promote.
-	if _, err := New(o).Compile("w.mzs", "k = fn(b) { fn(v) { v } }\nfn unrelated(defined) { defined }\nfn f() { defined(missing).k()((k = 0)) }\nf()"); err != nil {
-		t.Errorf("an unrelated defined parameter: %v", err)
+	const pre = "k = fn(b) { fn(v) { v } }\nj = 0\n"
+	for name, src := range map[string]string{
+		"an unrelated parameter":             "fn unrelated(defined) { defined }\nfn f() { defined(j).k()((k = 0)) }",
+		"a loop variable outside its loop":   "for defined in [] { 0 }\nfn f() { defined(j).k()((k = 0)) }",
+		"a loop's iterable":                  "fn f() { for defined in defined(j).k()((k = [])) { 0 } }",
+		"a rescue variable outside its try":  "try 1 else (defined) -> 0\nfn f() { defined(j).k()((k = 0)) }",
+		"a try's guarded body":               "fn f() { try defined(j).k()((k = 0)) else (defined) -> 0 }",
+		"a match-arm name outside its match": "match [1] { [defined] -> 0 }\nfn f() { defined(j).k()((k = 0)) }",
+		"a match subject":                    "fn f() { match defined(j).k()((k = 0)) { defined -> 0 } }",
+	} {
+		if _, err := New(o).Compile("w.mzs", pre+src+"\nf()"); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 	for _, tc := range []struct{ src, want string }{
 		{"fn f() { 1 }\nfn f() { 2 }\nf()", "w.mzs:2:4: syntax: 'f' is a function declared at 1:4; this function replaces it"},
