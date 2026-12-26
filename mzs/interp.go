@@ -2159,43 +2159,102 @@ func (c *compiler) arrayBindings(pat *ast.ArrayPattern) {
 	}
 }
 
-// calleeReads visits the names a computed callee reads before the call's arguments
-// run: the one it starts from (d under `d["f"]`, `d.f()` or `d()`) and each bare name
-// along the way, an index or an argument (k in `d[k]`, `d.get(k)` or `mk(k)`). A
-// deeper operand (`d[k + 1]`) is not visited, which can only leave a warning standing;
-// a function literal reads nothing until it is called.
-func calleeReads(e ast.Expr, visit func(*ast.Ident)) {
-	operand := func(x ast.Expr) {
-		if id, ok := x.(*ast.Ident); ok {
-			visit(id)
-		}
-	}
-	operands := func(args []ast.Expr, named []ast.NamedArg) {
-		for _, a := range args {
-			operand(a)
-		}
-		for _, a := range named {
-			operand(a.Value)
-		}
-	}
-	for {
+// creditCallee credits, in source order, the reads a computed callee makes before the
+// call's arguments run: the name it starts from (d under `d[k]`, `d.f()` or `d()`), then
+// each link left to right, an index, a method name, the arguments. A receiver that is
+// itself pure (`[1].pick()`) is walked past the same way. It stops at the first
+// operand that could write a name (an assignment, a call, a literal function): a read
+// after a write in source order must not count for it (§17). `defined(k)` asks about k
+// and does not read it, unless a binding of the program's answers to defined.
+func (c *compiler) creditCallee(e ast.Expr) {
+	var chain []ast.Expr
+	for base := false; !base; {
 		switch x := e.(type) {
-		case *ast.Ident:
-			visit(x)
-			return
 		case *ast.IndexExpr:
-			operand(x.Index)
-			operand(x.Index2)
-			e = x.X
+			chain, e = append(chain, x), x.X
 		case *ast.MethodCall:
-			operands(x.Args, x.Named)
-			e = x.Recv
+			chain, e = append(chain, x), x.Recv
 		case *ast.CallExpr:
-			operands(x.Args, x.Named)
-			e = x.Fn
+			chain, e = append(chain, x), x.Fn
 		default:
-			return
+			base = true
 		}
+	}
+	if !c.creditPure(e) {
+		return
+	}
+	for i := len(chain) - 1; i >= 0; i-- {
+		switch x := chain[i].(type) {
+		case *ast.IndexExpr:
+			if !c.creditPure(x.Index) || !c.creditPure(x.Index2) {
+				return
+			}
+		case *ast.MethodCall:
+			if id, ok := x.Recv.(*ast.Ident); !ok || !c.knownModule(id.Name) {
+				if c.localCandidate(x.Name) {
+					c.markUsed(x.Name)
+				}
+			}
+			if !c.creditArgs(x.Args, x.Named) {
+				return
+			}
+		case *ast.CallExpr:
+			if id, ok := x.Fn.(*ast.Ident); ok && id.Name == definedName && !c.known(id.Name) {
+				continue
+			}
+			if !c.creditArgs(x.Args, x.Named) {
+				return
+			}
+		}
+	}
+}
+
+func (c *compiler) creditArgs(args []ast.Expr, named []ast.NamedArg) bool {
+	for _, a := range args {
+		if !c.creditPure(a) {
+			return false
+		}
+	}
+	for _, a := range named {
+		if !c.creditPure(a.Value) {
+			return false
+		}
+	}
+	return true
+}
+
+// creditPure credits the names in an operand that cannot write one, built of names,
+// literals and operators, and reports whether it was one; it credits nothing past the
+// first part that could. A nil operand (`d[k]` has no second index) is pure.
+func (c *compiler) creditPure(e ast.Expr) bool {
+	switch x := e.(type) {
+	case nil, *ast.NilLit, *ast.BoolLit, *ast.IntLit, *ast.FloatLit, *ast.StrLit:
+		return true
+	case *ast.Ident:
+		c.creditRead(x)
+		return true
+	case *ast.UnaryExpr:
+		return c.creditPure(x.X)
+	case *ast.BinaryExpr:
+		return c.creditPure(x.L) && c.creditPure(x.R)
+	case *ast.LogicalExpr:
+		return c.creditPure(x.L) && c.creditPure(x.R)
+	case *ast.ArrayLit:
+		return c.creditArgs(x.Elems, nil)
+	case *ast.DictLit:
+		for i := range x.Keys {
+			if !c.creditPure(x.Keys[i]) || !c.creditPure(x.Vals[i]) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func (c *compiler) creditRead(id *ast.Ident) {
+	if c.localCandidate(id.Name) {
+		c.markUsed(id.Name)
 	}
 }
 
@@ -2224,18 +2283,14 @@ func (c *compiler) call(n *ast.CallExpr) ast.Expr {
 	// looks the binding up before any function of that name when it runs. Any other
 	// callee still compiles after the arguments: a function literal's body may read a
 	// name an argument binds (`{ (a) -> n + a }((n := 1))`), and runs after it. Only the
-	// read is credited early, for the names a computed callee reads (calleeReads):
+	// read is credited early, for the names a computed callee reads (creditCallee):
 	// `d[k]((d = g))` reads d and k before the argument writes either.
 	if isName {
 		if c.localCandidate(id.Name) {
 			c.markUsed(id.Name)
 		}
 	} else {
-		calleeReads(n.Fn, func(id *ast.Ident) {
-			if c.localCandidate(id.Name) {
-				c.markUsed(id.Name)
-			}
-		})
+		c.creditCallee(n.Fn)
 	}
 	for i := range n.Args {
 		n.Args[i] = c.expr(n.Args[i])
