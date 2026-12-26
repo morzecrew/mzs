@@ -28,6 +28,20 @@ everything since.
 
 Nothing yet.
 
+## 0.7.1 — 2026-12-26
+
+Fixes to the RFC 0004 warnings that 0.7.0 shipped.
+
+- **`assign-to-declaration` after an include in a block.** In `fn json() { 1 }; if true {
+  include json; json = 1 }`, the include warned but the write after it did not: the
+  include's mark in the block stopped the search for the declaration. The search now goes
+  past an include's mark, so the write warns like any later write to the name.
+- **A regex literal in a computed callee.** `d[[/x/, k][1]]((k = 0))` warned
+  `assign-outward` although the callee reads `k` before the argument writes it. A regex
+  literal can't interpolate or write a name, so the early read walk no longer stops at it.
+
+No §21.4 break: both warnings stay advisory (not promoted under `StrictWarnings`).
+
 ## 0.7.0 — 2026-12-25
 
 ### Added
