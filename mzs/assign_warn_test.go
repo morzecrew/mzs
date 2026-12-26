@@ -34,6 +34,8 @@ func TestAssignWarnings(t *testing.T) {
 		{"a callee is read before its arguments", "cb = { (x) -> x }\nfn f() {\n  cb((cb = { (x) -> x }))\n}\nf()", nil},
 		{"a callee expression is read before its arguments", "d = {f: { (x) -> x }}\nfn g() {\n  d[\"f\"]((d = {f: { (x) -> x }}))\n}\ng()", nil},
 		{"a called callee is read before its arguments", "fn mk() { { (x) -> x } }\nm = mk\nfn g() {\n  m()((m = mk))\n}\ng()", nil},
+		{"a method call's receiver is read before the arguments of what it returns", "d = {f: 1}\nfn g() {\n  d.keys()((d = 1))\n}\ng()", nil},
+		{"a destructuring declaration over a fn", "fn f() { 1 }\n[f, b] := [1, 2]\nprint(f)", []string{"2:assign-to-declaration"}},
 		{"a literal callee is not a read of what its argument writes", "d = 1\nfn g() {\n  { (x) -> x }((d = 2))\n}\ng()", []string{"3:assign-outward"}},
 		{"a block's fn, then a binding later in the function", "fn f(flag) {\n  if flag {\n    fn x() { 1 }\n    x = 2\n  }\n  x := 0\n  x\n}\nf(true)", []string{"4:assign-to-declaration"}},
 		{"a block's record, then a binding later in the function", "fn f(flag) {\n  if flag {\n    record P(a)\n    P = 2\n  }\n  P := 0\n  P\n}\nf(true)", []string{"4:assign-to-declaration"}},

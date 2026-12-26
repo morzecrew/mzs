@@ -2159,7 +2159,6 @@ func (c *compiler) arrayBindings(pat *ast.ArrayPattern) {
 	}
 }
 
-// call resolves `f(…)`. A bare name here must be callable; a module is not.
 // calleeBase is the name a computed callee starts from: d under `d["f"]`, `d.f()` or
 // `d()`. The call evaluates it before the arguments; a function literal has none.
 func calleeBase(e ast.Expr) *ast.Ident {
@@ -2179,6 +2178,7 @@ func calleeBase(e ast.Expr) *ast.Ident {
 	}
 }
 
+// call resolves `f(…)`. A bare name here must be callable; a module is not.
 func (c *compiler) call(n *ast.CallExpr) ast.Expr {
 	id, isName := n.Fn.(*ast.Ident)
 	if isName && id.Name == definedName && !c.known(id.Name) {
