@@ -750,12 +750,20 @@ func (c *compiler) settlePending() {
 	s := c.scope
 	var up []*pendingWrite
 	for _, w := range s.pending {
+		// A provisional declaration that lands on a const or on another declaration takes
+		// the writes waiting on it along: they write that binding too.
 		if decl, ok := s.consts[w.name]; ok && w.deferred {
 			c.constError(w.name, w.pos, decl)
+			for _, a := range w.after {
+				c.constError(w.name, a.pos, decl)
+			}
 			continue
 		}
 		if d, ok := s.decls[w.name]; ok && w.deferred {
 			c.declWarnAt(w.name, w.pos, d)
+			for _, a := range w.after {
+				c.declWarnAt(w.name, a.pos, d)
+			}
 			continue
 		}
 		if s.names[w.name] && !s.marks[w.name] && (s != w.scope || !w.own) {

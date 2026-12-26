@@ -42,6 +42,7 @@ func TestAssignWarnings(t *testing.T) {
 		{"a fn that stays local, then a write", "fn f() {\n  fn x() { 1 }\n  x = 2\n}\nf()", []string{"3:assign-to-declaration"}},
 		{"a fn that stays local, then a closure's write", "fn f() {\n  fn x() { 1 }\n  cb = { x = 3 }\n  cb()\n}\nf()", []string{"3:assign-to-declaration"}},
 		{"a fn bound later in an enclosing function, then a write", "fn g() {\n  fn f() {\n    fn x() { 1 }\n    x = 2\n  }\n  x := 0\n  f()\n}\ng()", []string{"3:assign-outward"}},
+		{"a nested fn landing on an enclosing function's fn, then a write", "fn g() {\n  fn f() {\n    fn x() { 1 }\n    x = 2\n  }\n  fn x() { 3 }\n  f()\n}\ng()", []string{"3:assign-to-declaration", "4:assign-to-declaration"}},
 		{"a closure's fn, then a direct one", "fn outer(flag) {\n  x := 0\n  if flag {\n    cb = { fn x() { 1 } }\n    fn x() { 2 }\n    x := 2\n    cb()\n  }\n  x = 3\n}\nouter(true)", []string{"9:assign-to-declaration"}},
 		{"a write before a later local, after a closure's fn", "fn outer() {\n  x := 0\n  {\n    cb = { fn x() { 1 } }\n    x = 5\n    x := 2\n    cb()\n    x\n  }\n  x\n}\nouter()", nil},
 		{"a file-level closure's fn records no site", "x := 0\ncb = { fn x() { 1 } }\ncb()\nx = 2\nx", nil},
