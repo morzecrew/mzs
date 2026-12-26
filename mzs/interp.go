@@ -770,6 +770,14 @@ func (c *compiler) settlePending() {
 			if _, decl := s.decls[w.name]; w.outside && !w.read && !decl {
 				c.warnOutward(w)
 			}
+			if !w.deferred {
+				// A provisional declaration meeting a binding with no function boundary
+				// between: that binding is later in the code, so it did not exist when the
+				// declaration ran, which made its own local; the waiting writes replaced it.
+				for _, a := range w.after {
+					c.declWarn(w.name, a.pos, a.site)
+				}
+			}
 			continue
 		}
 		w.outside = w.outside || s == w.outFn
@@ -2170,16 +2178,14 @@ func (c *compiler) call(n *ast.CallExpr) ast.Expr {
 			}
 		}
 	}
-	// The callee stands before its arguments, so it is read first in source order, which
-	// is the order assign-outward counts (§17): `cb((cb = g))` reads cb before writing it.
-	// A binding the unit declares further down counts too, since the call looks the
-	// binding up before any function of that name when it runs.
-	if isName {
-		if c.localCandidate(id.Name) {
-			c.markUsed(id.Name)
-		}
-	} else {
-		n.Fn = c.expr(n.Fn)
+	// A named callee stands before its arguments, so it is read first in source order,
+	// which is the order assign-outward counts (§17): `cb((cb = g))` reads cb before
+	// writing it. A binding the unit declares further down counts too, since the call
+	// looks the binding up before any function of that name when it runs. Any other
+	// callee still compiles after the arguments: a function literal's body may read a
+	// name an argument binds (`{ (a) -> n + a }((n := 1))`), and runs after it.
+	if isName && c.localCandidate(id.Name) {
+		c.markUsed(id.Name)
 	}
 	for i := range n.Args {
 		n.Args[i] = c.expr(n.Args[i])
@@ -2188,6 +2194,7 @@ func (c *compiler) call(n *ast.CallExpr) ast.Expr {
 		n.Named[i].Value = c.expr(n.Named[i].Value)
 	}
 	if !isName {
+		n.Fn = c.expr(n.Fn)
 		return n
 	}
 	id.Slot = -1
