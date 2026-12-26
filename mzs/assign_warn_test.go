@@ -53,6 +53,8 @@ func TestAssignWarnings(t *testing.T) {
 		{"names after a call in a callee's named arguments do not count", "fn h() { 0 }\nfn mk(a, b) { { (x) -> x } }\nk = 0\nfn g() {\n  mk(a = h(), b = k)((k = 0))\n}\ng()", []string{"5:assign-outward"}},
 		{"a write interpolated into a callee stops its reads", "k = 0\nfn mk(a, b) { { (x) -> x } }\nfn g() {\n  mk(\"${(k = 1)}\", k)(0)\n}\ng()", []string{"4:assign-outward"}},
 		{"a name interpolated into a callee's index is read before the arguments", "d = {a: { (x) -> x }}\nk = \"a\"\nfn g() {\n  d[\"${k}\"]((k = \"a\"))\n}\ng()", nil},
+		{"a nested index in a callee is read before the arguments", "d = {a: { (x) -> x }}\nm = {b: \"a\"}\nk = \"b\"\nfn g() {\n  d[m[k]]((k = \"b\"))\n}\ng()", nil},
+		{"defined of a call in a callee is an ordinary call", "fn h() { 0 }\nd = [{ (x) -> x }]\nk = 0\nfn g() {\n  defined(h())[k]((k = 0))\n}\ng()", []string{"5:assign-outward"}},
 		{"defined(k) in a callee does not read k", "k = 0\nfn f(flag) {\n  if flag { defined(k)(1) }\n  k = 1\n}\nf(false)", []string{"4:assign-outward"}},
 		{"a program's own defined does read its argument", "fn defined(v) { { (x) -> x } }\nk = 0\nfn f(flag) {\n  if flag { defined(k)(1) }\n  k = 1\n}\nf(false)", nil},
 		{"a literal callee is not a read of what its argument writes", "d = 1\nfn g() {\n  { (x) -> x }((d = 2))\n}\ng()", []string{"3:assign-outward"}},

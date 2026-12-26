@@ -2199,8 +2199,12 @@ func (c *compiler) creditCallee(e ast.Expr) {
 				return
 			}
 		case *ast.CallExpr:
-			if id, ok := x.Fn.(*ast.Ident); ok && id.Name == definedName && !c.known(id.Name) {
-				continue
+			if id, ok := x.Fn.(*ast.Ident); ok && id.Name == definedName && !c.known(id.Name) && len(x.Args) == 1 {
+				// The form call treats as a question about a name, not a read of it.
+				switch x.Args[0].(type) {
+				case *ast.Ident, *ast.GlobalVar:
+					continue
+				}
 			}
 			if !c.creditArgs(x.Args, x.Named) {
 				return
@@ -2247,6 +2251,8 @@ func (c *compiler) creditPure(e ast.Expr) bool {
 		return c.creditPure(x.L) && c.creditPure(x.R)
 	case *ast.LogicalExpr:
 		return c.creditPure(x.L) && c.creditPure(x.R)
+	case *ast.IndexExpr:
+		return c.creditPure(x.X) && c.creditPure(x.Index) && c.creditPure(x.Index2)
 	case *ast.ArrayLit:
 		return c.creditArgs(x.Elems, nil)
 	case *ast.DictLit:
