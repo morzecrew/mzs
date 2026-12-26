@@ -56,8 +56,8 @@ Nothing yet.
 
 **Staged break (SPEC §21.4), step one.** Both warnings change nothing a program means, and
 for this MINOR `StrictWarnings` does not promote these two codes, so a strict host's
-programs keep compiling. 0.8.0 promotes them like any other code, and makes a write that
-`assign-to-declaration` reports a compile error, as a write to a `const` is. To get ready,
+programs keep compiling. 0.8.0 is planned to promote them like any other code, and to make
+a write that `assign-to-declaration` reports a compile error, as a write to a `const` is. To get ready,
 write `:=` where a function means a local, and give a replaced function a name of its own.
 
 ## 0.6.0 — 2026-12-25

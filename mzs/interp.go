@@ -81,7 +81,7 @@ func (in *Interp) Compile(name, src string) (p *Program, err error) {
 // stagedWarnings are the warning codes StrictWarnings does not promote yet (§17). Each is
 // the first step of a staged break (§21.4, RFC 0004): a host running strict would
 // otherwise see programs stop compiling in the very release meant to be the gentle step.
-// The next MINOR promotes them like any other code.
+// The next MINOR, 0.8.0, is planned to promote them like any other code.
 var stagedWarnings = map[string]bool{"assign-to-declaration": true, "assign-outward": true}
 
 // compilePass is §6.3. One walk compiles every regex literal, resolves UFCS, resolves
@@ -1271,7 +1271,7 @@ func (c *compiler) noteDeclAt(name string, pos token.Pos, kind string) {
 	// Any function boundary stops the search, a closure's included: which binding a body's
 	// declaration reaches is decided when the body runs, so a site recorded across one could
 	// name a binding the declaration never writes. Missing that warning is the conservative
-	// side, as 0.8.0 makes assign-to-declaration an error (RFC 0004).
+	// side, as 0.8.0 is planned to make assign-to-declaration an error (RFC 0004).
 	for s := c.scope; s != nil; s = s.parent {
 		if s.names[name] && !s.marks[name] {
 			if _, ok := s.decls[name]; !ok {

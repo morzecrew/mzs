@@ -237,8 +237,8 @@ total([10])'
 ```
 
 A counter reads the binding first and is not reported. Both codes are new in 0.7.0 and,
-for that MINOR only, `StrictWarnings` leaves them alone; 0.8.0 promotes them, and makes
-assigning to a `fn` or `record` name a compile error.
+for that MINOR only, `StrictWarnings` leaves them alone; 0.8.0 is planned to promote them,
+and to make assigning to a `fn` or `record` name a compile error.
 
 ```sh
 $ mzs -e '"food" ~ /\\bfood\\b/'
