@@ -68,21 +68,13 @@ func (in *Interp) Compile(name, src string) (p *Program, err error) {
 	warns = in.keepWarnings(name, src, warns)
 	if in.opts.StrictWarnings {
 		for _, w := range warns {
-			if !stagedWarnings[w.Code] {
-				return nil, (&Error{Kind: ErrKindSyntax, Msg: w.Msg, Fix: w.Fix}).At(name, w.Line, w.Col)
-			}
+			return nil, (&Error{Kind: ErrKindSyntax, Msg: w.Msg, Fix: w.Fix}).At(name, w.Line, w.Col)
 		}
 	}
 	p = newProgram(name, src, file, warns)
 	in.progs.Add(key, p)
 	return p, nil
 }
-
-// stagedWarnings are the warning codes StrictWarnings does not promote yet (§17). Each is
-// the first step of a staged break (§21.4, RFC 0004): a host running strict would
-// otherwise see programs stop compiling in the very release meant to be the gentle step.
-// The next MINOR, 0.8.0, is planned to promote them like any other code.
-var stagedWarnings = map[string]bool{"assign-to-declaration": true, "assign-outward": true}
 
 // compilePass is §6.3. One walk compiles every regex literal, resolves UFCS, resolves
 // every identifier, folds constants, rejects `==` against a regex literal and records
@@ -188,9 +180,8 @@ type cscope struct {
 	// that no scope has settled yet (pendingWrite).
 	pending []*pendingWrite
 	// decls maps each name a named `fn` or a `record` declared in this scope to where,
-	// for the assign-to-declaration warning (RFC 0004). A `:=` of the name here is itself
-	// reported and keeps the entry, as a const's is kept: a body that runs before it still
-	// writes the declaration, and from 0.8.0 that `:=` is refused.
+	// for declWarn (RFC 0004). A `:=` of the name here is itself refused and keeps the
+	// entry, as a const's is kept: a body that runs before it still writes the declaration.
 	decls map[string]declSite
 	// named marks the scope of a named `fn`'s body, which the assign-outward warning
 	// measures from; a closure inside it is part of that body (RFC 0004).
@@ -247,6 +238,9 @@ type compiler struct {
 	in    *Interp
 	file  string
 	scope *cscope
+	// declAt maps where a `fn` or `record` declaration names what it binds to its kind,
+	// so declWarn tells a write the declaration makes from an assignment.
+	declAt map[token.Pos]string
 	// namedFn is set while a named `fn` is about to open its body, so funcScope can mark
 	// the scope (cscope.named).
 	namedFn bool
@@ -685,14 +679,33 @@ func (c *compiler) declWarnAt(name string, pos token.Pos, d declSite) {
 	c.declWarn(name, pos, d)
 }
 
-// declWarn is assign-to-declaration (RFC 0004): a write to a name a named `fn` or a
-// `record` bound. The declaration's own write, a hoisted one reaching its binding, is
-// not one. The warning is the first step of a staged break: the next MINOR refuses it.
+// declWarn reports a write to a name a named `fn` or a `record` bound (RFC 0004). The
+// declaration's own write, a hoisted one reaching its binding, is not one.
+//
+// A declared name is constant, so an assignment, a `:=` in its scope, a destructuring or
+// an `include` that writes it is a compile error, worded as a write to a `const` is. A
+// `fn` or `record` declaration that replaces it is only warned about
+// (assign-to-declaration): writing the definition again is how a REPL session and an
+// edit loop fix a function, and the REPL compiles its whole history each time.
 func (c *compiler) declWarn(name string, pos token.Pos, d declSite) {
 	if pos == d.pos {
 		return
 	}
-	c.warnAt(pos, "assign-to-declaration", "'%s' is a %s declared at %d:%d; assigning to it replaces it", name, d.kind, d.pos.Line, d.pos.Col)
+	if kind, ok := c.declAt[pos]; ok {
+		c.warnAt(pos, "assign-to-declaration", "'%s' is a %s declared at %d:%d; this %s replaces it", name, d.kind, d.pos.Line, d.pos.Col, kind)
+		return
+	}
+	c.syntaxErrorf(pos, "cannot assign to %s '%s' (declared at %d:%d); a declared name is constant, so use ':=' in an inner scope or another name", d.kind, name, d.pos.Line, d.pos.Col)
+}
+
+// noteDeclName records that the name at pos is the name a `fn` or `record` declaration
+// binds, so a write it makes to another declaration is a replacement and not an
+// assignment (declWarn).
+func (c *compiler) noteDeclName(pos token.Pos, kind string) {
+	if c.declAt == nil {
+		c.declAt = map[token.Pos]string{}
+	}
+	c.declAt[pos] = kind
 }
 
 // warnOutward is assign-outward (RFC 0004): a plain `=` in a named function's body that
@@ -1267,6 +1280,7 @@ func (c *compiler) stmt(s ast.Stmt) ast.Stmt {
 // nearest binding of the name when there is one (§8.2) — a top-level `fn` was declared
 // ahead, to hoist — and declares one here otherwise. The anonymous form binds nothing.
 func (c *compiler) fnName(n *ast.FnDecl) {
+	c.noteDeclName(n.NamePos, "function")
 	if !c.known(n.Name) {
 		c.declare(n.Name)
 		c.bindAt(n.Name, n.NamePos, resolve.Fn, resolve.Name)
@@ -1288,8 +1302,8 @@ func (c *compiler) fnName(n *ast.FnDecl) {
 func (c *compiler) noteDeclAt(name string, pos token.Pos, kind string) {
 	// Any function boundary stops the search, a closure's included: which binding a body's
 	// declaration reaches is decided when the body runs, so a site recorded across one could
-	// name a binding the declaration never writes. Missing that warning is the conservative
-	// side, as 0.8.0 is planned to make assign-to-declaration an error (RFC 0004).
+	// name a binding the declaration never writes. Missing that diagnostic is the
+	// conservative side, now that most such writes are errors (RFC 0004).
 	for s := c.scope; s != nil; s = s.parent {
 		if s.names[name] && !s.marks[name] {
 			if _, ok := s.decls[name]; !ok {
@@ -1390,6 +1404,7 @@ func (c *compiler) record(n *ast.RecordDecl) {
 	if n.Name == "" {
 		return
 	}
+	c.noteDeclName(n.NamePos, "record")
 	if !c.known(n.Name) {
 		c.declare(n.Name)
 		c.bindAt(n.Name, n.NamePos, resolve.Record, resolve.Name)

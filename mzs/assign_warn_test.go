@@ -1,14 +1,17 @@
 package mzs
 
 import (
+	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
 
-// RFC 0004 part 2: the two staged warnings. assign-to-declaration fires on a write to a
-// name a named `fn` or a `record` bound; assign-outward on a plain `=` in a named
-// function's body that writes a binding outside it the body has not read first.
+// RFC 0004 parts 2 and 3. A write to a name a named `fn` or a `record` bound is a compile
+// error ("line:error"), except a `fn` or `record` declaration that replaces it, which is
+// assign-to-declaration; assign-outward fires on a plain `=` in a named function's body
+// that writes a binding outside it the body has not read first.
 
 func TestAssignWarnings(t *testing.T) {
 	t.Parallel()
@@ -16,18 +19,18 @@ func TestAssignWarnings(t *testing.T) {
 		name, src string
 		want      []string // "line:code", in source order
 	}{
-		{"= to a fn", "fn f() { 1 }\nf = 2\nf", []string{"2:assign-to-declaration"}},
-		{"= to a record", "record P(x)\nP = 3\nP", []string{"2:assign-to-declaration"}},
-		{"a compound operator", "fn f() { 1 }\nf += 1\nf", []string{"2:assign-to-declaration"}},
-		{"a destructuring", "fn f() { 1 }\nf, g = [1, 2]\n[f, g]", []string{"2:assign-to-declaration"}},
+		{"= to a fn", "fn f() { 1 }\nf = 2\nf", []string{"2:error"}},
+		{"= to a record", "record P(x)\nP = 3\nP", []string{"2:error"}},
+		{"a compound operator", "fn f() { 1 }\nf += 1\nf", []string{"2:error"}},
+		{"a destructuring", "fn f() { 1 }\nf, g = [1, 2]\n[f, g]", []string{"2:error"}},
 		{"a second fn of the name", "fn g() { 1 }\nfn g() { 2 }\ng()", []string{"2:assign-to-declaration"}},
-		{"a := of the name in its scope", "fn h() { 1 }\nh := 5\nh", []string{"2:assign-to-declaration"}},
-		{"a body that runs later", "fn f() { 1 }\nfn later() { f = 9 }\nlater()", []string{"2:assign-to-declaration"}},
-		{"a write before a hoisted fn", "f = 1\nfn f() { 2 }\nf()", []string{"1:assign-to-declaration"}},
-		{"a nested fn's own name", "fn outer() {\n  fn inner() { 1 }\n  inner = 2\n  inner\n}\nouter()", []string{"3:assign-to-declaration"}},
-		{"a body that runs before a same-scope :=", "fn h() { 1 }\nfn w() { h = 2 }\nw()\nh := 5\nh", []string{"2:assign-to-declaration", "4:assign-to-declaration"}},
-		{"a nested fn reusing a binding", "fn outer() {\n  f := 0\n  fn f() { 1 }\n  f = 2\n  f\n}\nouter()", []string{"4:assign-to-declaration"}},
-		{"a same-scope include of a fn's name", "fn json() { 1 }\ninclude json\njson", []string{"2:assign-to-declaration"}},
+		{"a := of the name in its scope", "fn h() { 1 }\nh := 5\nh", []string{"2:error"}},
+		{"a body that runs later", "fn f() { 1 }\nfn later() { f = 9 }\nlater()", []string{"2:error"}},
+		{"a write before a hoisted fn", "f = 1\nfn f() { 2 }\nf()", []string{"1:error"}},
+		{"a nested fn's own name", "fn outer() {\n  fn inner() { 1 }\n  inner = 2\n  inner\n}\nouter()", []string{"3:error"}},
+		{"a body that runs before a same-scope :=", "fn h() { 1 }\nfn w() { h = 2 }\nw()\nh := 5\nh", []string{"4:error", "2:error"}},
+		{"a nested fn reusing a binding", "fn outer() {\n  f := 0\n  fn f() { 1 }\n  f = 2\n  f\n}\nouter()", []string{"4:error"}},
+		{"a same-scope include of a fn's name", "fn json() { 1 }\ninclude json\njson", []string{"2:error"}},
 		{"a closure's fn records no site for its function's binding", "fn outer() {\n  x := 0\n  cb = { fn x() { 1 } }\n  cb()\n  x = 2\n  x\n}\nouter()", nil},
 		{"a closure's fn with a binding written between", "fn outer(flag) {\n  x := 0\n  if flag {\n    cb = { fn x() { 1 } }\n    x := 2\n    cb()\n    x\n  }\n  x = 3\n  x\n}\nouter(true)", nil},
 		{"a closure's fn, then a write to the outer binding", "fn outer() {\n  x := 0\n  {\n    cb = { fn x() { 1 } }\n    x := 2\n    cb()\n  }\n  x = 6\n  x\n}\nouter()", nil},
@@ -35,7 +38,7 @@ func TestAssignWarnings(t *testing.T) {
 		{"a callee expression is read before its arguments", "d = {f: { (x) -> x }}\nfn g() {\n  d[\"f\"]((d = {f: { (x) -> x }}))\n}\ng()", nil},
 		{"a called callee is read before its arguments", "fn mk() { { (x) -> x } }\nm = mk\nfn g() {\n  m()((m = mk))\n}\ng()", nil},
 		{"a method call's receiver is read before the arguments of what it returns", "d = {f: 1}\nfn g() {\n  d.keys()((d = 1))\n}\ng()", nil},
-		{"a destructuring declaration over a fn", "fn f() { 1 }\n[f, b] := [1, 2]\nprint(f)", []string{"2:assign-to-declaration"}},
+		{"a destructuring declaration over a fn", "fn f() { 1 }\n[f, b] := [1, 2]\nprint(f)", []string{"2:error"}},
 		{"a method name counts as a read whatever the receiver", "record R(pick)\npick = { (x) -> x }\nfn g(r) {\n  r.pick((pick = 2))\n}", nil},
 		{"a callee's index is read before its arguments", "d = {a: { (x) -> x }}\nk = \"a\"\nfn g() {\n  d[k]((k = \"a\"))\n}\ng()", nil},
 		{"a callee's argument is read before the call's arguments", "fn mk(n) { { (x) -> x + n } }\nk = 1\nfn g() {\n  mk(k)((k = 2))\n}\ng()", nil},
@@ -65,28 +68,28 @@ func TestAssignWarnings(t *testing.T) {
 		{"defined bound later in the unit reads its argument in a callee", "k = 0\nfn f(flag) {\n  if flag { defined(k)(1) }\n  k = 1\n}\ndefined = { (v) -> { (x) -> x } }\nf(true)", nil},
 		{"a global variable in a callee's index does not stop its reads", "$off = 0\nd = [{ (x) -> x }]\nk = 0\nfn g() {\n  d[$off + k]((k = 0))\n}\ng()", nil},
 		{"a later binding of defined makes defined(k) an ordinary call that stops a callee", "d = [{ (x) -> x }]\nj = 0\nk = 0\nfn g() {\n  defined(j)[k]((k = 0))\n}\ndefined = { (v) -> d }\ng()", []string{"5:assign-outward"}},
-		{"a write after an include in a block still reaches the declaration", "fn json() { 1 }\nif true {\n  include json\n  json = 1\n}", []string{"3:assign-to-declaration", "4:assign-to-declaration"}},
+		{"a write after an include in a block still reaches the declaration", "fn json() { 1 }\nif true {\n  include json\n  json = 1\n}", []string{"3:error", "4:error"}},
 		{"a regex literal does not stop a callee's reads", "d = [{ (x) -> x }, { (x) -> x }]\nk = 1\nfn g() {\n  d[[/x/, k][1]]((k = 1))\n}\ng()", nil},
 		{"defined(k) in a callee does not read k", "k = 0\nfn f(flag) {\n  if flag { defined(k)(1) }\n  k = 1\n}\nf(false)", []string{"4:assign-outward"}},
 		{"a program's own defined does read its argument", "fn defined(v) { { (x) -> x } }\nk = 0\nfn f(flag) {\n  if flag { defined(k)(1) }\n  k = 1\n}\nf(false)", nil},
 		{"a literal callee is not a read of what its argument writes", "d = 1\nfn g() {\n  { (x) -> x }((d = 2))\n}\ng()", []string{"3:assign-outward"}},
-		{"a block's fn, then a binding later in the function", "fn f(flag) {\n  if flag {\n    fn x() { 1 }\n    x = 2\n  }\n  x := 0\n  x\n}\nf(true)", []string{"4:assign-to-declaration"}},
-		{"a block's record, then a binding later in the function", "fn f(flag) {\n  if flag {\n    record P(a)\n    P = 2\n  }\n  P := 0\n  P\n}\nf(true)", []string{"4:assign-to-declaration"}},
+		{"a block's fn, then a binding later in the function", "fn f(flag) {\n  if flag {\n    fn x() { 1 }\n    x = 2\n  }\n  x := 0\n  x\n}\nf(true)", []string{"4:error"}},
+		{"a block's record, then a binding later in the function", "fn f(flag) {\n  if flag {\n    record P(a)\n    P = 2\n  }\n  P := 0\n  P\n}\nf(true)", []string{"4:error"}},
 		{"a method name is read before its arguments", "each = { (xs, f) -> xs }\nfn g() {\n  [1].each((each = { (xs, f) -> xs }))\n}\ng()", nil},
 		{"a UFCS name is read before its arguments", "pick = { (xs, f) -> xs }\nfn g() {\n  [1].pick((pick = { (xs, f) -> xs }))\n}\ng()", nil},
 		{"a method name bound further down is read before its arguments", "fn g() {\n  [1].each((each = { (xs, f) -> xs }))\n}\neach = { (xs, f) -> xs }\ng()", nil},
 		{"a callee bound further down is read first", "fn g() {\n  each(1)\n  each = 2\n}\neach = { (x) -> x }\ng()", nil},
 		{"a fn whose binding is declared further out, then a write", "fn f() {\n  fn x() { 1 }\n  x = 2\n}\nx = 0\nf()", []string{"2:assign-outward"}},
 		{"a record whose binding is declared further out, then a write", "fn f() {\n  record P(a)\n  P = 2\n}\nP = 0\nf()", []string{"2:assign-outward"}},
-		{"a fn that stays local, then a write", "fn f() {\n  fn x() { 1 }\n  x = 2\n}\nf()", []string{"3:assign-to-declaration"}},
-		{"a fn that stays local, then a closure's write", "fn f() {\n  fn x() { 1 }\n  cb = { x = 3 }\n  cb()\n}\nf()", []string{"3:assign-to-declaration"}},
+		{"a fn that stays local, then a write", "fn f() {\n  fn x() { 1 }\n  x = 2\n}\nf()", []string{"3:error"}},
+		{"a fn that stays local, then a closure's write", "fn f() {\n  fn x() { 1 }\n  cb = { x = 3 }\n  cb()\n}\nf()", []string{"3:error"}},
 		{"a fn bound later in an enclosing function, then a write", "fn g() {\n  fn f() {\n    fn x() { 1 }\n    x = 2\n  }\n  x := 0\n  f()\n}\ng()", []string{"3:assign-outward"}},
-		{"a nested fn landing on an enclosing function's fn, then a write", "fn g() {\n  fn f() {\n    fn x() { 1 }\n    x = 2\n  }\n  fn x() { 3 }\n  f()\n}\ng()", []string{"3:assign-to-declaration", "4:assign-to-declaration"}},
-		{"a closure's fn, then a direct one", "fn outer(flag) {\n  x := 0\n  if flag {\n    cb = { fn x() { 1 } }\n    fn x() { 2 }\n    x := 2\n    cb()\n  }\n  x = 3\n}\nouter(true)", []string{"9:assign-to-declaration"}},
+		{"a nested fn landing on an enclosing function's fn, then a write", "fn g() {\n  fn f() {\n    fn x() { 1 }\n    x = 2\n  }\n  fn x() { 3 }\n  f()\n}\ng()", []string{"4:error"}},
+		{"a closure's fn, then a direct one", "fn outer(flag) {\n  x := 0\n  if flag {\n    cb = { fn x() { 1 } }\n    fn x() { 2 }\n    x := 2\n    cb()\n  }\n  x = 3\n}\nouter(true)", []string{"9:error"}},
 		{"a write before a later local, after a closure's fn", "fn outer() {\n  x := 0\n  {\n    cb = { fn x() { 1 } }\n    x = 5\n    x := 2\n    cb()\n    x\n  }\n  x\n}\nouter()", nil},
 		{"a file-level closure's fn records no site", "x := 0\ncb = { fn x() { 1 } }\ncb()\nx = 2\nx", nil},
-		{"a nested record reusing a binding", "fn outer() {\n  R := 0\n  record R(a)\n  R = 2\n  R\n}\nouter()", []string{"4:assign-to-declaration"}},
-		{"through an include mark, the declaration warning only", "fn json() { 1 }\nfn outer() {\n  include json\n  fn inner() { json = 1 }\n  inner()\n}\nouter()", []string{"3:assign-to-declaration", "4:assign-to-declaration"}},
+		{"a nested record reusing a binding", "fn outer() {\n  R := 0\n  record R(a)\n  R = 2\n  R\n}\nouter()", []string{"4:error"}},
+		{"through an include mark, the declaration error only", "fn json() { 1 }\nfn outer() {\n  include json\n  fn inner() { json = 1 }\n  inner()\n}\nouter()", []string{"3:error", "4:error"}},
 		{"a nested fn writing a file binding", "x = 0\nfn f() {\n  fn x() { 1 }\n  x = 1\n}\nf()", []string{"3:assign-outward", "4:assign-outward"}},
 		{"a nested fn before its function's own :=", "x = 0\nfn f() {\n  fn x() { 1 }\n  x := 2\n  x\n}\nfn g() { x = 3 }\nf()\ng()", []string{"7:assign-outward"}},
 		{"a later local the nested fn ran before", "x = 0\nfn f(flag) {\n  if flag { fn x() { 1 } }\n  x := 2\n  cb = { x = 3 }\n  cb()\n  x\n}\nf(true)", nil},
@@ -124,19 +127,14 @@ func TestAssignWarnings(t *testing.T) {
 		{"a local of the function itself", "fn f() {\n  x = 1\n  x = 2\n  x\n}\nf()", nil},
 		{"a for header is a loop variable", "i = 0\nfn f(xs) {\n  for i in xs { 0 }\n}\nf([1])", nil},
 		{"||= reads", "cache = nil\nfn f() { cache ||= 1 }\nf()", nil},
-		{"a write to a fn is the declaration warning only", "fn f() { 1 }\nfn g() { f = 2 }\ng()", []string{"2:assign-to-declaration"}},
+		{"a write to a fn is the declaration error only", "fn f() { 1 }\nfn g() { f = 2 }\ng()", []string{"2:error"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var got []string
-			for _, c := range codesOf(t, DefaultOptions(), tc.src) {
-				if strings.HasSuffix(c, ":assign-to-declaration") || strings.HasSuffix(c, ":assign-outward") {
-					got = append(got, c)
-				}
-			}
+			got := declCodes(t, tc.src)
 			if !slices.Equal(got, tc.want) {
-				t.Errorf("warnings = %v, want %v", got, tc.want)
+				t.Errorf("codes = %#v, want %#v", got, tc.want)
 			}
 		})
 	}
@@ -144,7 +142,7 @@ func TestAssignWarnings(t *testing.T) {
 
 func TestAssignWarningMessages(t *testing.T) {
 	t.Parallel()
-	prog, err := New(DefaultOptions()).Compile("w.mzs", "fn f() { 1 }\nf = 2\nrate = 1\nfn set() { rate = 2 }\nfn reset() { record rate(a) }\n[f, set, reset]")
+	prog, err := New(DefaultOptions()).Compile("w.mzs", "fn f() { 1 }\nfn f() { 2 }\nrecord P(a)\nrecord P(b)\nrate = 1\nfn set() { rate = 2 }\nfn reset() { record rate(a) }\n[f, P, set, reset]")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +151,8 @@ func TestAssignWarningMessages(t *testing.T) {
 		msgs = append(msgs, w.Msg)
 	}
 	want := []string{
-		"'f' is a function declared at 1:4; assigning to it replaces it",
+		"'f' is a function declared at 1:4; this function replaces it",
+		"'P' is a record declared at 3:8; this record replaces it",
 		"'=' assigns to 'rate' declared outside this function; use ':=' for a local",
 		"this record replaces 'rate' declared outside this function; rename it for a local",
 	}
@@ -162,23 +161,72 @@ func TestAssignWarningMessages(t *testing.T) {
 	}
 }
 
-// TestAssignWarningsAreStaged pins the compatibility step of RFC 0004: for one MINOR,
-// StrictWarnings leaves the two new codes alone, so a strict host's programs keep
-// compiling; any other warning still fails the compile.
-func TestAssignWarningsAreStaged(t *testing.T) {
+// TestDeclaredNamesAreConstant pins RFC 0004 part 3: a write to a name a named `fn` or a
+// `record` bound is a compile error, worded like a write to a `const`, wherever the
+// compile pass resolves it. Each program here compiled, with a warning, in 0.7.
+func TestDeclaredNamesAreConstant(t *testing.T) {
+	t.Parallel()
+	cases := []struct{ src, want string }{
+		{"fn f() { 1 }\nf = 2", "w.mzs:2:1: syntax: cannot assign to function 'f' (declared at 1:4); a declared name is constant, so use ':=' in an inner scope or another name"},
+		{"record P(x)\nP = 3", "w.mzs:2:1: syntax: cannot assign to record 'P' (declared at 1:8); a declared name is constant, so use ':=' in an inner scope or another name"},
+		{"fn h() { 1 }\nh := 5", "w.mzs:2:1: syntax: cannot assign to function 'h'"},
+		{"fn json() { 1 }\ninclude json", "w.mzs:2:9: syntax: cannot assign to function 'json'"},
+		{"record M(a); M := { (_) -> 1 }", "w.mzs:1:14: syntax: cannot assign to record 'M'"},
+		{"record M(a); x = M(1); M = 5", "w.mzs:1:24: syntax: cannot assign to record 'M'"},
+		{"fn f() { 1 }\nfn g() { f = 2 }\ng()", "w.mzs:2:10: syntax: cannot assign to function 'f'"},
+	}
+	for _, tc := range cases {
+		_, err := New(DefaultOptions()).Compile("w.mzs", tc.src)
+		if err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+			t.Errorf("compile %q: err = %v, want %q", tc.src, err, tc.want)
+		}
+	}
+}
+
+// TestAssignWarningsArePromoted pins the end of the staged change of RFC 0004: from
+// 0.8.0, StrictWarnings promotes assign-to-declaration and assign-outward like any
+// other code.
+func TestAssignWarningsArePromoted(t *testing.T) {
 	t.Parallel()
 	o := DefaultOptions()
 	o.StrictWarnings = true
-	in := New(o)
-	src := "fn f() { 1 }\nf = 2\nrate = 1\nfn set() { rate = 2 }\nset()\nf"
-	p, err := in.Compile("w.mzs", src)
+	for _, tc := range []struct{ src, want string }{
+		{"fn f() { 1 }\nfn f() { 2 }\nf()", "w.mzs:2:4: syntax: 'f' is a function declared at 1:4; this function replaces it"},
+		{"rate = 1\nfn set() { rate = 2 }\nset()", "w.mzs:2:12: syntax: '=' assigns to 'rate' declared outside this function; use ':=' for a local"},
+	} {
+		_, err := New(o).Compile("w.mzs", tc.src)
+		if err == nil || err.Error() != tc.want {
+			t.Errorf("compile %q: err = %v, want %q", tc.src, err, tc.want)
+		}
+	}
+}
+
+// declCodes is codesOf for the RFC 0004 rows: the assign-to-declaration and
+// assign-outward warnings as "line:code", or, when the compile fails, each error as
+// "line:error" — a write to a declared name is refused from 0.8.0 (part 3).
+func declCodes(t *testing.T, src string) []string {
+	t.Helper()
+	prog, err := New(DefaultOptions()).Compile("w.mzs", src)
 	if err != nil {
-		t.Fatalf("StrictWarnings promoted a staged warning: %v", err)
+		errs := []error{err}
+		if j, ok := err.(interface{ Unwrap() []error }); ok {
+			errs = j.Unwrap()
+		}
+		var out []string
+		for _, e := range errs {
+			var me *Error
+			if !errors.As(e, &me) || !strings.Contains(me.Msg, "a declared name is constant") {
+				t.Fatalf("compile %q: %v", src, err)
+			}
+			out = append(out, strconv.Itoa(me.Line)+":error")
+		}
+		return out
 	}
-	if len(p.Warnings()) != 2 {
-		t.Errorf("warnings = %v, want the two staged ones", p.Warnings())
+	var out []string
+	for _, w := range prog.Warnings() {
+		if w.Code == "assign-to-declaration" || w.Code == "assign-outward" {
+			out = append(out, strconv.Itoa(w.Line)+":"+w.Code)
+		}
 	}
-	if _, err := in.Compile("w.mzs", src+"\nfn g() {\n  dead = 1\n  0\n}"); err == nil {
-		t.Error("StrictWarnings: an unused-variable warning after the staged ones compiled")
-	}
+	return out
 }

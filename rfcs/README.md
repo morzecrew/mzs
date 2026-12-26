@@ -15,7 +15,7 @@ points back to, plus the defects that need a fix rather than a design.
 | [0001](0001-rest-and-spread.md) | Rest elements and spread: `a, *rest = xs`, `f(*xs)`, `[*a, x]`, `{**d, k: v}` — **landed** (#23) | language | M | P1 |
 | [0002](0002-dict-and-record-patterns.md) | Dict patterns in assignment, `match` and `for`; record shapes in `match` — **landed** (#24, #25); `mod.Name {…}` landed with 0003 (#27) | language | M | P1 |
 | [0003](0003-record-field-assignment.md) | Record fields: `m.amount = 5`, and `.field` across modules — **landed** (#26, #27) | language | S | P1 |
-| [0004](0004-const-bindings.md) | `const` — a binding that cannot be reassigned — the `const` statement **landed** (#46), and the `fn`/`record` and outward-`=` warnings (#47); the `fn`/`record` error to come in 0.8.0 | language | S | P2 |
+| [0004](0004-const-bindings.md) | `const` — a binding that cannot be reassigned — **landed** (#46, #47, #49): the `const` statement, the `fn`/`record` and outward-`=` warnings, and from 0.8.0 the `fn`/`record` write error | language | S | P2 |
 | [0005](0005-enum.md) | `enum` — a closed set of record shapes, and a `match` that is checked | language | M | P2 |
 | [0006](0006-open-ended-ranges.md) | Open-ended ranges and slices: `xs[1..]`, `xs[..3]` | language | S | P2 |
 | [0007](0007-labelled-loops.md) | Labelled `break` and `next` | language | S | P3 |

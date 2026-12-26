@@ -28,7 +28,7 @@ import (
 	"mzs/mzs"
 )
 
-const version = "mzs 0.7.1"
+const version = "mzs 0.8.0"
 
 // Exit codes (§15). 3 is separate from 1 so a supervisor can tell "this condition
 // is wrong" from "this condition ran away".
