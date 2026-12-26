@@ -293,6 +293,9 @@ type compiler struct {
 	// because a function body compiled before the rebinding may run after it and read
 	// a dict, or a script module, that has the member (§12.13).
 	rebound map[string]bool
+	// definedScopes is the extent of every scope that may bind `defined` (collectRebinds):
+	// only a call inside one of them can reach such a binding instead of the builtin.
+	definedScopes []span
 	// bound is every name the unit binds anywhere: an assignment, a `fn`, a parameter, a
 	// loop or `try` variable. It is what lets a method call compiled before the binding
 	// still try it at run time (§8.7), the way a prefix call reaches it by name.
@@ -361,46 +364,67 @@ func (c *compiler) collectBound(file *ast.Program) {
 // collectRebinds fills c.rebound. It over-approximates — a name that is only compared in
 // a match arm counts too — because the cost of a name it wrongly includes is a diagnostic
 // that arrives at run time instead of compile time, with the same text.
+//
+// It also records, in c.definedScopes, the extent of every scope that may hold a binding
+// of `defined`: such a binding shadows the builtin only for calls inside that scope.
 func (c *compiler) collectRebinds(file *ast.Program) {
 	c.rebound = map[string]bool{}
+	var blocks []span
+	var sites []int
+	// at notes a binding of name at off, scoped to the innermost block around it; within
+	// notes one scoped to the node it belongs to, as a parameter is to its function.
+	at := func(name string, off int) {
+		c.rebound[name] = true
+		if name == definedName {
+			sites = append(sites, off)
+		}
+	}
+	within := func(name string, n ast.Node) {
+		c.rebound[name] = true
+		if name == definedName {
+			c.definedScopes = append(c.definedScopes, span{n.Pos().Offset, n.End().Offset})
+		}
+	}
 	names := func(n ast.Node) {
 		if n == nil {
 			return
 		}
 		ast.Walk(n, func(m ast.Node) bool {
 			if id, ok := m.(*ast.Ident); ok {
-				c.rebound[id.Name] = true
+				at(id.Name, id.Pos().Offset)
 			}
 			return true
 		})
 	}
-	params := func(ps []ast.Param) {
+	params := func(ps []ast.Param, fn ast.Node) {
 		for _, p := range ps {
-			c.rebound[p.Name] = true
+			within(p.Name, fn)
 		}
 	}
 	ast.Walk(file, func(n ast.Node) bool {
 		switch d := n.(type) {
+		case *ast.BlockStmt:
+			blocks = append(blocks, span{d.Pos().Offset, d.End().Offset})
 		case *ast.AssignExpr:
 			if id, ok := d.Target.(*ast.Ident); ok {
-				c.rebound[id.Name] = true
+				at(id.Name, id.Pos().Offset)
 			}
 		case *ast.DestructureAssign:
 			names(d.Pattern)
 		case *ast.IncludeDecl:
 			if d.HasPath {
-				c.rebound[d.Name] = true
+				at(d.Name, d.Pos().Offset)
 			}
 		case *ast.FnDecl:
-			c.rebound[d.Name] = true
-			params(d.Params)
+			at(d.Name, d.Pos().Offset)
+			params(d.Params, d)
 		case *ast.FuncLit:
-			params(d.Params)
+			params(d.Params, d)
 		case *ast.RecordDecl:
-			c.rebound[d.Name] = true
+			at(d.Name, d.Pos().Offset)
 		case *ast.ForExpr:
-			c.rebound[d.KeyVar] = true
-			c.rebound[d.ValVar] = true
+			at(d.KeyVar, d.Pos().Offset)
+			at(d.ValVar, d.Pos().Offset)
 			if d.KeyPat != nil {
 				names(d.KeyPat)
 			}
@@ -408,7 +432,7 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 				names(d.ValPat)
 			}
 		case *ast.TryExpr:
-			c.rebound[d.Var] = true
+			at(d.Var, d.Pos().Offset)
 		case *ast.MatchExpr:
 			for _, arm := range d.Arms {
 				for _, p := range arm.Pats {
@@ -418,6 +442,33 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 		}
 		return true
 	})
+	// A binding made by `=`, `:=`, a declaration or a pattern lives in the innermost block
+	// around it, or in the file. Taking the block of the site, rather than of the scope the
+	// compile pass later settles on, can only make the extent larger.
+	for _, off := range sites {
+		in := span{0, math.MaxInt}
+		for _, b := range blocks {
+			if b.from <= off && off <= b.to && b.to-b.from < in.to-in.from {
+				in = b
+			}
+		}
+		c.definedScopes = append(c.definedScopes, in)
+	}
+}
+
+// span is an extent of the source as rune offsets, both ends included.
+type span struct{ from, to int }
+
+// definedReaches reports whether a binding of `defined` may be visible at off: whether
+// off lies in a scope that binds the name somewhere (collectRebinds). A binding written
+// later in such a scope counts, since a function body may run after it.
+func (c *compiler) definedReaches(off int) bool {
+	for _, s := range c.definedScopes {
+		if s.from <= off && off <= s.to {
+			return true
+		}
+	}
+	return false
 }
 
 // localCandidate reports whether a method call spelled name must try a binding of that
@@ -2217,10 +2268,10 @@ func (c *compiler) creditCallee(e ast.Expr) {
 			c.creditArgs(x.Args, x.Named)
 			return
 		case *ast.CallExpr:
-			if id, ok := x.Fn.(*ast.Ident); ok && id.Name == definedName && !c.known(id.Name) && !c.rebound[id.Name] && len(x.Args) == 1 {
+			if id, ok := x.Fn.(*ast.Ident); ok && id.Name == definedName && !c.known(id.Name) && !c.definedReaches(id.Pos().Offset) && len(x.Args) == 1 {
 				// The form call treats as a question about a name, not a read of it.
-				// A binding of defined anywhere in the unit can shadow it at run time
-				// (evalCallExpr looks the name up), so that case counts as a read.
+				// A binding of defined in a scope around the call can shadow it at run
+				// time (evalCallExpr looks the name up), so that case counts as a read.
 				switch x.Args[0].(type) {
 				case *ast.Ident, *ast.GlobalVar:
 					continue

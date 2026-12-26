@@ -70,6 +70,10 @@ func TestAssignWarnings(t *testing.T) {
 		{"a later binding of defined makes defined(k) an ordinary call that stops a callee", "d = [{ (x) -> x }]\nj = 0\nk = 0\nfn g() {\n  defined(j)[k]((k = 0))\n}\ndefined = { (v) -> d }\ng()", []string{"5:assign-outward"}},
 		{"a write after an include in a block still reaches the declaration", "fn json() { 1 }\nif true {\n  include json\n  json = 1\n}", []string{"3:error", "4:error"}},
 		{"a regex literal does not stop a callee's reads", "d = [{ (x) -> x }, { (x) -> x }]\nk = 1\nfn g() {\n  d[[/x/, k][1]]((k = 1))\n}\ng()", nil},
+		{"a defined parameter of another function does not shadow the builtin here", "k = fn(b) { fn(v) { v } }\nfn unrelated(defined) { defined }\nfn f() { defined(missing).k()((k = 0)) }\nf()", nil},
+		{"a defined parameter of the enclosing function does", "k = fn(b) { fn(v) { v } }\nj = 0\nfn g(defined) {\n  fn f() { defined(j).k()((k = 0)) }\n  f()\n}\ng(nil)", []string{"4:assign-outward"}},
+		{"a defined bound in a block around the call does", "k = fn(b) { fn(v) { v } }\nj = 0\nif true {\n  defined = { (x) -> x }\n  fn f() { defined(j).k()((k = 0)) }\n  f()\n}", []string{"5:assign-outward"}},
+		{"a defined bound in a sibling block does not", "k = fn(b) { fn(v) { v } }\nif true { defined = 1 }\nfn f() { defined(missing).k()((k = 0)) }\nf()", nil},
 		{"defined(k) in a callee does not read k", "k = 0\nfn f(flag) {\n  if flag { defined(k)(1) }\n  k = 1\n}\nf(false)", []string{"4:assign-outward"}},
 		{"a program's own defined does read its argument", "fn defined(v) { { (x) -> x } }\nk = 0\nfn f(flag) {\n  if flag { defined(k)(1) }\n  k = 1\n}\nf(false)", nil},
 		{"a literal callee is not a read of what its argument writes", "d = 1\nfn g() {\n  { (x) -> x }((d = 2))\n}\ng()", []string{"3:assign-outward"}},
@@ -190,6 +194,11 @@ func TestAssignWarningsArePromoted(t *testing.T) {
 	t.Parallel()
 	o := DefaultOptions()
 	o.StrictWarnings = true
+	// A parameter named defined in another function does not shadow the builtin in f, so
+	// the callee's .k() is read before the argument writes k: no assign-outward to promote.
+	if _, err := New(o).Compile("w.mzs", "k = fn(b) { fn(v) { v } }\nfn unrelated(defined) { defined }\nfn f() { defined(missing).k()((k = 0)) }\nf()"); err != nil {
+		t.Errorf("an unrelated defined parameter: %v", err)
+	}
 	for _, tc := range []struct{ src, want string }{
 		{"fn f() { 1 }\nfn f() { 2 }\nf()", "w.mzs:2:4: syntax: 'f' is a function declared at 1:4; this function replaces it"},
 		{"rate = 1\nfn set() { rate = 2 }\nset()", "w.mzs:2:12: syntax: '=' assigns to 'rate' declared outside this function; use ':=' for a local"},

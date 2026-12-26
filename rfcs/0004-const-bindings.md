@@ -172,10 +172,13 @@ the conservative side:
   would refuse the declaration statement's own second write (§8.2) or need a second kind of
   flag to tell the two apart.
 
-The post-merge review of #47 also noted that the shadowed-`defined` test of the
-assign-outward read walk is unit-wide (a parameter named `defined` anywhere makes the walk
-count `defined(k)`'s argument as a read). That can only hide a warning, never add a false
-one or an error, and is left for the next audit.
+Part 3 also narrows the shadowed-`defined` test of the assign-outward read walk, which
+the post-merge review of #47 found to be unit-wide. A parameter named `defined` in an
+unrelated function made `defined(j).k()((k = 0))` stop the walk at `defined(j)`, so the
+callee's read of `k` was missed and a false `assign-outward` reported — fatal under
+`StrictWarnings` now that the code is promoted. A binding of `defined` shadows the builtin
+only for calls inside the scope that holds it (a parameter's function, an assignment's or
+declaration's innermost block, or the file).
 
 **Left for a later RFC:** a module that `include … from` loads during a run is compiled then,
 and its warnings are not handed back to the host or printed by the CLI; `mzs --check`

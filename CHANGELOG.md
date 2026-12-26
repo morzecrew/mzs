@@ -50,6 +50,11 @@ a session's history as one program, so writing a function again at the prompt ke
 working. A declaration's binding is checked at compile time only; unlike a `const`'s, it
 carries no run-time flag.
 
+**Fixed.** A parameter named `defined` in one function no longer changes how another
+function's `defined(x)` is read by `assign-outward`. It made `fn f() { defined(j).k()((k =
+0)) }` report a false `assign-outward`, which `StrictWarnings` would now turn into a compile
+error. A binding of `defined` counts only for calls inside the scope that holds it.
+
 ## 0.7.1 — 2026-12-26
 
 Fixes to the RFC 0004 warnings that 0.7.0 shipped.
