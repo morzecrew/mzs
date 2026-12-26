@@ -412,16 +412,23 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 	// its own, any function a default up to and including its own builds (which runs
 	// once every name is bound), and the body, nil for a record.
 	params := func(ps []ast.Param, body *ast.BlockStmt, fields bool) {
+		seen := false
 		for i, p := range ps {
 			if p.Name != definedName {
 				// Only defined's extents are kept, so another name costs one write. A
-				// field is left out, as before: rebound is unit-wide, and a field named io
-				// would hide the withheld-member check on every io.rm in the file.
+				// field is left out, as on main: rebound is unit-wide, and a field named
+				// io would hide the withheld-member check on every io.rm in the file.
 				if !fields {
 					c.rebound[p.Name] = true
 				}
 				continue
 			}
+			// A parameter list may repeat a name. The first defined's extents hold every
+			// later one's, so only it is scanned, and the pass stays linear.
+			if seen {
+				continue
+			}
+			seen = true
 			var in []ast.Node
 			if body != nil {
 				in = append(in, body)
