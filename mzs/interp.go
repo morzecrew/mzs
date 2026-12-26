@@ -2228,7 +2228,15 @@ func (c *compiler) creditArgs(args []ast.Expr, named []ast.NamedArg) bool {
 // first part that could. A nil operand (`d[k]` has no second index) is pure.
 func (c *compiler) creditPure(e ast.Expr) bool {
 	switch x := e.(type) {
-	case nil, *ast.NilLit, *ast.BoolLit, *ast.IntLit, *ast.FloatLit, *ast.StrLit:
+	case nil, *ast.NilLit, *ast.BoolLit, *ast.IntLit, *ast.FloatLit:
+		return true
+	case *ast.StrLit:
+		// An interpolated part is an expression like any other, in source order.
+		for _, part := range x.Parts {
+			if !c.creditPure(part.Expr) {
+				return false
+			}
+		}
 		return true
 	case *ast.Ident:
 		c.creditRead(x)
