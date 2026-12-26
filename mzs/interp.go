@@ -2215,6 +2215,12 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 	} else {
 		n.Recv = c.expr(n.Recv)
 	}
+	if !module && c.known(n.Name) && !c.knownModule(n.Name) {
+		// Every branch below credits a known name as read; it stands before the
+		// arguments, so it is read first in source order, which assign-outward counts
+		// (§17): `xs.each((each = g))` reads each before writing it.
+		c.markUsed(n.Name)
+	}
 	if n.Safe {
 		// `?.` on nil evaluates none of its arguments.
 		c.maybe++
