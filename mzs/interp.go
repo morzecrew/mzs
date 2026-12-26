@@ -1,6 +1,7 @@
 package mzs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -527,7 +528,7 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 	// innermost block around it, or in the file. Taking the block of the site, rather than
 	// of the scope the compile pass later settles on, can only make the extent larger.
 	// Blocks nest, so one pass in source order with a stack of the open ones finds each.
-	slices.SortFunc(blocks, func(a, b span) int { return a.from - b.from })
+	slices.SortFunc(blocks, func(a, b span) int { return cmp.Compare(a.from, b.from) })
 	slices.Sort(sites)
 	var open []span
 	bi := 0
@@ -547,6 +548,18 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 		}
 		c.definedScopes = append(c.definedScopes, in)
 	}
+	// Only whether some extent holds an offset is asked, so their union is kept: sorted,
+	// disjoint, searched in log time however many bindings and calls a unit has.
+	slices.SortFunc(c.definedScopes, func(a, b span) int { return cmp.Compare(a.from, b.from) })
+	merged := c.definedScopes[:0]
+	for _, sp := range c.definedScopes {
+		if n := len(merged); n > 0 && sp.from <= merged[n-1].to {
+			merged[n-1].to = max(merged[n-1].to, sp.to)
+			continue
+		}
+		merged = append(merged, sp)
+	}
+	c.definedScopes = merged
 }
 
 // span is an extent of the source as rune offsets, both ends included.
@@ -556,12 +569,8 @@ type span struct{ from, to int }
 // off lies in a scope that binds the name somewhere (collectRebinds). A binding written
 // later in such a scope counts, since a function body may run after it.
 func (c *compiler) definedReaches(off int) bool {
-	for _, s := range c.definedScopes {
-		if s.from <= off && off <= s.to {
-			return true
-		}
-	}
-	return false
+	i := sort.Search(len(c.definedScopes), func(i int) bool { return c.definedScopes[i].to >= off })
+	return i < len(c.definedScopes) && c.definedScopes[i].from <= off
 }
 
 // localCandidate reports whether a method call spelled name must try a binding of that
