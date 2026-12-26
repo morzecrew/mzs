@@ -253,6 +253,11 @@ false
 Compile without running: report errors and warnings, print `<name>: ok` on stdout and exit
 0, or exit 1 with the diagnostics on stderr.
 
+It checks the file it is given. A module that `include name from "./file.mzs"` loads is
+compiled when the include runs, so neither `--check` on the entry script nor running it
+shows that module's warnings: check each module file too (`mzs --check lib.mzs`), which
+matters before 0.8.0 turns `assign-to-declaration` into an error (RFC 0004).
+
 ```sh
 $ mzs --check examples/05_arrays_pipeline.mzs
 examples/05_arrays_pipeline.mzs: ok
