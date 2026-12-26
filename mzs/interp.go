@@ -504,11 +504,17 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 				at(d.Name, d.Pos().Offset)
 			}
 		case *ast.FnDecl:
+			// Its defaults run in the call's own scope, so what they bind lives in the
+			// function. The extent starts past the name, which binds outside.
+			blocks = append(blocks, span{d.Pos().Offset + 1, d.End().Offset})
 			at(d.Name, d.Pos().Offset)
 			params(d.Params, d.Body, false)
 		case *ast.FuncLit:
+			blocks = append(blocks, span{d.Pos().Offset + 1, d.End().Offset})
 			params(d.Params, d.Body, false)
 		case *ast.RecordDecl:
+			// The same for a constructor's field defaults.
+			blocks = append(blocks, span{d.Pos().Offset + 1, d.End().Offset})
 			at(d.Name, d.Pos().Offset)
 			params(d.Fields, nil, true)
 		case *ast.ForExpr:
