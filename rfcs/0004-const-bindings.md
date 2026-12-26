@@ -132,7 +132,12 @@ this one MINOR:
   write to that binding is then not reported; missing it is the safe side, because 0.8.0
   makes the warning an error. When such a declaration reaches its named function's own
   binding, neither it nor that later write is reported. In every other case the warning
-  sits on the declaration that reaches outward, and renaming it is the fix.
+  sits on the declaration that reaches outward, and renaming it is the fix. A `fn` or
+  `record` that binds a name nothing bound yet when its function is compiled is decided
+  when the binding settles: if one declared further out receives it, it is
+  `assign-outward`, and a later write to the name in that function is not reported
+  (renaming the declaration is again the fix); if it stays a local, a later write is
+  `assign-to-declaration`.
 * `assign-outward`: a plain `=` (or a destructuring `=`, or a nested named `fn` or
   `record`) in a named `fn`'s body writing a binding outside that function, with no read of
   the name earlier in the body. A compound operator reads its target before its value

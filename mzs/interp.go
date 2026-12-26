@@ -204,6 +204,11 @@ type cscope struct {
 type declSite struct {
 	pos  token.Pos
 	kind string
+	// prov is the declaration's own pending write when it is provisional: a `fn` or
+	// `record` in a function body that bound a name nothing bound yet. It makes a local
+	// only if the name is still unbound when it runs; a binding declared further out
+	// receives it instead (§8.2). Writes that reach the site wait on it (RFC 0004).
+	prov *pendingWrite
 }
 
 // pendingWrite is a write inside a function body. The body runs when it is called, so
@@ -227,6 +232,15 @@ type pendingWrite struct {
 	// kind is "function" or "record" for the write a named `fn` or a `record` makes to a
 	// binding outside it, "" for an assignment; it only words assign-outward.
 	kind string
+	// after holds the later writes that reached this provisional declaration's site
+	// (declSite.prov). They are assign-to-declaration only if it stays a local.
+	after []declAfter
+}
+
+// declAfter is a write waiting on a provisional declaration: where it is, and the site.
+type declAfter struct {
+	pos  token.Pos
+	site declSite
 }
 
 type compiler struct {
@@ -627,7 +641,7 @@ func (c *compiler) writeKnown(name string, pos token.Pos) {
 				return
 			}
 			if d, ok := s.decls[name]; ok && !crossed {
-				c.declWarn(name, pos, d)
+				c.declWarnAt(name, pos, d)
 				return
 			}
 			break
@@ -646,7 +660,27 @@ func (c *compiler) noteDecl(name string, pos token.Pos, kind string) {
 	if c.scope.decls == nil {
 		c.scope.decls = map[string]declSite{}
 	}
-	c.scope.decls[name] = declSite{pos: pos, kind: kind}
+	d := declSite{pos: pos, kind: kind}
+	if n := len(c.scope.pending); n > 0 {
+		if w := c.scope.pending[n-1]; w.own && w.name == name && w.pos == pos {
+			d.prov = w
+		}
+	}
+	c.scope.decls[name] = d
+}
+
+// declWarnAt is declWarn for a write that reached d: now, unless d is provisional, in
+// which case the write waits on the declaration's own write. If that write reaches a
+// binding further out, the name was never the declaration's, and the write that
+// reaches that binding has had its say (RFC 0004).
+func (c *compiler) declWarnAt(name string, pos token.Pos, d declSite) {
+	if d.prov != nil {
+		if pos != d.pos {
+			d.prov.after = append(d.prov.after, declAfter{pos: pos, site: d})
+		}
+		return
+	}
+	c.declWarn(name, pos, d)
 }
 
 // declWarn is assign-to-declaration (RFC 0004): a write to a name a named `fn` or a
@@ -721,7 +755,7 @@ func (c *compiler) settlePending() {
 			continue
 		}
 		if d, ok := s.decls[w.name]; ok && w.deferred {
-			c.declWarn(w.name, w.pos, d)
+			c.declWarnAt(w.name, w.pos, d)
 			continue
 		}
 		if s.names[w.name] && !s.marks[w.name] && (s != w.scope || !w.own) {
@@ -737,6 +771,14 @@ func (c *compiler) settlePending() {
 	s.pending = nil
 	if s.parent != nil {
 		s.parent.pending = append(s.parent.pending, up...)
+		return
+	}
+	// A provisional declaration that rose this far met no binding: it made its local,
+	// so the writes waiting on it did replace the function or record.
+	for _, w := range up {
+		for _, a := range w.after {
+			c.declWarn(w.name, a.pos, a.site)
+		}
 	}
 }
 
@@ -1210,8 +1252,8 @@ func (c *compiler) fnName(n *ast.FnDecl) {
 	if !c.known(n.Name) {
 		c.declare(n.Name)
 		c.bindAt(n.Name, n.NamePos, resolve.Fn, resolve.Name)
-		c.noteDecl(n.Name, n.NamePos, "function")
 		c.notePending(n.Name, n.NamePos, true)
+		c.noteDecl(n.Name, n.NamePos, "function")
 		c.declWrite(n.Name, n.NamePos, "function")
 		return
 	}
@@ -1333,8 +1375,8 @@ func (c *compiler) record(n *ast.RecordDecl) {
 	if !c.known(n.Name) {
 		c.declare(n.Name)
 		c.bindAt(n.Name, n.NamePos, resolve.Record, resolve.Name)
-		c.noteDecl(n.Name, n.NamePos, "record")
 		c.notePending(n.Name, n.NamePos, true)
+		c.noteDecl(n.Name, n.NamePos, "record")
 		c.declWrite(n.Name, n.NamePos, "record")
 	} else {
 		c.writeKnown(n.Name, n.NamePos)
@@ -1770,7 +1812,7 @@ func (c *compiler) assign(n *ast.AssignExpr) {
 				c.constError(t.Name, t.Start, d)
 			}
 			if d, ok := c.scope.decls[t.Name]; ok {
-				c.declWarn(t.Name, t.Start, d)
+				c.declWarnAt(t.Name, t.Start, d)
 			}
 			c.declare(t.Name)
 			c.bindAt(t.Name, t.Start, resolve.Declared, resolve.Name)
@@ -1894,7 +1936,7 @@ func (c *compiler) target(t *ast.Ident, op token.Kind, use resolve.UseKind) {
 			c.constError(t.Name, t.Start, d)
 		}
 		if d, ok := c.scope.decls[t.Name]; ok && !c.loopHeader {
-			c.declWarn(t.Name, t.Start, d)
+			c.declWarnAt(t.Name, t.Start, d)
 		}
 	}
 	if op == token.DECLARE || !c.known(t.Name) {
