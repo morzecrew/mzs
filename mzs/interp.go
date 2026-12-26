@@ -659,6 +659,21 @@ func (c *compiler) declWarn(name string, pos token.Pos, d declSite) {
 	c.warnAt(pos, "assign-to-declaration", "'%s' is a %s declared at %d:%d; assigning to it replaces it", name, d.kind, d.pos.Line, d.pos.Col)
 }
 
+// retractDecl undoes the declaration site a closure's nested fn or record recorded on the
+// binding outside it when that declaration settles on a binding written between the two:
+// noteDeclAt ran before that binding was compiled, and the write is decided as reaching the
+// nearer one (RFC 0004).
+func (c *compiler) retractDecl(from *cscope, w *pendingWrite) {
+	for s := from; s != nil; s = s.parent {
+		if s.names[w.name] && !s.marks[w.name] {
+			if d, ok := s.decls[w.name]; ok && d.pos == w.pos {
+				delete(s.decls, w.name)
+			}
+			return
+		}
+	}
+}
+
 // warnOutward is assign-outward (RFC 0004): a plain `=` in a named function's body that
 // writes a binding outside that function which the body has not read first. A counter
 // (`n = n + 1`, `n += 1`) reads first and stays quiet; a closure inside the function is
@@ -727,6 +742,9 @@ func (c *compiler) settlePending() {
 		if s.names[w.name] && !s.marks[w.name] && (s != w.scope || !w.own) {
 			if _, decl := s.decls[w.name]; w.outside && !w.read && !decl {
 				c.warnOutward(w)
+			}
+			if w.kind != "" {
+				c.retractDecl(s.parent, w)
 			}
 			continue
 		}

@@ -29,6 +29,8 @@ func TestAssignWarnings(t *testing.T) {
 		{"a nested fn reusing a binding", "fn outer() {\n  f := 0\n  fn f() { 1 }\n  f = 2\n  f\n}\nouter()", []string{"4:assign-to-declaration"}},
 		{"a same-scope include of a fn's name", "fn json() { 1 }\ninclude json\njson", []string{"2:assign-to-declaration"}},
 		{"a closure's fn reusing its function's binding", "fn outer() {\n  x := 0\n  cb = { fn x() { 1 } }\n  cb()\n  x = 2\n  x\n}\nouter()", []string{"5:assign-to-declaration"}},
+		{"a closure's fn settling on a binding between", "fn outer(flag) {\n  x := 0\n  if flag {\n    cb = { fn x() { 1 } }\n    x := 2\n    cb()\n    x\n  }\n  x = 3\n  x\n}\nouter(true)", nil},
+		{"a closure's record settling on a binding between", "fn outer(flag) {\n  x := 0\n  if flag {\n    cb = { record x(a) }\n    x := 2\n    cb()\n    x\n  }\n  x = 3\n  x\n}\nouter(true)", nil},
 		{"a file-level closure's fn records no site", "x := 0\ncb = { fn x() { 1 } }\ncb()\nx = 2\nx", nil},
 		{"a nested record reusing a binding", "fn outer() {\n  R := 0\n  record R(a)\n  R = 2\n  R\n}\nouter()", []string{"4:assign-to-declaration"}},
 		{"through an include mark, the declaration warning only", "fn json() { 1 }\nfn outer() {\n  include json\n  fn inner() { json = 1 }\n  inner()\n}\nouter()", []string{"3:assign-to-declaration", "4:assign-to-declaration"}},
