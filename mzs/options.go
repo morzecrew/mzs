@@ -107,7 +107,10 @@ type LinkStater interface {
 // There is exactly one semantics (§9): no strict mode, no compat mode, no Options.Compat
 // and therefore no field here that changes what a program means.
 type Options struct {
-	// StrictWarnings promotes Program.Warnings to compile errors.
+	// StrictWarnings promotes Program.Warnings to compile errors, except the codes a
+	// staged break has not promoted yet: in 0.7.0, assign-to-declaration and
+	// assign-outward (RFC 0004, §17). A host that needs a warning-free program reads
+	// Program.Warnings as well.
 	StrictWarnings bool
 	// AllowWarnings drops the warnings with these codes (§17) before StrictWarnings
 	// sees them: a host that promotes warnings can still opt out of one rule. A code

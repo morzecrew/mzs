@@ -659,21 +659,6 @@ func (c *compiler) declWarn(name string, pos token.Pos, d declSite) {
 	c.warnAt(pos, "assign-to-declaration", "'%s' is a %s declared at %d:%d; assigning to it replaces it", name, d.kind, d.pos.Line, d.pos.Col)
 }
 
-// retractDecl undoes the declaration site a closure's nested fn or record recorded on the
-// binding outside it when that declaration settles on a binding written between the two:
-// noteDeclAt ran before that binding was compiled, and the write is decided as reaching the
-// nearer one (RFC 0004).
-func (c *compiler) retractDecl(from *cscope, w *pendingWrite) {
-	for s := from; s != nil; s = s.parent {
-		if s.names[w.name] && !s.marks[w.name] {
-			if d, ok := s.decls[w.name]; ok && d.pos == w.pos {
-				delete(s.decls, w.name)
-			}
-			return
-		}
-	}
-}
-
 // warnOutward is assign-outward (RFC 0004): a plain `=` in a named function's body that
 // writes a binding outside that function which the body has not read first. A counter
 // (`n = n + 1`, `n += 1`) reads first and stays quiet; a closure inside the function is
@@ -742,9 +727,6 @@ func (c *compiler) settlePending() {
 		if s.names[w.name] && !s.marks[w.name] && (s != w.scope || !w.own) {
 			if _, decl := s.decls[w.name]; w.outside && !w.read && !decl {
 				c.warnOutward(w)
-			}
-			if w.kind != "" {
-				c.retractDecl(s.parent, w)
 			}
 			continue
 		}
@@ -1244,16 +1226,10 @@ func (c *compiler) fnName(n *ast.FnDecl) {
 // function is not given the site: which binding the declaration writes depends on when
 // the body runs, so its write is an outward one instead (declWrite).
 func (c *compiler) noteDeclAt(name string, pos token.Pos, kind string) {
-	// A closure is part of the named function around it (assign-outward reads it the same
-	// way), so only that function's boundary stops the search; with no named function
-	// around, a closure's body runs when it is called and its own boundary stops it.
-	named := false
-	for s := c.scope; s != nil; s = s.parent {
-		if s.named {
-			named = true
-			break
-		}
-	}
+	// Any function boundary stops the search, a closure's included: which binding a body's
+	// declaration reaches is decided when the body runs, so a site recorded across one could
+	// name a binding the declaration never writes. Missing that warning is the conservative
+	// side, as 0.8.0 makes assign-to-declaration an error (RFC 0004).
 	for s := c.scope; s != nil; s = s.parent {
 		if s.names[name] && !s.marks[name] {
 			if _, ok := s.decls[name]; !ok {
@@ -1264,7 +1240,7 @@ func (c *compiler) noteDeclAt(name string, pos token.Pos, kind string) {
 			}
 			return
 		}
-		if s.fn && (s.named || !named) {
+		if s.fn {
 			return
 		}
 	}

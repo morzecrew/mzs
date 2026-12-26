@@ -126,8 +126,11 @@ this one MINOR:
   order picked the wrong code. That write is decided like any other function-body write:
   a `const` it reaches is still an error and a `fn` or `record` it reaches is still
   `assign-to-declaration`, and otherwise it is `assign-outward` unless the function read
-  the name first. A closure inside a named function is part of it here too: a `fn` in the
-  closure that writes the function's own binding is that binding's declaration. That is the conservative
+  the name first. A `fn` or `record` in a closure records no declaration site for a binding
+  outside the closure, not even its own function's: which binding it writes depends on when
+  the closure runs, and a site recorded early can name a binding it never writes. A later
+  write to that binding is then not reported; missing it is the safe side, because 0.8.0
+  makes the warning an error. That is the conservative
   choice: the warning sits on the declaration that reaches outward, and renaming it is the
   fix.
 * `assign-outward`: a plain `=` (or a destructuring `=`, or a nested named `fn` or
@@ -149,6 +152,12 @@ this one MINOR:
 
 **Still to come (part 3, in 0.8.0):** promote both codes under `StrictWarnings`, and make
 a write `assign-to-declaration` reports a compile error, as a write to a `const` is.
+
+**Left for a later RFC:** a module that `include … from` loads during a run is compiled then,
+and its warnings are not handed back to the host or printed by the CLI; `mzs --check`
+checks only the file it is given, and a module that resolves includes through its entry's
+root may not compile on its own. A loader that surfaces a module's warnings, or a
+recursive `--check`, needs a new host API and belongs in the next audit pack.
 
 ## Alternatives
 

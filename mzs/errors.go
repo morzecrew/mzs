@@ -182,7 +182,8 @@ func FormatTrace(stack []Frame) []string {
 }
 
 // Warning is a non-fatal diagnostic produced at compile time (§11.5, §17).
-// Options.StrictWarnings promotes the whole set to a compile error.
+// Options.StrictWarnings promotes the set to a compile error, except the codes a staged
+// break has not promoted yet (Options.StrictWarnings lists them).
 //
 // Code names the rule — `unused-variable`, `unreachable` — and, unlike Msg, is stable
 // (§21.1): it is what a `# mzs:allow` comment, Options.AllowWarnings and an editor's

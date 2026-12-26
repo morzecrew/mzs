@@ -256,7 +256,9 @@ Compile without running: report errors and warnings, print `<name>: ok` on stdou
 It checks the file it is given. A module that `include name from "./file.mzs"` loads is
 compiled when the include runs, so neither `--check` on the entry script nor running it
 shows that module's warnings: check each module file too (`mzs --check lib.mzs`), which
-matters before 0.8.0 turns `assign-to-declaration` into an error (RFC 0004).
+matters before 0.8.0 turns `assign-to-declaration` into an error (RFC 0004). A module that
+includes files through its entry's directory (`../`) may not compile on its own: that
+error means the check did not run, not that the module is clean.
 
 ```sh
 $ mzs --check examples/05_arrays_pipeline.mzs
