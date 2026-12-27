@@ -1353,19 +1353,33 @@ func sameChecked(before, after *resolve.Result) bool {
 	if len(before.Checked) != len(after.Checked) {
 		return false
 	}
-	index := func(r *resolve.Result, at token.Pos) int {
+	if len(before.Checked) == 0 {
+		return true
+	}
+	// Each result's bindings are indexed by position once, the first binding at a
+	// position winning, so the comparison is linear in the file rather than in bindings
+	// times matches.
+	positions := func(r *resolve.Result) map[token.Pos]int {
+		m := make(map[token.Pos]int, len(r.Bindings))
+		for i, b := range r.Bindings {
+			if _, ok := m[b.Pos]; !ok {
+				m[b.Pos] = i
+			}
+		}
+		return m
+	}
+	index := func(m map[token.Pos]int, at token.Pos) int {
 		if !at.IsValid() {
 			return -1
 		}
-		for i, b := range r.Bindings {
-			if b.Pos == at {
-				return i
-			}
+		if i, ok := m[at]; ok {
+			return i
 		}
 		return -2
 	}
+	bm, am := positions(before), positions(after)
 	for i := range before.Checked {
-		if index(before, before.Checked[i]) != index(after, after.Checked[i]) {
+		if index(bm, before.Checked[i]) != index(am, after.Checked[i]) {
 			return false
 		}
 	}
