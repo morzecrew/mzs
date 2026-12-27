@@ -101,6 +101,8 @@ func TestAssignWarnings(t *testing.T) {
 		{"a later defined parameter reaches an async fn awaited with ?.", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = (async fn() { defined(j).k()((k = 0)) })()?.await, defined = fn(v) { true }) {\n  a\n}\nf()", []string{"3:assign-outward"}},
 		{"a later defined parameter does not reach an async fn awaited while another record's field is named await", "k = fn(b) { fn(v) { v } }\nj = 0\nrecord R(await = 1)\nfn f(a = (async fn() { defined(j).k()((k = 0)) })().await, defined = fn(v) { true }) {\n  a\n}\nf()", nil},
 		{"a later defined field reaches an async fn awaited while its own record has a field named await", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f() {\n  record R(await = fn(t) { t }, a = (async fn() { defined(j).k()((k = 0)) })().await, defined = fn(v) { true })\n  R().a\n}\nf()", []string{"4:assign-outward"}},
+		{"a later defined parameter reaches an async fn awaited in a function nested after a field named await", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f() {\n  record R(await = fn(t) { t }, g = fn(a = (async fn() { defined(j).k()((k = 0)) })().await, defined = fn(v) { true }) { a })\n  R().g()\n}\nf()", []string{"4:assign-outward"}},
+		{"a later defined field does not reach an async fn awaited in a default before a field named await", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f() {\n  record R(a = (async fn() { defined(j).k()((k = 0)) })().await, await = fn(t) { t }, defined = fn(v) { true })\n  R().a\n}\nf()", nil},
 		{"a later defined parameter does not reach a named fn called once while an unrelated name is only written", "k = fn(b) { fn(v) { v } }\nj = 0\nfn other() { g := 1 }\nfn f(a = (fn g() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) {\n  a\n}\nf()", nil},
 		{"a later defined parameter does not reach a named fn called once while a pattern only writes its name", "k = fn(b) { fn(v) { v } }\nj = 0\nfn other() { g, h := [1, 2] }\nfn f(a = (fn g() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) {\n  a\n}\nf()", nil},
 		{"a later defined parameter reaches a named fn called once and read by a compound write", "k = fn(b) { fn(v) { v } }\nj = 0\nfn other() { g := 1\n  g += 1 }\nfn f(a = (fn g() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) {\n  a\n}\nf()", []string{"5:assign-outward"}},
@@ -417,5 +419,24 @@ func TestRecordArmRecompileRecordsOnce(t *testing.T) {
 	}
 	if n != 1 {
 		t.Errorf("bindings of g = %d, want 1", n)
+	}
+}
+
+// A re-compile for a guarded record arm reuses what the first pass read of the includes:
+// the loader is called once per include in a Compile, as CompileIncludes promises.
+func TestRecordArmRecompileLoadsOnce(t *testing.T) {
+	calls := 0
+	o := DefaultOptions()
+	o.CompileIncludes = true
+	o.ModuleLoader = func(from, path string) (string, string, error) {
+		calls++
+		return path, "export record R(a)\n", nil
+	}
+	src := "include lib from \"lib\"\nrecord R(a)\nfn h(R) {\n  match 1 { R {it} if (defined := fn(v) { true }) != nil -> 0 }\n  lib.R(1)\n}\nh(fn(c) { 1 })"
+	if _, err := New(o).Compile("w.mzs", src); err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	if calls != 1 {
+		t.Errorf("loader calls = %d, want 1", calls)
 	}
 }

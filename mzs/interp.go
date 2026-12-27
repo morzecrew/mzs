@@ -88,8 +88,8 @@ func (in *Interp) compilePass(name, src string, file *ast.Program) ([]Warning, e
 // compileRecorded is compilePass telling rec, when it is not nil, which binding each
 // name reaches (internal/resolve).
 func (in *Interp) compileRecorded(name, src string, file *ast.Program, rec *resolve.Recorder) ([]Warning, error) {
-	warns, redo, err := in.compileOnce(name, src, file, rec, nil)
-	if redo == nil {
+	first, warns, err := in.compileOnce(name, src, file, rec, nil)
+	if first.redo == nil {
 		return warns, err
 	}
 	// A record arm's guard was given the wrong extent before the walk said what its name
@@ -103,18 +103,23 @@ func (in *Interp) compileRecorded(name, src string, file *ast.Program, rec *reso
 	if rec != nil {
 		*rec = resolve.Recorder{}
 	}
-	warns, _, err = in.compileOnce(name, src, again, rec, redo)
+	_, warns, err = in.compileOnce(name, src, again, rec, first)
 	*file = *again
 	return warns, err
 }
 
-// compileOnce is one compile pass. armKinds, when set, says for each record-pattern arm
-// with a guard whether its name reaches a record; redo, when not nil, is that answer for
-// every such arm whose guess before the walk was wrong.
-func (in *Interp) compileOnce(name, src string, file *ast.Program, rec *resolve.Recorder, armKinds map[int]bool) ([]Warning, map[int]bool, error) {
-	c := &compiler{in: in, file: name, top: file.Stmts, src: src, rec: rec, armKinds: armKinds}
+// compileOnce is one compile pass; the compiler it returns says, in redo, which guarded
+// record-pattern arms the walk resolved otherwise than collectRebinds guessed. A pass
+// after one such, prev, is told those answers and reuses what prev read of the includes,
+// so the loader is still called once per include.
+func (in *Interp) compileOnce(name, src string, file *ast.Program, rec *resolve.Recorder, prev *compiler) (*compiler, []Warning, error) {
+	c := &compiler{in: in, file: name, top: file.Stmts, src: src, rec: rec}
 	c.collectFields(file)
-	if in.opts.CompileIncludes {
+	switch {
+	case prev != nil:
+		c.armKinds = prev.redo
+		c.imports, c.importedFields, c.importFails, c.twice = prev.imports, prev.importedFields, prev.importFails, prev.twice
+	case in.opts.CompileIncludes:
 		c.collectImports(file)
 	}
 	c.collectBound(file)
@@ -149,12 +154,12 @@ func (in *Interp) compileOnce(name, src string, file *ast.Program, rec *resolve.
 	file.FrameSize = c.scope.size
 	c.pop()
 	if len(c.errs) == 1 {
-		return nil, c.redo, c.errs[0]
+		return c, nil, c.errs[0]
 	}
 	if len(c.errs) > 0 {
-		return nil, c.redo, errors.Join(c.errs...)
+		return c, nil, errors.Join(c.errs...)
 	}
-	return c.warns, c.redo, nil
+	return c, c.warns, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -408,7 +413,7 @@ func (c *compiler) collectBound(file *ast.Program) {
 // spellings are not bindings: a method name right after `.` or `?.`, and a call
 // `await(…)`, which is the same method by UFCS — unless `fn` or `record` comes before it,
 // which declares the name. A record field named await is not one either: it binds only
-// in that record's own defaults, which collectRebinds treats apart (awaitFields). With no
+// in the defaults after it, which collectRebinds treats apart (awaitSpans). With no
 // source to scan the answer is no.
 func (c *compiler) builtinAwait(fields map[int]bool) bool {
 	if c.src == "" || c.hasFunc("await") {
@@ -443,9 +448,11 @@ func (c *compiler) builtinAwait(fields map[int]bool) bool {
 // of `defined`: such a binding shadows the builtin only for calls inside that scope.
 func (c *compiler) collectRebinds(file *ast.Program) {
 	c.rebound, c.named = map[string]bool{}, map[string]bool{}
-	// awaitFields is where a record declares a field named await, and awaitRecords the
-	// records that do: such a field binds in that record's defaults only.
-	awaitFields, awaitRecords := map[int]bool{}, map[*ast.RecordDecl]bool{}
+	// awaitFields is where a record declares a field named await. Such a field binds in
+	// the defaults after it, and in whatever those defaults build: awaitSpans holds
+	// their extents, where `.await` may reach the field instead of the task method.
+	awaitFields := map[int]bool{}
+	var awaitSpans []span
 	var read func(ast.Node) bool
 	// written walks an assignment's target: a bare name there is written, not read, and
 	// what else the target holds (an index, a field's receiver) is read.
@@ -501,10 +508,14 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 			ast.Walk(t.Value, read)
 			return false
 		case *ast.RecordDecl:
+			bound := false
 			for _, f := range t.Fields {
+				if bound && f.Default != nil {
+					awaitSpans = append(awaitSpans, span{f.Default.Pos().Offset, f.Default.End().Offset})
+				}
 				if f.Name == "await" {
 					awaitFields[f.NamePos.Offset] = true
-					awaitRecords[t] = true
+					bound = true
 				}
 			}
 		}
@@ -563,7 +574,14 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 	// An async one's body runs later, as a task, unless the call is awaited on the spot:
 	// the task method `.await` waits for it before the next default binds.
 	awaitedAnywhere := c.builtinAwait(awaitFields)
-	deferred := func(x ast.Node, awaited bool, add func(ast.Node)) {
+	deferred := func(x ast.Node, add func(ast.Node)) {
+		awaited := awaitedAnywhere
+		for _, sp := range awaitSpans {
+			if off := x.Pos().Offset; sp.from <= off && off <= sp.to {
+				awaited = false
+				break
+			}
+		}
 		var visit func(ast.Node) bool
 		// call walks what calling t runs at once and adds what it leaves for later. It
 		// reports false when t's callee is not a literal called on the spot.
@@ -618,7 +636,7 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 	// (§8.7), so a default sees only those before it: a name reaches the defaults after
 	// its own, any function a default up to and including its own builds (which runs
 	// once every name is bound), and the body, nil for a record.
-	params := func(ps []ast.Param, body *ast.BlockStmt, fields bool, awaited bool) {
+	params := func(ps []ast.Param, body *ast.BlockStmt, fields bool) {
 		seen := false
 		for i, p := range ps {
 			if p.Name != definedName {
@@ -646,7 +664,7 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 				case j > i:
 					in = append(in, q.Default)
 				default:
-					deferred(q.Default, awaited, func(m ast.Node) { in = append(in, m) })
+					deferred(q.Default, func(m ast.Node) { in = append(in, m) })
 				}
 			}
 			within(p.Name, in...)
@@ -709,18 +727,18 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 				fns = append(fns, fnScope{span{d.Body.Pos().Offset, d.Body.End().Offset}, d.Params})
 			}
 			at(d.Name, d.Pos().Offset)
-			params(d.Params, d.Body, false, awaitedAnywhere)
+			params(d.Params, d.Body, false)
 		case *ast.FuncLit:
 			blocks = append(blocks, span{d.Pos().Offset + 1, d.End().Offset})
 			if d.Body != nil {
 				fns = append(fns, fnScope{span{d.Body.Pos().Offset, d.Body.End().Offset}, d.Params})
 			}
-			params(d.Params, d.Body, false, awaitedAnywhere)
+			params(d.Params, d.Body, false)
 		case *ast.RecordDecl:
 			// The same for a constructor's field defaults.
 			blocks = append(blocks, span{d.Pos().Offset + 1, d.End().Offset})
 			at(d.Name, d.Pos().Offset)
-			params(d.Fields, nil, true, awaitedAnywhere && !awaitRecords[d])
+			params(d.Fields, nil, true)
 		case *ast.ForExpr:
 			// A loop's names live in its body only: the iterable runs before they are bound.
 			within(d.KeyVar, d.Body)
@@ -803,7 +821,7 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 					if q.Default == nil {
 						continue
 					}
-					deferred(q.Default, awaitedAnywhere, func(m ast.Node) {
+					deferred(q.Default, func(m ast.Node) {
 						reach[in] = append(reach[in], span{m.Pos().Offset, m.End().Offset})
 					})
 				}
