@@ -278,8 +278,11 @@ func declarations(d *document) []decl {
 		dc.doc = docs[dc.name]
 		out = append(out, dc)
 	}
+	// The lexer drops a leading byte-order mark before it counts offsets, so the text the
+	// signatures quote from drops it too. It is converted once for the whole scan.
+	rs := []rune(strings.TrimPrefix(d.text, "\ufeff"))
 	for _, stmt := range prog.Stmts {
-		d.declare(stmt, add)
+		d.declare(stmt, rs, add)
 	}
 	return out
 }
@@ -287,11 +290,11 @@ func declarations(d *document) []decl {
 // declare reads one top-level statement. `export` is unwrapped rather than skipped: what
 // it exports is declared here too, and the tree spells `export fn f(…)` as a declaration
 // inside the export (§12.8).
-func (d *document) declare(stmt ast.Stmt, add func(decl)) {
+func (d *document) declare(stmt ast.Stmt, rs []rune, add func(decl)) {
 	switch x := stmt.(type) {
 	case *ast.ExportDecl:
 		if x.Decl != nil {
-			d.declare(x.Decl, add)
+			d.declare(x.Decl, rs, add)
 		}
 	case *ast.FnDecl:
 		if x.Name == "" {
@@ -319,7 +322,6 @@ func (d *document) declare(stmt ast.Stmt, add func(decl)) {
 	case *ast.EnumDecl:
 		// The enum, then each variant: a variant binds its constructor in this scope as
 		// a `record` does, so it is declared here as much as the enum's name is.
-		rs := []rune(strings.TrimPrefix(d.text, "\ufeff"))
 		add(decl{
 			name:      x.Name,
 			detail:    doccomment.EnumSig(x, rs),
