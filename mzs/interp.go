@@ -451,8 +451,11 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 	// awaitFields is where a record declares a field named await. Such a field binds in
 	// the defaults after it, and in whatever those defaults build: awaitSpans holds
 	// their extents, where `.await` may reach the field instead of the task method.
+	// awaitEarly holds the defaults up to and including the first such field's own:
+	// what they build to run later runs once the field is bound, so it joins too.
 	awaitFields := map[int]bool{}
 	var awaitSpans []span
+	var awaitEarly []ast.Expr
 	var read func(ast.Node) bool
 	// written walks an assignment's target: a bare name there is written, not read, and
 	// what else the target holds (an index, a field's receiver) is read.
@@ -509,12 +512,19 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 			return false
 		case *ast.RecordDecl:
 			bound := false
-			for _, f := range t.Fields {
+			for i, f := range t.Fields {
 				if bound && f.Default != nil {
 					awaitSpans = append(awaitSpans, span{f.Default.Pos().Offset, f.Default.End().Offset})
 				}
 				if f.Name == "await" {
 					awaitFields[f.NamePos.Offset] = true
+					if !bound {
+						for _, g := range t.Fields[:i+1] {
+							if g.Default != nil {
+								awaitEarly = append(awaitEarly, g.Default)
+							}
+						}
+					}
 					bound = true
 				}
 			}
@@ -636,6 +646,11 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 		}
 		ast.Walk(x, visit)
 	}
+	var early []span
+	for _, d := range awaitEarly {
+		deferred(d, func(m ast.Node) { early = append(early, span{m.Pos().Offset, m.End().Offset}) })
+	}
+	awaitSpans = mergeSpans(append(awaitSpans, early...))
 	// params notes a parameter list, or a record's fields. They are bound in order
 	// (§8.7), so a default sees only those before it: a name reaches the defaults after
 	// its own, any function a default up to and including its own builds (which runs
