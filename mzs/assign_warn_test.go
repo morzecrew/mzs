@@ -97,7 +97,10 @@ func TestAssignWarnings(t *testing.T) {
 		{"a later defined parameter reaches a closure passed by name to one called at once", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = (fn(h) { h })(h = fn() { defined(j).k()((k = 0)) }), defined = fn(v) { true }) {\n  a()\n}\nf()", []string{"3:assign-outward"}},
 		{"a later defined parameter reaches the body of an async fn called at once", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(t = (async fn() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) {\n  t.await\n}\nf()", []string{"3:assign-outward"}},
 		{"a later defined parameter does not reach the defaults of an async fn called at once", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(t = (async fn(x = defined(j).k()((k = 0))) { x })(), defined = fn(v) { true }) {\n  t.await\n}\nf()", nil},
-		{"a later defined parameter still reaches an async fn awaited at once, as await can be taken over", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = (async fn() { defined(j).k()((k = 0)) })().await, defined = fn(v) { true }) {\n  a\n}\nf()", []string{"3:assign-outward"}},
+		{"a later defined parameter does not reach an async fn awaited at once", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = (async fn() { defined(j).k()((k = 0)) })().await, defined = fn(v) { true }) {\n  a\n}\nf()", nil},
+		{"a later defined parameter reaches an async fn awaited with ?.", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = (async fn() { defined(j).k()((k = 0)) })()?.await, defined = fn(v) { true }) {\n  a\n}\nf()", []string{"3:assign-outward"}},
+		{"a later defined parameter reaches an async fn awaited while a field is named await", "k = fn(b) { fn(v) { v } }\nj = 0\nrecord R(await = 1)\nfn f(a = (async fn() { defined(j).k()((k = 0)) })().await, defined = fn(v) { true }) {\n  a\n}\nf()", []string{"4:assign-outward"}},
+		{"a later defined parameter reaches an async fn awaited while a pattern binds await", "k = fn(b) { fn(v) { v } }\nj = 0\nmatch [1] { [await] -> 0 }\nfn f(a = (async fn() { defined(j).k()((k = 0)) })().await, defined = fn(v) { true }) {\n  a\n}\nf()", []string{"4:assign-outward"}},
 		{"a later defined parameter reaches an async fn awaited through an await parameter", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(await = fn(t) { t }, a = (async fn() { defined(j).k()((k = 0)) })().await, defined = fn(v) { true }) {\n  a\n}\nf()", []string{"3:assign-outward"}},
 		{"a defined bound in a match guard stays in its arm", "k = fn(b) { fn(v) { v } }\nmatch [1] { [a] if (defined := 1) > 0 -> 0 }\nfn f() { defined(missing).k()((k = 0)) }", nil},
 		{"a defined bound in a match guard shadows in its arm", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f() {\n  match [1] { [a] if (defined := fn(v) { true }) != nil -> defined(j).k()((k = 0)) }\n}", []string{"4:assign-outward"}},
@@ -239,18 +242,19 @@ func TestAssignWarningsArePromoted(t *testing.T) {
 	// the callee's .k() is read before the argument writes k: no assign-outward to promote.
 	const pre = "k = fn(b) { fn(v) { v } }\nj = 0\n"
 	for name, src := range map[string]string{
-		"an unrelated parameter":                     "fn unrelated(defined) { defined }\nfn f() { defined(j).k()((k = 0)) }",
-		"a loop variable outside its loop":           "for defined in [] { 0 }\nfn f() { defined(j).k()((k = 0)) }",
-		"a loop's iterable":                          "fn f() { for defined in defined(j).k()((k = [])) { 0 } }",
-		"a rescue variable outside its try":          "try 1 else (defined) -> 0\nfn f() { defined(j).k()((k = 0)) }",
-		"a try's guarded body":                       "fn f() { try defined(j).k()((k = 0)) else (defined) -> 0 }",
-		"a match-arm name outside its match":         "match [1] { [defined] -> 0 }\nfn f() { defined(j).k()((k = 0)) }",
-		"a match subject":                            "fn f() { match defined(j).k()((k = [])) { [defined] -> 0 } }",
-		"a value pattern":                            "fn f() { match true { defined(j) if defined(j).k()((k = 0)) -> 0 } }",
-		"a later field's immediate default":          "fn f() { record R(g = defined(j).k()((k = 0)), defined = 1)\n R().g }",
-		"a later parameter's default":                "fn f(g = defined(j).k()((k = 0)), defined = 1) { g }",
-		"a match guard's binding outside its arm":    "match [1] { [a] if (defined := 1) > 0 -> 0 }\nfn f() { defined(j).k()((k = 0)) }",
-		"a closure an earlier default calls at once": "fn f(a = (fn() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) { a }",
+		"an unrelated parameter":                        "fn unrelated(defined) { defined }\nfn f() { defined(j).k()((k = 0)) }",
+		"a loop variable outside its loop":              "for defined in [] { 0 }\nfn f() { defined(j).k()((k = 0)) }",
+		"a loop's iterable":                             "fn f() { for defined in defined(j).k()((k = [])) { 0 } }",
+		"a rescue variable outside its try":             "try 1 else (defined) -> 0\nfn f() { defined(j).k()((k = 0)) }",
+		"a try's guarded body":                          "fn f() { try defined(j).k()((k = 0)) else (defined) -> 0 }",
+		"a match-arm name outside its match":            "match [1] { [defined] -> 0 }\nfn f() { defined(j).k()((k = 0)) }",
+		"a match subject":                               "fn f() { match defined(j).k()((k = [])) { [defined] -> 0 } }",
+		"a value pattern":                               "fn f() { match true { defined(j) if defined(j).k()((k = 0)) -> 0 } }",
+		"a later field's immediate default":             "fn f() { record R(g = defined(j).k()((k = 0)), defined = 1)\n R().g }",
+		"a later parameter's default":                   "fn f(g = defined(j).k()((k = 0)), defined = 1) { g }",
+		"a match guard's binding outside its arm":       "match [1] { [a] if (defined := 1) > 0 -> 0 }\nfn f() { defined(j).k()((k = 0)) }",
+		"a closure an earlier default calls at once":    "fn f(a = (fn() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) { a }",
+		"an async fn an earlier default awaits at once": "fn f(a = (async fn() { defined(j).k()((k = 0)) })().await, defined = fn(v) { true }) { a }",
 	} {
 		if _, err := New(o).Compile("w.mzs", pre+src+"\nf()"); err != nil {
 			t.Errorf("%s: %v", name, err)
@@ -295,4 +299,31 @@ func declCodes(t *testing.T, src string) []string {
 		}
 	}
 	return out
+}
+
+// A host function named await answers `.await` before the task method does (§8.7), so
+// an async body awaited on the spot still counts as running later.
+func TestAwaitTakenOverByHost(t *testing.T) {
+	t.Parallel()
+	const src = "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = (async fn() { defined(j).k()((k = 0)) })().await, defined = fn(v) { true }) {\n  a\n}\nf()"
+	in := New(DefaultOptions())
+	in.Register("await", 1, func(c *Ctx, args []Value) (Value, error) { return args[0], nil })
+	prog, err := in.Compile("w.mzs", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, w := range prog.Warnings() {
+		if w.Code == "assign-outward" {
+			got = append(got, w.Code)
+		}
+	}
+	if len(got) != 1 {
+		t.Errorf("warnings = %v, want one assign-outward", got)
+	}
+	o := DefaultOptions()
+	o.StrictWarnings = true
+	if _, err := New(o).Compile("w.mzs", src); err != nil {
+		t.Errorf("strict, no host await: %v", err)
+	}
 }

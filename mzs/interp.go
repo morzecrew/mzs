@@ -362,6 +362,26 @@ func (c *compiler) collectBound(file *ast.Program) {
 	})
 }
 
+// builtinAwait reports whether `.await` in this unit surely reaches the task method,
+// which waits for the task. A function the program can see under that name answers the
+// call first (§8.7): a binding of any kind — a parameter, a field, a pattern's name, an
+// include — or a host function. Every binding of the name in this unit spells it as an
+// identifier token, so the scan reads the tokens rather than one AST form at a time; an
+// identifier right after `.` or `?.` is a method name, not a binding. With no source to
+// scan the answer is no.
+func (c *compiler) builtinAwait() bool {
+	if c.src == "" || c.hasFunc("await") {
+		return false
+	}
+	toks, _ := lexer.Lex(c.file, c.src)
+	for i, t := range toks {
+		if t.Kind == token.IDENT && t.Value == "await" && (i == 0 || (toks[i-1].Kind != token.DOT && toks[i-1].Kind != token.SAFEDOT)) {
+			return false
+		}
+	}
+	return true
+}
+
 // collectRebinds fills c.rebound. It over-approximates — a name that is only compared in
 // a match arm counts too — because the cost of a name it wrongly includes is a diagnostic
 // that arrives at run time instead of compile time, with the same text.
@@ -419,20 +439,24 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 	// constructor runs its field defaults when called. One called on the spot, as in
 	// `{ … }()`, runs now instead, so only what it builds in turn is looked for.
 	//
-	// An async one's body runs later, as a task, even when the call is awaited on the
-	// spot: a parameter, a local or a host function named await can take `.await` over
-	// (§8.7), so the analysis does not count on it.
+	// An async one's body runs later, as a task, unless the call is awaited on the spot:
+	// the task method `.await` waits for it before the next default binds.
+	awaited := c.builtinAwait()
 	deferred := func(x ast.Node, add func(ast.Node)) {
 		var visit func(ast.Node) bool
 		// call walks what calling t runs at once and adds what it leaves for later. It
 		// reports false when t's callee is not a literal called on the spot.
-		call := func(t *ast.CallExpr) bool {
+		call := func(t *ast.CallExpr, awaitedNow bool) bool {
 			now, later, ok := calledNow(t.Fn)
 			if !ok {
 				return false
 			}
 			if later != nil {
-				add(later)
+				if awaitedNow {
+					now = append(now, later)
+				} else {
+					add(later)
+				}
 			}
 			for _, a := range t.Args {
 				now = append(now, a)
@@ -451,7 +475,13 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 				add(m)
 				return false
 			case *ast.CallExpr:
-				return !call(t)
+				return !call(t, false)
+			case *ast.MethodCall:
+				if awaited && t.Name == "await" && !t.Safe && len(t.Args) == 0 && len(t.Named) == 0 {
+					if inner, ok := t.Recv.(*ast.CallExpr); ok && call(inner, true) {
+						return false
+					}
+				}
 			}
 			return true
 		}
