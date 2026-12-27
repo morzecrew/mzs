@@ -104,6 +104,7 @@ func TestAssignWarnings(t *testing.T) {
 		{"a later defined parameter reaches an async fn awaited through an await parameter", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(await = fn(t) { t }, a = (async fn() { defined(j).k()((k = 0)) })().await, defined = fn(v) { true }) {\n  a\n}\nf()", []string{"3:assign-outward"}},
 		{"a defined bound in a match guard stays in its arm", "k = fn(b) { fn(v) { v } }\nmatch [1] { [a] if (defined := 1) > 0 -> 0 }\nfn f() { defined(missing).k()((k = 0)) }", nil},
 		{"a defined bound in a match guard shadows in its arm", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f() {\n  match [1] { [a] if (defined := fn(v) { true }) != nil -> defined(j).k()((k = 0)) }\n}", []string{"4:assign-outward"}},
+		{"a value arm's guard binds defined in the enclosing scope", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f() { defined(j).k()((k = 0)) }\nmatch true {\n  true if (defined := fn(v) { true }) != nil -> 0\n}\nf()", []string{"3:assign-outward"}},
 		{"a later defined parameter reaches a closure returned by one called at once", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(g = (fn() { fn() { defined(j).k()((k = 0)) } })(), defined = fn(v) { true }) {\n  g()\n}\nf()", []string{"3:assign-outward"}},
 		{"a defined bound in the body shadows in a function a default built", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(g = fn() { defined(j).k()((k = 0)) }) {\n  fn defined(v) { true }\n  g()\n}\nf()", []string{"3:assign-outward"}},
 		{"a defined bound in the body does not reach an immediate default", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = defined(j).k()((k = 0))) {\n  fn defined(v) { true }\n  a\n}\nf()", nil},
@@ -325,5 +326,36 @@ func TestAwaitTakenOverByHost(t *testing.T) {
 	o.StrictWarnings = true
 	if _, err := New(o).Compile("w.mzs", src); err != nil {
 		t.Errorf("strict, no host await: %v", err)
+	}
+	// One interpreter, the same name and source: a registration that changes what
+	// `.await` reaches must not hand back the program compiled before it.
+	s := New(DefaultOptions())
+	host := func() { s.Register("await", 1, func(c *Ctx, args []Value) (Value, error) { return args[0], nil }) }
+	for i, step := range []struct {
+		change func()
+		want   string // the assign-outward count, or the compile error
+	}{
+		{func() {}, "0"},
+		{host, "1"},
+		// Unregister removes the task method too, so `.await` no longer resolves.
+		{func() { s.Unregister("await") }, "w.mzs:3:53: name: undefined method 'await'"},
+		{host, "1"},
+	} {
+		step.change()
+		got := ""
+		if prog, err := s.Compile("w.mzs", src); err != nil {
+			got = err.Error()
+		} else {
+			n := 0
+			for _, w := range prog.Warnings() {
+				if w.Code == "assign-outward" {
+					n++
+				}
+			}
+			got = strconv.Itoa(n)
+		}
+		if got != step.want {
+			t.Errorf("step %d: got %q, want %q", i, got, step.want)
+		}
 	}
 }

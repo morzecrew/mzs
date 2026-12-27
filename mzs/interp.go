@@ -610,10 +610,11 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 				within(d.Var, d.Fallback)
 			}
 		case *ast.MatchExpr:
-			// An arm's names live in its guard and body only, and so does what its guard
-			// binds: the arm runs in an environment of its own.
+			// An arm's names live in its guard and body only. An array or dict arm runs
+			// in an environment of its own, so what its guard binds stays there too; any
+			// other arm's guard runs in the enclosing one and binds there.
 			for _, arm := range d.Arms {
-				if arm.Guard != nil {
+				if arm.Guard != nil && (arm.Kind == ast.ArmArray || arm.Kind == ast.ArmDict) {
 					end := arm.Guard.End().Offset
 					if arm.Body != nil {
 						end = arm.Body.End().Offset

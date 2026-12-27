@@ -331,6 +331,7 @@ func (in *Interp) Register(name string, arity int, f HostFunc) {
 	in.ensureState()
 	in.funcs[name] = Fn(name, arity, f)
 	delete(in.removed, name)
+	in.forgetPrograms()
 }
 
 // RegisterModule installs a module as an ordinary value bound in the root scope: after
@@ -343,6 +344,7 @@ func (in *Interp) RegisterModule(name string, members map[string]Value) {
 	}
 	in.modules[name] = dictOf(d)
 	delete(in.removed, name)
+	in.forgetPrograms()
 }
 
 // SetGlobal installs a default $var seeded into every Run's globals table. The per-Run
@@ -359,6 +361,7 @@ func (in *Interp) Unregister(name string) {
 	delete(in.funcs, name)
 	delete(in.modules, name)
 	in.removed[name] = true
+	in.forgetPrograms()
 }
 
 // ensureState makes the registration methods safe even if they are called on an Interp
@@ -383,3 +386,12 @@ func (in *Interp) hostModule(name string) (Value, bool) {
 
 // isRemoved reports whether the host dropped a name with Unregister.
 func (in *Interp) isRemoved(name string) bool { return in.removed[name] }
+
+// forgetPrograms drops every cached compilation. What a name reaches, and the warnings
+// that follow from it, depend on the host's functions and modules, so a program compiled
+// before a registration changed must not be handed out after it.
+func (in *Interp) forgetPrograms() {
+	if in.progs != nil {
+		in.progs.Purge()
+	}
+}
