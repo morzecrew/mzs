@@ -1,6 +1,6 @@
 # RFC 0006 — Open-ended ranges and slices
 
-**Status:** Landed (#N) · **Area:** language · **Depends on:** — · **Audit:** L12
+**Status:** Landed (#51) · **Area:** language · **Depends on:** — · **Audit:** L12
 
 ## Summary
 
@@ -95,7 +95,7 @@ closed form changes `xs[0..-1]` from `[]` to the whole array (§21.4, changelog 
 
 ## As landed
 
-**#N, 0.10.0** implements the design above in full: the index trailer in `internal/parser`
+**#51, 0.10.0** implements the design above in full: the index trailer in `internal/parser`
 reads `x[..b]`, `x[..<b]` and (where the `]` follows) `x[a..]`; a `RangeExpr` with a nil
 bound stands for the open form; `mzs/eval.go` resolves both forms of a range index against
 the length in one place (`rangeSlice`) instead of materialising the range; the printer
