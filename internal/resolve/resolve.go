@@ -45,6 +45,8 @@ const (
 	Arm
 	// Rescue is the error a `try … (e) -> …` binds.
 	Rescue
+	// Enum is an `enum` declaration's name (RFC 0005).
+	Enum
 )
 
 // Scope is one scope of the compile pass: the file's, or one `{ … }` (D2, §8.2).

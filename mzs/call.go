@@ -170,6 +170,10 @@ func (e ev) invoke(fn Value, args []Value, named namedArgs, pos token.Pos) (Valu
 		}
 		defer func() { e.rs.file, e.rs.tree = prev, prevTree }()
 	}
+	if f.Enum != nil {
+		e.rs.file = prev
+		return Nil(), e.atCall(enumCallError(f.Enum), pos)
+	}
 	env, err := e.bindParams(f, args, named)
 	if err != nil {
 		// A default that failed is positioned already, in the callee's file. What is not
@@ -828,6 +832,22 @@ func (e ev) dispatch(recv Value, name string, args []Value, named namedArgs, pos
 				name, rt.Name, len(args))
 		}
 		return recv.Get(Str(name)), nil
+	}
+	// `Shape.variants` is the one question an enum answers by name (RFC 0005). A fresh
+	// array each time, so no program can change what the declaration says.
+	if et := recv.enumOf(); et != nil && name == "variants" {
+		if err := named.reject(name); err != nil {
+			return Nil(), err
+		}
+		if len(args) > 0 {
+			return Nil(), argErrorf("'variants' of %s takes no arguments, got %d", et.Name, len(args))
+		}
+		names := et.names()
+		out := make([]Value, len(names))
+		for i, n := range names {
+			out[i] = Str(n)
+		}
+		return Array(out...), nil
 	}
 	// Unregister narrows the surface a script can reach, and UFCS gives every row two
 	// spellings, so a removed name has to disappear from both of them.

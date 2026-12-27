@@ -484,6 +484,9 @@ func (p *parser) parseBareStmt() ast.Stmt {
 		if p.recordAhead() {
 			return p.parseRecord()
 		}
+		if p.enumAhead() {
+			return p.parseEnum()
+		}
 		if p.destructureAhead() {
 			return &ast.ExprStmt{X: p.parseDestructure()}
 		}
@@ -676,6 +679,13 @@ func (p *parser) parseRecord() *ast.RecordDecl {
 	d := &ast.RecordDecl{Name: name.Value, Kw: kw, NamePos: name.Pos, Stop: name.End}
 	d.Fields = p.parseParams()
 	d.Stop = p.toks[max(p.pos-1, 0)].End
+	p.checkFields(d)
+	return d
+}
+
+// checkFields refuses what a record's field list may not say: a `*rest` field, and one
+// name twice. A variant of an `enum` is held to the same rules, being a record.
+func (p *parser) checkFields(d *ast.RecordDecl) {
 	for i, f := range d.Fields {
 		if f.Rest {
 			p.errorAt(f.NamePos,
@@ -687,6 +697,73 @@ func (p *parser) parseRecord() *ast.RecordDecl {
 			}
 		}
 	}
+}
+
+// enumAhead reports whether the statement starting here is `enum Name {` (RFC 0005).
+// Like `record`, `enum` is positional rather than a keyword (§3.5): two identifiers in a
+// row are not an expression, so a variable may still be called `enum`.
+func (p *parser) enumAhead() bool {
+	return p.kind() == token.IDENT && p.cur().Value == "enum" &&
+		p.peekKind(1) == token.IDENT && p.peekKind(2) == token.LBRACE
+}
+
+// parseEnum reads `enum Name { A(fields), B, … }`. Each variant is read as the record
+// it is: `A(fields)` is the field list of `record A(fields)`, and a bare `B` is a record
+// with no fields, so `B()` builds it. Variants are separated by commas or line breaks.
+func (p *parser) parseEnum() *ast.EnumDecl {
+	kw := p.advance().Pos
+	name := p.advance()
+	d := &ast.EnumDecl{Name: name.Value, Kw: kw, NamePos: name.Pos, Stop: name.End}
+	p.expect(token.LBRACE, "enum")
+	for {
+		p.skipSeps()
+		if p.kind() == token.RBRACE || p.kind() == token.EOF {
+			break
+		}
+		t := p.cur()
+		if t.Kind != token.IDENT {
+			p.errorAt(t.Pos, "expected a variant name in enum %s, found %s", d.Name, describe(t))
+			for p.kind() != token.RBRACE && p.kind() != token.EOF {
+				p.advance()
+			}
+			break
+		}
+		p.advance()
+		v := &ast.RecordDecl{Name: t.Value, Kw: t.Pos, NamePos: t.Pos, Stop: t.End, Enum: d}
+		if p.kind() == token.LPAREN {
+			v.Fields = p.parseParams()
+			v.Stop = p.toks[max(p.pos-1, 0)].End
+		}
+		p.checkFields(v)
+		switch {
+		case v.Name == d.Name:
+			p.errorAt(v.NamePos, "enum %s cannot have a variant of its own name", d.Name)
+		default:
+			for _, prev := range d.Variants {
+				if prev.Name == v.Name {
+					p.errorAt(v.NamePos, "enum %s names the variant '%s' twice", d.Name, v.Name)
+					break
+				}
+			}
+		}
+		d.Variants = append(d.Variants, v)
+		if p.accept(token.COMMA) {
+			continue
+		}
+		switch p.kind() {
+		case token.NEWLINE, token.SEMI, token.RBRACE, token.EOF:
+			continue
+		}
+		p.errorAt(p.cur().Pos, "expected ',' or a new line after variant %s, found %s", v.Name, describe(p.cur()))
+		for p.kind() != token.RBRACE && p.kind() != token.EOF && p.kind() != token.NEWLINE {
+			p.advance()
+		}
+	}
+	if len(d.Variants) == 0 {
+		p.errorAt(d.NamePos, "enum %s has no variants", d.Name)
+	}
+	d.Stop = p.cur().End
+	p.expect(token.RBRACE, "enum")
 	return d
 }
 
@@ -755,6 +832,17 @@ func (p *parser) parseExport() ast.Stmt {
 		// constructor and matches on it exactly as the module does.
 		rd := p.parseRecord()
 		st.Names, st.NamePos, st.Decl, st.Stop = []string{rd.Name}, []token.Pos{rd.NamePos}, rd, rd.End()
+		return st
+
+	case p.enumAhead():
+		// An exported enum exports its name and every variant's constructor (RFC 0005):
+		// the variants are what an importer builds and matches on.
+		ed := p.parseEnum()
+		st.Names, st.NamePos = []string{ed.Name}, []token.Pos{ed.NamePos}
+		for _, v := range ed.Variants {
+			st.Names, st.NamePos = append(st.Names, v.Name), append(st.NamePos, v.NamePos)
+		}
+		st.Decl, st.Stop = ed, ed.End()
 		return st
 
 	case p.constAhead():
@@ -2967,7 +3055,7 @@ func rubyFix(t token.Token) *Fix {
 // `&&` there would still not parse.
 func endsInValue(s ast.Stmt) bool {
 	switch s := s.(type) {
-	case nil, *ast.IncludeDecl, *ast.FnDecl, *ast.RecordDecl:
+	case nil, *ast.IncludeDecl, *ast.FnDecl, *ast.RecordDecl, *ast.EnumDecl:
 		return false
 	case *ast.ExportDecl:
 		return s.Decl != nil && endsInValue(s.Decl)

@@ -229,6 +229,10 @@ type Func struct {
 	// call does; what differs is that there is no body — the bound parameters *are* the
 	// dict it hands back.
 	Record *RecordType
+	// Enum is set on the value an `enum` declaration binds its name to (RFC 0005). It is
+	// a function only so that no tenth kind of value is needed: calling it is refused, and
+	// what it answers is `.variants`, a `match` arm for any variant, and its printed form.
+	Enum *EnumType
 	// file is the program or module the function was written in. A call makes it the
 	// current file for the body, so an exported function's errors and frames name the
 	// module rather than whichever file called it (§8.11, §12.8).
