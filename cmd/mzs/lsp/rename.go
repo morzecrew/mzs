@@ -1315,6 +1315,15 @@ func (n *names) check(b *resolve.Binding, newName string, edits []textEdit) *ren
 	if len(n.res.Variants) != len(res.Variants) {
 		return refuse("renaming '%s' to '%s' would change whether an enum answers a '.variants' call", b.Name, newName)
 	}
+	// An included script may export an enum the server does not read, and on that enum
+	// `.variants` lists its variants whatever function is named so.
+	if (b.Name == "variants" || newName == "variants") && n.includesScript() {
+		for i, u := range n.uses {
+			if (u.Kind == resolve.Method || u.Kind == resolve.MethodLocal) && n.inGroup(i, b) {
+				return refuse("this file includes another script, which may export an enum: on it, '.%s' on line %d would list its variants rather than call '%s'", u.Name, u.Pos.Line, b.Name)
+			}
+		}
+	}
 	m := &names{d: n.d, res: res, uses: after}
 	m.link()
 	bind, group := bijection{}, bijection{}
