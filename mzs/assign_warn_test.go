@@ -87,6 +87,7 @@ func TestAssignWarnings(t *testing.T) {
 		{"an earlier defined field shadows in a later default", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f() {\n  record R(defined = 1, g = defined(j).k()((k = 0)))\n  R().g\n}\nf()", []string{"4:assign-outward"}},
 		{"a later defined field shadows in an earlier default's fn", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f() {\n  record R(g = fn() { defined(j).k()((k = 0)) }, defined = fn(v) { true })\n  R().g()\n}\nf()", []string{"4:assign-outward"}},
 		{"a later defined parameter shadows in an earlier default's named fn", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(g = fn inner() { defined(j).k()((k = 0)) }, defined = fn(v) { true }) { g() }\nf()", []string{"3:assign-outward"}},
+		{"a later defined field does not reach a record an earlier default declares and calls once at once", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f() {\n  record R(a = (record S(x = defined(j).k()((k = 0))))(), defined = fn(v) { true })\n  R().a\n}\nf()", nil},
 		{"a later defined field reaches a record an earlier default declares, which its name can call later", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f() {\n  record R(a = (record S(x = defined(j).k()((k = 0))))(), defined = fn(v) { true }, c = S)\n  R().c()\n}\nf()", []string{"4:assign-outward"}},
 		{"a later defined parameter does not reach a closure an earlier default calls at once", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = (fn() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) {\n  a\n}\nf()", nil},
 		{"a later defined parameter does not reach a brace closure an earlier default calls at once", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = { defined(j).k()((k = 0)) }(), defined = fn(v) { true }) {\n  a\n}\nf()", nil},
@@ -264,6 +265,7 @@ func TestAssignWarningsArePromoted(t *testing.T) {
 		"a closure an earlier default calls at once":            "fn f(a = (fn() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) { a }",
 		"an async fn an earlier default awaits at once":         "fn f(a = (async fn() { defined(j).k()((k = 0)) })().await, defined = fn(v) { true }) { a }",
 		"a record arm's guard binding outside its arm":          "record R(a)\nmatch R(1) { R {a} if (defined := 1) > 0 -> 0 }\nfn f() { defined(j).k()((k = 0)) }",
+		"a record an earlier field calls once at once":          "fn f() { record R(a = (record S(x = defined(j).k()((k = 0))))(), defined = fn(v) { true })\n R().a }",
 		"a named fn an earlier default calls once at once":      "fn f(a = (fn g() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) { a }",
 		"an async fn an earlier default awaits at once by UFCS": "fn f(a = await((async fn() { defined(j).k()((k = 0)) })()), defined = fn(v) { true }) { a }",
 	} {

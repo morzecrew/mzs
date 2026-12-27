@@ -761,8 +761,8 @@ type span struct{ from, to int }
 // calledNow reports whether a callee is an anonymous function literal, bare or as the
 // last statement of a group, and lists what calling it runs at once: the group's earlier
 // statements, then the literal's defaults and body. An async literal's body runs later,
-// as a task, and comes back as later. A record has a name that can call it again later,
-// so it never counts; a named `fn` counts only when nothing in the unit reads its name.
+// as a task, and comes back as later. A record or a named `fn` has a name that can call
+// it again later, so either counts only when nothing in the unit reads that name.
 func (c *compiler) calledNow(fn ast.Node) (now []ast.Node, later ast.Node, ok bool) {
 	var pre []ast.Node
 	for {
@@ -785,6 +785,13 @@ func (c *compiler) calledNow(fn ast.Node) (now []ast.Node, later ast.Node, ok bo
 				return now, later, true
 			}
 			return append(pre, defaultsAndBody(f.Params, f.Body)...), nil, true
+		case *ast.RecordDecl:
+			// A record's constructor runs its field defaults; its name can call it again
+			// later, so it stays deferred unless nothing in the unit reads that name.
+			if f.Name == "" || c.named[f.Name] {
+				return nil, nil, false
+			}
+			return append(pre, defaultsAndBody(f.Fields, nil)...), nil, true
 		case *ast.ExprStmt:
 			fn = f.X
 		case *ast.GroupExpr:
