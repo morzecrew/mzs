@@ -2967,11 +2967,19 @@ func (p *parser) endsOperand() bool {
 		return true
 	case token.LBRACE:
 		// A dict operand (§3.12) is still an operand in a header, as braceDict reads it:
-		// `for i in 1..{a: 2}.len { … }` keeps its bound. An empty `{}` is a dict only
-		// when the body's `{` follows it; `for i in 1.. { }` is the endless range.
+		// `for i in 1..{a: 2}.len { … }` keeps its bound. An empty `{}` is the body only
+		// when the statement ends after it, so `for i in 1.. { }` is the endless range
+		// while `1..{}.len {` and `1..{} {` keep the dict.
 		i := p.pos + 1
-		if p.dictFollowsAt(i) || (p.kindAt(i) == token.RBRACE && p.kindAt(i+1) == token.LBRACE) {
+		if p.dictFollowsAt(i) {
 			return false
+		}
+		if p.kindAt(i) == token.RBRACE {
+			switch p.kindAt(i + 1) {
+			case token.NEWLINE, token.EOF, token.SEMI, token.RBRACE, token.KW_ELSE:
+			default:
+				return false
+			}
 		}
 		return p.header > 0
 	}

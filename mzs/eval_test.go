@@ -731,6 +731,7 @@ func TestIndexing(t *testing.T) {
 			`$o = ""; fn b() { $o = "b ran"; 1 }; d = {a: 1}; try d[b()..] else $o`, "b ran"},
 		{"an open range in an index of an index", `xs = [1, 2, 3]; xs[xs[1..].len..].json`, "[3]"},
 		{"a dict is a range bound in a loop header", `n = 0; for i in 1..{a: 2}.len { n += i }; n`, "1"},
+		{"an empty dict is a range bound in a loop header", `n = 0; for i in 1..{}.len { n += 1 }; for i in 0..[{}].len { n += 10 }; n`, "20"},
 		{"a slice of a huge range builds only its elements",
 			`(1..2000000000)[5..7].json + (1..2000000000)[3000000000..].json + (1..2000000000)[..<-1999999998].json`, "[6,7,8][][1,2]"},
 		{"a closed range resolves each bound first", `[1, 2, 3][0..-1].json`, "[1,2,3]"},

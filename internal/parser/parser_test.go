@@ -1568,6 +1568,7 @@ func TestParseErrors(t *testing.T) {
 		{"an open range in a call's argument", "f(1..)", "an endless range is not a value; for a counter write seq { (i) -> i + 1 }", 1, 4},
 		{"a range from the start is non-associative", "xs[..1..2]", "range operator is non-associative", 1, 7},
 		{"a method on a range-from-the-start bound", "xs[..5.floor]", "ambiguous range: write (0..5).map", 1, 4},
+		{"an endless range before an empty body and a semicolon", "for i in 1.. {}; x = 1", "an endless range is not a value; for a counter write seq { (i) -> i + 1 }", 1, 11},
 		{"an open range inside ??", "xs[0 ?? 1..]", "an open range is the whole index: write x[a..] or x[..b], not an operand of another operator", 1, 10},
 		{"an open range inside a ternary", "xs[c ? 0 : 1..]", "an open range is the whole index: write x[a..] or x[..b], not an operand of another operator", 1, 13},
 		{"an open range inside a comparison", "xs[a == 1..]", "an open range is the whole index: write x[a..] or x[..b], not an operand of another operator", 1, 10},
