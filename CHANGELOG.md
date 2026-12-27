@@ -43,7 +43,7 @@ variants that the compiler checks.
   compiles.
 - **The enum's name.** `x.is("Shape")` is true for a value of any variant; `Shape` as a
   `match` arm matches any variant; `Shape.variants` is a new array of the variant names in
-  declaration order. `Shape` prints as `#<enum Shape>` and is not a constructor: `Shape(1)` is
+  declaration order, answered ahead of a function named `variants`. `Shape` prints as `#<enum Shape>` and is not a constructor: `Shape(1)` is
   `type: Shape is an enum, not a constructor: build one of its variants (…)`. It is constant
   like every declared name, and so is each variant.
 - **The checked `match`.** A `match` with a subject and no `else`, whose every arm names a
@@ -55,7 +55,8 @@ variants that the compiler checks.
   `type: match over Shape got string` (or `got Color.Red` for another enum's variant)
   instead of yielding `nil`. A match is left unchecked, as an ordinary match, where a
   variant or the enum is reached through a name the compiler cannot pin down: a local that
-  shadows it, or another enum, `record` or `fn` of that name anywhere in the file.
+  shadows it (one an arm's guard binds included), or another enum, `record` or `fn` of that
+  name anywhere in the file.
 - **Across modules.** `export enum …` exports the enum and every variant. `shapes.Shape`
   (and `shapes.Shape()`, the same expression) reads the enum rather than calling it, and under
   `Options.CompileIncludes` the variants' fields and `.variants` resolve in the importer.

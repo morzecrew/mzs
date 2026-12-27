@@ -294,16 +294,26 @@ func (p *printer) skip(from, to int) {
 // drop removes the comments inside [from, to) from those still to be written, wherever
 // the cursor stands. Unlike skip it does not stop at an earlier comment: one between two
 // fields stays queued for leading() or leftovers(), while the text copied out of a field
-// default already holds its own (skipDefaults).
+// default already holds its own (fieldList). Where nothing earlier is queued, which is
+// the usual case, this is skip; only an earlier queued comment costs a copy of the queue.
 func (p *printer) drop(from, to int) {
-	kept := make([]lexer.Comment, 0, len(p.cmts))
-	kept = append(kept, p.cmts[:p.ci]...)
-	for _, c := range p.cmts[p.ci:] {
-		if c.Pos.Offset < from || c.Pos.Offset >= to {
-			kept = append(kept, c)
-		}
+	if p.ci == len(p.cmts) || p.cmts[p.ci].Pos.Offset >= from {
+		p.skip(from, to)
+		return
 	}
-	p.cmts = kept
+	i := p.ci
+	for i < len(p.cmts) && p.cmts[i].Pos.Offset < from {
+		i++
+	}
+	j := i
+	for j < len(p.cmts) && p.cmts[j].Pos.Offset < to {
+		j++
+	}
+	if i == j {
+		return
+	}
+	kept := make([]lexer.Comment, 0, len(p.cmts)-(j-i))
+	p.cmts = append(append(kept, p.cmts[:i]...), p.cmts[j:]...)
 }
 
 // hasParens reports whether pos really points at a `(`. A call written without them —

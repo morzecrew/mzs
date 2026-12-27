@@ -658,9 +658,10 @@ type earlyScope struct {
 }
 
 // existsAt reports whether binding k exists when code at run key at runs: it was
-// declared before, or it is a top-level `fn` or `record`, which the file hoists (§8.2).
+// declared before, or it is a top-level `fn`, `record`, `enum` or variant, which the
+// file hoists (§8.2, RFC 0005).
 func (n *names) existsAt(k *resolve.Binding, at runKey) bool {
-	if k.Scope.Parent == nil && (k.Kind == resolve.Fn || k.Kind == resolve.Record) {
+	if k.Scope.Parent == nil && (k.Kind == resolve.Fn || k.Kind == resolve.Record || k.Kind == resolve.Enum) {
 		for _, st := range n.tree.Stmts {
 			switch d := st.(type) {
 			case *ast.FnDecl:
@@ -670,6 +671,15 @@ func (n *names) existsAt(k *resolve.Binding, at runKey) bool {
 			case *ast.RecordDecl:
 				if d.NamePos == k.Pos {
 					return true
+				}
+			case *ast.EnumDecl:
+				if d.NamePos == k.Pos {
+					return true
+				}
+				for _, v := range d.Variants {
+					if v.NamePos == k.Pos {
+						return true
+					}
 				}
 			}
 		}

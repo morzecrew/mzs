@@ -119,6 +119,7 @@ func (in *Interp) compileOnce(name, src string, file *ast.Program, rec *resolve.
 	case prev != nil:
 		c.armKinds = prev.redo
 		c.imports, c.importedFields, c.importFails, c.twice = prev.imports, prev.importedFields, prev.importFails, prev.twice
+		c.enums = c.enums || prev.enums
 	case in.opts.CompileIncludes:
 		c.collectImports(file)
 	}
@@ -341,7 +342,10 @@ type compiler struct {
 	// says which includes could not be read, so a `.field` nothing resolves can name why.
 	imports        map[string]map[string][]string
 	importedFields map[string]string
-	importFails    []string
+	// enums is set when the unit declares an enum or includes a module exporting one:
+	// then `.variants` may be an enum's own (enumMeta).
+	enums       bool
+	importFails []string
 	// twice names a module the file includes more than once at the top level. Which of
 	// the two a function body sees depends on when it runs, so neither one's records are
 	// the compile pass's to check a pattern against.
@@ -382,11 +386,8 @@ func (c *compiler) collectFields(file *ast.Program) {
 		if e, ok := n.(*ast.EnumDecl); ok {
 			// An enum answers `.variants` (RFC 0005), so the name is one some receiver
 			// in this unit can answer.
-			if c.fields == nil {
-				c.fields, c.records = map[string]bool{}, map[string]bool{}
-			}
 			if e.Name != "" {
-				c.fields["variants"] = true
+				c.enums = true
 			}
 			return true
 		}
@@ -1031,6 +1032,18 @@ func (c *compiler) localCandidate(name string) bool {
 // recordField reports whether name is a field of some record declared in this unit.
 func (c *compiler) recordField(name string) bool { return c.fields[name] }
 
+// enumMeta reports whether `.name` may be an enum's own `.variants` (RFC 0005): the unit
+// declares an enum, or includes a module that exports one. Only the receiver's value
+// can say whether it is one, so such a call is dispatched at run time.
+func (c *compiler) enumMeta(name string) bool { return name == "variants" && c.enums }
+
+// namesEnum reports whether x is the name of an enum declared here, which no call
+// passes to a function of the member's name.
+func (c *compiler) namesEnum(x ast.Expr) bool {
+	id, ok := x.(*ast.Ident)
+	return ok && c.enumDecl(id.Name) != nil
+}
+
 // importedField reports whether name is a field of a record a module this unit includes
 // at the top level exports, as CompileIncludes read it (RFC 0003).
 func (c *compiler) importedField(name string) bool { return c.importedFields[name] != "" }
@@ -1083,9 +1096,9 @@ func (c *compiler) collectImports(file *ast.Program) {
 				}
 			}
 		}
-		// An exported enum answers `.variants` (RFC 0005).
-		if len(enums) > 0 && c.importedFields["variants"] == "" {
-			c.importedFields["variants"] = n.Name + "." + enums[0]
+		// An exported enum answers `.variants` (RFC 0005), as one declared here does.
+		if len(enums) > 0 {
+			c.enums = true
 		}
 	}
 }
@@ -1769,6 +1782,18 @@ func (c *compiler) checkCoverage(n *ast.MatchExpr) {
 			return
 		}
 	}
+	// A guard runs before the arms after it are tried, and what it binds is still bound
+	// when they are: `A if (A := false) -> …` leaves a later `A` naming that local. So a
+	// guard that writes the enum's name or a variant's leaves the match unchecked.
+	names := map[string]bool{enum.Name: true}
+	for _, v := range enum.Variants {
+		names[v.Name] = true
+	}
+	for i := range n.Arms {
+		if g := n.Arms[i].Guard; g != nil && writesAny(g, names) {
+			return
+		}
+	}
 	n.Enum = enum
 	if all {
 		return
@@ -1783,6 +1808,28 @@ func (c *compiler) checkCoverage(n *ast.MatchExpr) {
 		c.syntaxErrorf(n.Kw, "match over %s does not cover %s: add an arm, or 'else ->' to say the rest is deliberate",
 			enum.Name, strings.Join(missing, ", "))
 	}
+}
+
+// writesAny reports whether an assignment anywhere in x has one of names among its
+// targets. Every identifier in a target counts, an index or a field's receiver included:
+// the answer may only err towards "yes".
+func writesAny(x ast.Node, names map[string]bool) bool {
+	found := false
+	ast.Walk(x, func(m ast.Node) bool {
+		if found {
+			return false
+		}
+		if a, ok := m.(*ast.AssignExpr); ok {
+			ast.Walk(a.Target, func(t ast.Node) bool {
+				if id, ok := t.(*ast.Ident); ok && names[id.Name] {
+					found = true
+				}
+				return !found
+			})
+		}
+		return !found
+	})
+	return found
 }
 
 func isDictPattern(x ast.Expr) bool {
@@ -3313,7 +3360,17 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 	if n.Safe {
 		c.maybe--
 	}
-	if module || c.hasMethod(n.Name) || c.recordField(n.Name) {
+	if module || c.hasMethod(n.Name) || c.recordField(n.Name) || c.enumMeta(n.Name) {
+		if !module && !c.hasMethod(n.Name) && !c.recordField(n.Name) &&
+			((c.known(n.Name) && !c.knownModule(n.Name)) || c.hasFunc(n.Name)) {
+			// Only an enum answers `.variants` ahead of the function: on anything else the
+			// call stays the function's, as it compiles where no enum is in sight — a
+			// field of another module's record included (RFC 0003).
+			n.FuncFirst = true
+			if r := c.importedFields[n.Name]; r != "" && !c.namesEnum(n.Recv) {
+				c.warnAt(n.NamePos, "function-shadows-field", "'%s' is also a field of %s; this calls the function — read the field with m[\"%s\"]", n.Name, r, n.Name)
+			}
+		}
 		// A module member, a real method and a record's field are all resolved by the
 		// receiver's value, so the dispatch stays where it belongs, at run time. The
 		// field is tested before the UFCS rewrite below on purpose: where a record's
@@ -3412,6 +3469,9 @@ func (c *compiler) undefinedMethod(name string, pos token.Pos) {
 		}
 		for f := range c.importedFields {
 			c.pool = append(c.pool, f)
+		}
+		if c.enums {
+			c.pool = append(c.pool, "variants")
 		}
 	}
 	why := ""

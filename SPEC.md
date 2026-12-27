@@ -1643,7 +1643,9 @@ declared name (§8.17).
   like every `is` it answers by name (§7.8).
 * `Shape` as a `match` arm (§5.3) matches a value of any of its variants — by identity, as a
   record arm does.
-* `Shape.variants` is a new array of the variant names, in declaration order.
+* `Shape.variants` is a new array of the variant names, in declaration order. The enum
+  answers it ahead of a function named `variants` (`variants(Shape)` still calls that
+  function); on any other receiver `.variants` is what it would be with no enum in sight.
 
 It is a function value only so that no tenth kind is needed (§7.1): `type(Shape)` is
 `"function"`, it prints as `#<enum Shape>`, and calling it is `type: Shape is an enum, not a
@@ -1670,8 +1672,9 @@ t.mzs:7:3: syntax: match over Shape does not cover Empty: add an arm, or 'else -
 The rule is syntactic and reads only the arms. A match with an `else`, with a literal, `in`,
 `if`, array or plain dict arm, with variants of two enums, with a plain record, without a
 subject, or naming a variant or enum through a binding the compile pass cannot pin down — a
-local that shadows the name, or a name another declaration in its scope replaces (a second
-enum, a `record` or a `fn` of that name) — is the ordinary match of §5.2. So is one where a
+local that shadows the name (an arm's guard that binds it included, since the arms after it
+see what it bound), or a name another declaration in its scope replaces (a second enum, a
+`record` or a `fn` of that name) — is the ordinary match of §5.2. So is one where a
 variant's name does not reach that variant where the match stands, since no arm could name
 it.
 

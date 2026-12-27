@@ -264,6 +264,18 @@ func TestReferencesOfAHoistedFnListACompoundTargetThatReadsIt(t *testing.T) {
 	}
 }
 
+func TestReferencesOfAHoistedEnumListACompoundTargetThatReadsIt(t *testing.T) {
+	// The file hoists the enum and its variants, so the target reads them.
+	text := "if true { E += (E := 1) }\nenum E { A }\nprint(\"ok\")\n"
+	if got, want := refsFor(t, text, "E", 2, true), []string{"0:10-11", "1:5-6"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the hoisted enum: %v, want %v", got, want)
+	}
+	text = "if true { A += (A := 1) }\nenum E { A }\nprint(\"ok\")\n"
+	if got, want := refsFor(t, text, "A", 2, true), []string{"0:10-11", "1:9-10"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the hoisted variant: %v, want %v", got, want)
+	}
+}
+
 func TestReferencesOfABuiltinAreNull(t *testing.T) {
 	line, char := spot(t, "print(len([1]))\n", "len", 0)
 	s := run(t, msg("initialize", 1, map[string]any{}), open(uri, "print(len([1]))\n"),

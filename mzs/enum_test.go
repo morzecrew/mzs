@@ -251,6 +251,8 @@ func TestEnumAcrossModules(t *testing.T) {
 		{`include shapes from "shapes"; match shapes.Empty() { shapes.Shape -> "shape"; else -> "no" }`, `"shape"`, false},
 		{`include shapes from "shapes"; shapes.Shape(x = 1)`, "", false},
 		{`include shapes from "shapes"; shapes.Shape.variants`, `["Circle","Empty"]`, true},
+		// An imported enum answers `.variants` ahead of a function, as one declared here does.
+		{`include shapes from "shapes"; fn variants(x) { 123 }; [shapes.Shape.variants, variants(shapes.Shape)]`, `[["Circle","Empty"],123]`, true},
 		{`include shapes from "shapes"; c = shapes.Circle(1); [c.r, c.is("Shape"), type(c)]`, `[1,true,"Circle"]`, true},
 		{`include shapes from "shapes"; match shapes.Circle(5) { shapes.Circle {r} -> r; else -> 0 }`, "5", true},
 		{`include shapes from "shapes"; shapes.H(7).z`, "7", true},
@@ -329,5 +331,45 @@ func TestExportedConstructorsAnswerMethodCalls(t *testing.T) {
 		if got := evOK(t, evInterp(), src, nil).Inspect(); got != "[1,2]" {
 			t.Errorf("%q = %s, want [1,2]: x.len reaches the constructor as len(x) does", src, got)
 		}
+	}
+}
+
+// Only an enum takes `.variants` from a function: on a record of another module with a
+// field of that name the call stays the function's, warned about, as where no enum is in
+// sight (RFC 0003) — an enum elsewhere in the unit changes nothing.
+func TestEnumVariantsLeavesARecordFieldToTheFunction(t *testing.T) {
+	files := map[string]string{"m": "export record R(variants)\n"}
+	for _, code := range []string{
+		`include m from "m"; fn variants(x) { 123 }; m.R(5).variants`,
+		`include m from "m"; enum E { A }; fn variants(x) { 123 }; [m.R(5).variants, E.variants]`,
+	} {
+		in, _ := importInterp(true, files)
+		prog, err := in.Compile("main", code)
+		if err != nil {
+			t.Fatalf("%s: %v", code, err)
+		}
+		if w := prog.Warnings(); len(w) != 1 || !strings.Contains(w[0].Msg, "'variants' is also a field of m.R; this calls the function") {
+			t.Errorf("%s: warnings = %v, want the overlap", code, w)
+		}
+		v, err := in.Eval(context.Background(), code, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", code, err)
+		}
+		if got := v.Inspect(); got != "123" && got != `[123,["A"]]` {
+			t.Errorf("%s = %s, want the function's 123", code, got)
+		}
+	}
+}
+
+// What a guard binds is bound when the arms after it are tried, so a guard that writes a
+// variant's name leaves the match unchecked: no arm firing is nil, not an error.
+func TestEnumGuardBindingLeavesMatchUnchecked(t *testing.T) {
+	src := "enum E { A, B }\nfn f(s) {\n  match s {\n    A if (A := false) -> 1\n    A -> 2\n    B -> 3\n  }\n}\nf(A())"
+	if got := evOK(t, evInterp(), src, nil).Inspect(); got != "nil" {
+		t.Errorf("guard binding A: %s, want nil", got)
+	}
+	src = "enum E { A, B }\nfn f(s) {\n  match s {\n    A if (x := false) -> 1\n    B -> 3\n  }\n}\nf(A())"
+	if _, err := evInterp().Compile("t.mzs", src); err == nil || !strings.Contains(err.Error(), "does not cover A") {
+		t.Errorf("guard binding another name: err = %v, want the coverage error", err)
 	}
 }

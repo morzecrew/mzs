@@ -156,14 +156,22 @@ func (p *printer) fieldList(d *ast.RecordDecl) string {
 		}
 		return false
 	}
+	if len(copied) == 0 {
+		return "(" + p.params(d.Fields) + ")"
+	}
+	// The queue is in source order, so the search ends at the list's end.
 	other := false
 	for _, c := range p.cmts[p.ci:] {
-		if off := c.Pos.Offset; off >= from && off < to && !inCopied(off) {
+		off := c.Pos.Offset
+		if off >= to {
+			break
+		}
+		if off >= from && !inCopied(off) {
 			other = true
 			break
 		}
 	}
-	if len(copied) > 0 && other {
+	if other {
 		open := from
 		for open < to && p.at(open) != '(' {
 			open++

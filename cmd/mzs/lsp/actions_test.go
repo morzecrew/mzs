@@ -286,6 +286,7 @@ func TestSignatureHelp(t *testing.T) {
 		{"variant in a call being typed", "## Kinds.\nenum Shape {\n  ## Round.\n  Circle(r, s = f(1))\n  Empty\n}\nCircle(1, ", 6, 10,
 			"Circle(r, s = f(1))", []string{"r", "s = f(1)"}, 1, "Round."},
 		{"variant in a file that parses", "enum Shape { Circle(r), Empty }\nx = Circle(", 1, 11, "Circle(r)", []string{"r"}, 0, ""},
+		{"bare variant in a call being typed", "enum Shape {\n  Circle(r)\n  Empty\n}\nEmpty(", 4, 6, "Empty()", []string{}, 0, ""},
 		{"builtin", "range(0, ", 0, 9, "range(a: int, b: int = nil, step: int = 1) -> array",
 			[]string{"a: int", "b: int = nil", "step: int = 1"}, 1, ""},
 		{"rest parameter", "println(1, 2, 3, ", 0, 17, "println(*args) -> nil", []string{"*args"}, 0, ""},
@@ -408,6 +409,25 @@ func TestSignatureHelp(t *testing.T) {
 	}
 }
 
+// The comment above `enum` documents the enum, not a variant on its line, in a file
+// being typed as in one that parses (doccomment.Parse).
+func TestSignatureHelpLeavesTheEnumsDocToTheEnum(t *testing.T) {
+	for _, text := range []string{"## Shapes.\nenum Shape { Circle(r) }\nCircle(", "## Shapes.\nenum Shape { Circle(r) }\nx = Circle(1)\n"} {
+		h := sigAt(t, text, 2, strings.Index(strings.Split(text, "\n")[2], "(")+1)
+		if h == nil || len(h.Signatures) != 1 || h.Signatures[0].Label != "Circle(r)" {
+			t.Fatalf("%q: signature help = %+v, want Circle(r)", text, h)
+		}
+		if d := h.Signatures[0].Documentation; d != nil && d.Value != "" {
+			t.Errorf("%q: documentation = %q, want none", text, d.Value)
+		}
+	}
+	// A variant on a line of its own keeps the comment above it.
+	h := sigAt(t, "## Shapes.\nenum Shape {\n  ## Round.\n  Circle(r) }\nCircle(", 4, 7)
+	if h == nil || len(h.Signatures) != 1 || h.Signatures[0].Documentation == nil || h.Signatures[0].Documentation.Value != "Round." {
+		t.Errorf("a variant on its own line: signature help = %+v, want its doc", h)
+	}
+}
+
 func TestNoSignatureHelpOutsideACall(t *testing.T) {
 	for _, c := range []struct {
 		name, text string
@@ -427,6 +447,9 @@ func TestNoSignatureHelpOutsideACall(t *testing.T) {
 		{"unknown function", "nothing(1, ", 0, 11},
 		// The call runs the parameter, whose parameters are unknown, not the top-level fn f.
 		{"a parameter named like a top-level fn", "fn f(a, b) { a }\nfn g(f) { f(1, ", 1, 15},
+		// The call reaches the enum, which is refused (RFC 0005), not the builtin range.
+		{"an enum named like a builtin", "enum range { A }\nx = range(0, 1)\n", 1, 10},
+		{"an enum named like a builtin in a call being typed", "enum range { A }\nrange(", 1, 6},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if h := sigAt(t, c.text, c.line, c.char); h != nil {

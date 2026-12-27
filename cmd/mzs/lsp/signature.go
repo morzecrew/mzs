@@ -164,10 +164,17 @@ type signature struct {
 func signatureFor(d *document, c call, at int) (signature, bool) {
 	a := apidoc.Load()
 	var script *doccomment.Item
+	enum := false
 	for _, it := range fileSignatures(d) {
+		if it.Name == c.name && it.Kind == doccomment.KindEnum {
+			// `range(` where the file declares `enum range`: the call reaches the enum and
+			// is refused (RFC 0005), so no builtin of that name answers it.
+			enum = true
+			continue
+		}
 		// A documented value (`replace = 1`) is no candidate: it has no parameters to show,
 		// and a method call ignores a binding that is not a function.
-		if it.Name == c.name && it.Kind != doccomment.KindValue && it.Kind != doccomment.KindEnum {
+		if it.Name == c.name && it.Kind != doccomment.KindValue {
 			script = &it
 			break
 		}
@@ -188,6 +195,9 @@ func signatureFor(d *document, c call, at int) (signature, bool) {
 			}
 			return signature{}, false
 		}
+	}
+	if !c.method && enum && script == nil {
+		return signature{}, false
 	}
 	if !c.method && boundLocally(d.text[:at], c.name, script != nil) {
 		// `f(` where f is a parameter, a loop variable or a local: the call runs that
@@ -659,7 +669,7 @@ func fileSignatures(d *document) []doccomment.Item {
 	docs := doccomment.Index(comments)
 	rs := []rune(d.text)
 	var out []doccomment.Item
-	depth, inEnum := 0, false
+	depth, inEnum, enumLine := 0, false, 0
 	for i := 0; i+2 < len(toks); i++ {
 		t := toks[i]
 		switch t.Kind {
@@ -674,10 +684,22 @@ func fileSignatures(d *document) []doccomment.Item {
 			continue
 		}
 		if depth == 0 && t.Kind == token.IDENT && t.Value == "enum" && toks[i+1].Kind == token.IDENT && toks[i+2].Kind == token.LBRACE {
-			inEnum = true
+			inEnum, enumLine = true, t.Pos.Line
+			out = append(out, doccomment.Item{Name: toks[i+1].Value, Kind: doccomment.KindEnum, Doc: docs.Above(t.Pos.Line)})
 			continue
 		}
-		if depth == 1 && inEnum && t.Kind == token.IDENT && toks[i+1].Kind == token.LPAREN {
+		if depth == 1 && inEnum && t.Kind == token.IDENT {
+			// A variant on the enum's own line has no line above it of its own: the
+			// comment there documents the enum, as doccomment.Parse has it.
+			doc := ""
+			if t.Pos.Line != enumLine {
+				doc = docs.Above(t.Pos.Line)
+			}
+			if toks[i+1].Kind != token.LPAREN {
+				// A bare variant is a record with no fields: `Empty()` builds it.
+				out = append(out, doccomment.Item{Name: t.Value, Kind: doccomment.KindVariant, Sig: t.Value + "()", Doc: doc})
+				continue
+			}
 			end := closingParen(toks, i+1)
 			if end < 0 {
 				continue
@@ -687,7 +709,7 @@ func fileSignatures(d *document) []doccomment.Item {
 					Name: t.Value,
 					Kind: doccomment.KindVariant,
 					Sig:  t.Value + string(rs[from:to]),
-					Doc:  docs.Above(t.Pos.Line),
+					Doc:  doc,
 				})
 			}
 			i = end

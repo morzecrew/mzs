@@ -769,7 +769,7 @@ func (e ev) evalMethodCall(n *ast.MethodCall) (Value, error) {
 // record's own field still comes first (§7.8): that is what the shape is for, and
 // dispatch handles it.
 func (e ev) shadowingFunc(n *ast.MethodCall, recv Value, args []Value, named namedArgs) (Value, bool, error) {
-	if rt := recv.recordType(); rt.Has(n.Name) {
+	if rt := recv.recordType(); rt.Has(n.Name) && !n.FuncFirst {
 		return Nil(), false, nil
 	}
 	// An enum answers `.variants` itself, ahead of any function of that name, as a record

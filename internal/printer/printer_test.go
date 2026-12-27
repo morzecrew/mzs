@@ -2,6 +2,7 @@ package printer
 
 import (
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"mzs/internal/ast"
 	"mzs/internal/lexer"
 	"mzs/internal/parser"
+	"mzs/internal/token"
 )
 
 var update = flag.Bool("update", false, "rewrite the .golden files from the current output")
@@ -406,5 +408,42 @@ func TestLongSingleArgumentStaysPut(t *testing.T) {
 	}
 	if got != src {
 		t.Errorf("got\n%s\nwant it unchanged", got)
+	}
+}
+
+// drop removes the comments in its span wherever the cursor stands: past the cursor
+// with nothing queued before the span it is skip, and with an earlier comment queued that
+// comment stays, at the cursor.
+func TestDrop(t *testing.T) {
+	at := func(offs ...int) []lexer.Comment {
+		cs := make([]lexer.Comment, len(offs))
+		for i, o := range offs {
+			cs[i].Pos = token.Pos{Offset: o}
+		}
+		return cs
+	}
+	offsets := func(p *printer) []int {
+		var out []int
+		for _, c := range p.cmts[p.ci:] {
+			out = append(out, c.Pos.Offset)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name     string
+		cmts     []int
+		from, to int
+		want     []int
+	}{
+		{"nothing before the span", []int{5, 7, 20}, 4, 10, []int{20}},
+		{"a comment before the span", []int{1, 5, 7, 20}, 4, 10, []int{1, 20}},
+		{"nothing in the span", []int{1, 20}, 4, 10, []int{1, 20}},
+		{"an empty queue", nil, 4, 10, nil},
+	} {
+		p := &printer{cmts: at(tc.cmts...)}
+		p.drop(tc.from, tc.to)
+		if got := offsets(p); fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			t.Errorf("%s: queue = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

@@ -642,10 +642,14 @@ type MethodCall struct {
 	// Local is set by the compile pass when a binding spelled Name is in lexical scope at
 	// this call. Only then does the evaluator look the name up before the stdlib table
 	// (§8.7), so a call with no such binding pays nothing for the rule.
-	Local   bool
-	Cache   any
-	NamePos token.Pos
-	Stop    token.Pos
+	Local bool
+	// FuncFirst is set where only an enum's `.variants` (RFC 0005) kept the call for run
+	// time: a function of the name then answers ahead of a record's field, as it does
+	// where no enum is in sight.
+	FuncFirst bool
+	Cache     any
+	NamePos   token.Pos
+	Stop      token.Pos
 }
 
 // FuncLit is a closure literal `{ … }` — one of the two function-value forms (D2, §4.1),
