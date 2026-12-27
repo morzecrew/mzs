@@ -1570,7 +1570,9 @@ func (p *parser) parseIndexTail(x ast.Expr) ast.Expr {
 		// here, as the whole index; the bound is an operand of the range level.
 		op := p.advance()
 		hi := p.parseBinary(token.PrecRange + 1)
-		idx = &ast.RangeExpr{Hi: hi, Exclusive: op.Kind == token.DOTLT, OpPos: op.Pos}
+		rng := &ast.RangeExpr{Hi: hi, Exclusive: op.Kind == token.DOTLT, OpPos: op.Pos}
+		p.checkRangeTrailer(rng)
+		idx = rng
 		if token.IsNonAssoc(p.kind()) {
 			p.errorAt(p.cur().Pos, "range operator is non-associative")
 			p.advance()

@@ -1920,13 +1920,6 @@ func (e ev) index(recv, i, i2 Value, has2 bool) (Value, error) {
 // bound left out, which runs to the end or from the start. It never builds a range value,
 // because there is no endless range: the bound is resolved against the receiver.
 func (e ev) openRangeIndex(recv Value, r *ast.RangeExpr) (Value, error) {
-	switch recv.Kind() {
-	case KString, KArray, KRange:
-	case KNil:
-		return Nil(), typeErrorf("cannot index nil")
-	default:
-		return Nil(), typeErrorf("an open range indexes a string, an array or a range, not %s", recv.Kind())
-	}
 	bound := r.Lo
 	if bound == nil {
 		bound = r.Hi
@@ -1937,6 +1930,15 @@ func (e ev) openRangeIndex(recv Value, r *ast.RangeExpr) (Value, error) {
 	e.rs.rootReset(m)
 	if err != nil {
 		return Nil(), err
+	}
+	// The bound runs before the receiver's kind is checked, as a closed index's subscript
+	// does, so `d[b()..]` calls b even though a dict refuses the slice.
+	switch recv.Kind() {
+	case KString, KArray, KRange:
+	case KNil:
+		return Nil(), typeErrorf("cannot index nil")
+	default:
+		return Nil(), typeErrorf("an open range indexes a string, an array or a range, not %s", recv.Kind())
 	}
 	if !b.IsNum() {
 		return Nil(), e.at(typeErrorf("a range needs an integer bound, got %s", b.Kind()), r.OpPos)

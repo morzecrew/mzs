@@ -1567,6 +1567,7 @@ func TestParseErrors(t *testing.T) {
 		{"a range from the start with a count", "xs[..1, 2]", "an open range is the whole index: write x[a..] or x[..b], not x[a.., n]", 1, 4},
 		{"an open range in a call's argument", "f(1..)", "an endless range is not a value; for a counter write seq { (i) -> i + 1 }", 1, 4},
 		{"a range from the start is non-associative", "xs[..1..2]", "range operator is non-associative", 1, 7},
+		{"a method on a range-from-the-start bound", "xs[..5.floor]", "ambiguous range: write (0..5).map", 1, 4},
 		{"a computed dict key takes a colon", "{a: 1, (k) -> 2}", "a computed dict key takes ':', not '->': write (k): v", 1, 12},
 		{"a dict entry needs a separator", "{a: 1, \"b\" 2}", "expected ':' or '->' in dict entry, found 2", 1, 12},
 		{"a body may not take parameters", "if c { (x) -> x }", "the body of if body cannot declare parameters", 1, 9},

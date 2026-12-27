@@ -727,6 +727,8 @@ func TestIndexing(t *testing.T) {
 		{"a bound is any expression", `n = 1; [1, 2, 3][n + 1..].json`, "[3]"},
 		{"the receiver runs before the bound",
 			`$o = ""; fn r() { $o = $o + "r"; [1, 2] }; fn b() { $o = $o + "b"; 1 }; r()[b()..].json + $o`, "[2]rb"},
+		{"an open range's bound runs before a dict refuses it",
+			`$o = ""; fn b() { $o = "b ran"; 1 }; d = {a: 1}; try d[b()..] else $o`, "b ran"},
 		{"a closed range resolves each bound first", `[1, 2, 3][0..-1].json`, "[1,2,3]"},
 		{"a closed range on a string resolves each bound", `"hello"[1..-1]`, "ello"},
 		{"both bounds negative", `[1, 2, 3][-2..-1].json`, "[2,3]"},
