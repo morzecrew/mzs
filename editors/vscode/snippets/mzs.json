@@ -58,6 +58,11 @@
     "body": "record ${1:Money}(${2:amount}, ${3:currency} = ${4:\"RUB\"})",
     "description": "Declare a record: a name for a shape over a dict (§7.8)"
   },
+  "enum": {
+    "prefix": "enum",
+    "body": "enum ${1:Shape} {\n\t${2:Circle}(${3:r})\n\t${4:Empty}\n}",
+    "description": "Declare an enum: a closed set of record shapes, checked in a match (RFC 0005)"
+  },
   "export a record": {
     "prefix": "exrec",
     "body": "export record ${1:Money}(${2:amount}, ${3:currency})",

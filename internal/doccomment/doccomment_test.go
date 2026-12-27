@@ -158,3 +158,24 @@ func TestConstIsDocumented(t *testing.T) {
 		t.Errorf("items =\n%+v\nwant\n%+v", items, want)
 	}
 }
+
+// An enum is documented as itself and then as its variants (RFC 0005): each variant by the
+// comment above its own line, and none by the enum's when it shares the enum's line.
+func TestEnumIsDocumented(t *testing.T) {
+	src := "## Shapes.\nenum Shape {\n  ## Round.\n  Circle(r)\n  Rect(w, h = w)\n}\n## Colours.\nexport enum Color { Red, Green }\n"
+	items, err := Parse("t.mzs", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Item{
+		{Name: "Shape", Kind: KindEnum, Sig: "enum Shape { Circle(r), Rect(w, h = w) }", Doc: "Shapes.", Line: 2},
+		{Name: "Circle", Kind: KindRecord, Sig: "Circle(r)", Doc: "Round.", Line: 4},
+		{Name: "Rect", Kind: KindRecord, Sig: "Rect(w, h = w)", Line: 5},
+		{Name: "Color", Kind: KindEnum, Sig: "enum Color { Red, Green }", Doc: "Colours.", Exported: true, Line: 8},
+		{Name: "Red", Kind: KindRecord, Sig: "Red()", Exported: true, Line: 8},
+		{Name: "Green", Kind: KindRecord, Sig: "Green()", Exported: true, Line: 8},
+	}
+	if !reflect.DeepEqual(items, want) {
+		t.Errorf("items =\n%+v\nwant\n%+v", items, want)
+	}
+}

@@ -349,6 +349,26 @@ Program "t"
 `,
 		},
 		{
+			// RFC 0005: `enum` is positional like `record`, read only in front of a name
+			// and a '{'. Each variant is a RecordDecl; the last statement pins the name.
+			name: "enum declaration",
+			src:  "enum Shape {\n  Circle(r)\n  Rect(w, h = w), Empty,\n}\nexport enum Color { Red }\nenum = 2",
+			want: `
+Program "t"
+  EnumDecl Shape
+    RecordDecl Circle (r)
+    RecordDecl Rect (w, h=…)
+    RecordDecl Empty ()
+  Export Color, Red
+    EnumDecl Color
+      RecordDecl Red ()
+  ExprStmt
+    Assign =
+      Ident enum
+      Int 2
+`,
+		},
+		{
 			// §3.7: the body is the lines below the tag, so the literal's own node spans
 			// `<<~TAG` and the statement after it is the one on the next line of *source*
 			// the tag's line leads to.

@@ -435,7 +435,10 @@ func (c *compiler) collectBound(file *ast.Program) {
 // which declares the name. A record field named await is not one either: it binds only
 // in the defaults after it, which collectRebinds treats apart (awaitSpans). With no
 // source to scan the answer is no.
-func (c *compiler) builtinAwait(fields map[int]bool) bool {
+//
+// variants is where an `enum` names a variant await (RFC 0005): the name binds the
+// variant's constructor, though no `record` stands in front of it.
+func (c *compiler) builtinAwait(fields, variants map[int]bool) bool {
 	if c.src == "" || c.hasFunc("await") {
 		return false
 	}
@@ -451,7 +454,7 @@ func (c *compiler) builtinAwait(fields map[int]bool) bool {
 		if prev.Kind == token.DOT || prev.Kind == token.SAFEDOT {
 			continue
 		}
-		declares := prev.Kind == token.KW_FN || (prev.Kind == token.IDENT && prev.Value == "record")
+		declares := prev.Kind == token.KW_FN || (prev.Kind == token.IDENT && prev.Value == "record") || variants[t.Pos.Offset]
 		if i+1 < len(toks) && toks[i+1].Kind == token.LPAREN && !declares {
 			continue
 		}
@@ -473,7 +476,7 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 	// their extents, where `.await` may reach the field instead of the task method.
 	// awaitEarly holds the defaults up to and including the first such field's own:
 	// what they build to run later runs once the field is bound, so it joins too.
-	awaitFields := map[int]bool{}
+	awaitFields, awaitVariants := map[int]bool{}, map[int]bool{}
 	var awaitSpans []span
 	var awaitEarly []ast.Expr
 	var read func(ast.Node) bool
@@ -531,6 +534,9 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 			ast.Walk(t.Value, read)
 			return false
 		case *ast.RecordDecl:
+			if t.Enum != nil && t.Name == "await" {
+				awaitVariants[t.NamePos.Offset] = true
+			}
 			bound := false
 			for i, f := range t.Fields {
 				if bound && f.Default != nil {
@@ -603,7 +609,7 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 	//
 	// An async one's body runs later, as a task, unless the call is awaited on the spot:
 	// the task method `.await` waits for it before the next default binds.
-	awaitedAnywhere := c.builtinAwait(awaitFields)
+	awaitedAnywhere := c.builtinAwait(awaitFields, awaitVariants)
 	awaitSpans = mergeSpans(awaitSpans)
 	// awaited reports whether `.await` at off is the task method: no field named await
 	// is in scope there. It is asked at each awaited call, since a record built on the

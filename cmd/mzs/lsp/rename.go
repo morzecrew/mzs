@@ -658,10 +658,9 @@ type earlyScope struct {
 }
 
 // existsAt reports whether binding k exists when code at run key at runs: it was
-// declared before, or it is a top-level `fn`, `record` or `enum` (with its variants),
-// which the file hoists (§8.2, RFC 0005).
+// declared before, or it is a top-level `fn` or `record`, which the file hoists (§8.2).
 func (n *names) existsAt(k *resolve.Binding, at runKey) bool {
-	if k.Scope.Parent == nil && (k.Kind == resolve.Fn || k.Kind == resolve.Record || k.Kind == resolve.Enum) {
+	if k.Scope.Parent == nil && (k.Kind == resolve.Fn || k.Kind == resolve.Record) {
 		for _, st := range n.tree.Stmts {
 			switch d := st.(type) {
 			case *ast.FnDecl:
@@ -671,15 +670,6 @@ func (n *names) existsAt(k *resolve.Binding, at runKey) bool {
 			case *ast.RecordDecl:
 				if d.NamePos == k.Pos {
 					return true
-				}
-			case *ast.EnumDecl:
-				if d.NamePos == k.Pos {
-					return true
-				}
-				for _, v := range d.Variants {
-					if v.NamePos == k.Pos {
-						return true
-					}
 				}
 			}
 		}
@@ -1129,15 +1119,27 @@ func (n *names) includesScript() bool {
 	return found
 }
 
+// declaresEnum reports whether the file declares an enum anywhere (RFC 0005).
+func (n *names) declaresEnum() bool {
+	found := false
+	ast.Walk(n.tree, func(x ast.Node) bool {
+		if _, ok := x.(*ast.EnumDecl); ok {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
 // fieldNamed reports whether a record the file declares has a field of this name, which a
 // `.name` reads in place of a function on that record's values (§4.3).
 func (n *names) fieldNamed(name string) bool {
 	found := false
+	// An enum answers `.variants` before any function of that name (RFC 0005).
+	if name == "variants" && n.declaresEnum() {
+		return true
+	}
 	ast.Walk(n.tree, func(x ast.Node) bool {
-		// An enum answers `.variants` before any function of that name (RFC 0005).
-		if e, ok := x.(*ast.EnumDecl); ok && name == "variants" && e.Name != "" {
-			found = true
-		}
 		if r, ok := x.(*ast.RecordDecl); ok {
 			for _, f := range r.Fields {
 				if f.Name == name {
@@ -1226,6 +1228,9 @@ func rename(d *document, p position, newName string) ([]textEdit, *renameError) 
 	if n.fieldNamed(newName) {
 		for i, u := range n.uses {
 			if (u.Kind == resolve.Method || u.Kind == resolve.MethodLocal) && n.inGroup(i, b) {
+				if newName == "variants" && n.declaresEnum() {
+					return nil, refuse("an enum answers '.variants': on an enum, '.variants' on line %d would list its variants instead of calling '%s'", u.Pos.Line, b.Name)
+				}
 				return nil, refuse("a record field is named '%s': on that record's values, '.%s' on line %d would read the field instead of calling '%s'", newName, newName, u.Pos.Line, b.Name)
 			}
 		}

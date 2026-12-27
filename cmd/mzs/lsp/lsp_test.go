@@ -1309,3 +1309,39 @@ func TestConstInHoverAndOutline(t *testing.T) {
 		t.Errorf("symbols = %v, want %s", got, want)
 	}
 }
+
+// An enum is in the outline with each of its variants after it, under the editor's enum
+// and enum-member kinds, and completion offers them the same way (RFC 0005).
+func TestEnumIsInTheOutline(t *testing.T) {
+	src := "## Shapes.\nenum Shape {\n  Circle(r)\n  Empty\n}\nx = 1\n\n"
+	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(uri, src),
+		msg("textDocument/documentSymbol", 2, map[string]any{"textDocument": map[string]any{"uri": uri}}),
+		at("textDocument/completion", uri, 3, 6, 0),
+		msg("exit", nil, nil),
+	)
+	var syms []documentSymbol
+	into(t, s.reply(2)["result"], &syms)
+	var got []string
+	for _, sym := range syms {
+		got = append(got, fmt.Sprintf("%s/%d/%s", sym.Name, sym.Kind, sym.Detail))
+	}
+	want := "Shape/10/enum Shape { Circle(r), Empty },Circle/22/Shape.Circle(r),Empty/22/Shape.Empty(),x/13/x"
+	if strings.Join(got, ",") != want {
+		t.Errorf("symbols = %v, want %s", got, want)
+	}
+	if len(syms) > 1 && syms[1].SelectionRange.Start != (position{Line: 2, Character: 2}) {
+		t.Errorf("Circle selects %+v, want its name at 2:2", syms[1].SelectionRange)
+	}
+	var items []completionItem
+	into(t, s.reply(3)["result"], &items)
+	kinds := map[string]int{}
+	for _, it := range items {
+		kinds[it.Label] = it.Kind
+	}
+	if kinds["Shape"] != kindEnum || kinds["Circle"] != kindEnumMember || kinds["Empty"] != kindEnumMember {
+		t.Errorf("completion kinds = Shape:%d Circle:%d Empty:%d, want %d, %d, %d",
+			kinds["Shape"], kinds["Circle"], kinds["Empty"], kindEnum, kindEnumMember, kindEnumMember)
+	}
+}

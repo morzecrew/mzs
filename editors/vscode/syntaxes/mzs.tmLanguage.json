@@ -9,6 +9,7 @@
     { "include": "#const-decl" },
     { "include": "#fn-decl" },
     { "include": "#record-decl" },
+    { "include": "#enum-decl" },
     { "include": "#keyword" },
     { "include": "#heredoc-raw" },
     { "include": "#heredoc" },
@@ -78,7 +79,7 @@
     },
 
     "export-decl": {
-      "match": "\\b(export)\\s+(?!const\\s+(?:[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*\\s*(?:,|:?=(?!=))|\\{(?:[^{}\"']|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')*(?:\\{(?:[^{}\"']|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')*\\}(?:[^{}\"']|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')*)*\\}\\s*=(?!=)|\\$[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*\\s*=(?!=)))(?:(fn|record)\\s+)?([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*)",
+      "match": "\\b(export)\\s+(?!const\\s+(?:[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*\\s*(?:,|:?=(?!=))|\\{(?:[^{}\"']|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')*(?:\\{(?:[^{}\"']|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')*\\}(?:[^{}\"']|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')*)*\\}\\s*=(?!=)|\\$[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*\\s*=(?!=)))(?:(fn|record|enum)\\s+)?([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*)",
       "captures": {
         "1": { "name": "keyword.control.import.mzs" },
         "2": { "name": "keyword.declaration.function.mzs" },
@@ -105,6 +106,15 @@
     "record-decl": {
       "comment": "\u00a77.8: `record Name(field, …)`. 'record' is positional, so it only highlights in front of a name and a '('.",
       "match": "\\b(record)\\s+([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*)(?=\\s*\\()",
+      "captures": {
+        "1": { "name": "keyword.declaration.type.mzs" },
+        "2": { "name": "entity.name.type.mzs" }
+      }
+    },
+
+    "enum-decl": {
+      "comment": "RFC 0005: `enum Name { \u2026 }`. 'enum' is positional, so it only highlights in front of a name and a '{'.",
+      "match": "\\b(enum)\\s+([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*)(?=\\s*\\{)",
       "captures": {
         "1": { "name": "keyword.declaration.type.mzs" },
         "2": { "name": "entity.name.type.mzs" }

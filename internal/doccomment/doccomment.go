@@ -250,11 +250,15 @@ func Extract(prog *ast.Program, src string, comments []lexer.Comment) []Item {
 	return out
 }
 
-// EnumSig is how an `enum` reads on one line: `enum Shape { Circle(r), Empty }`.
+// EnumSig is how an `enum` reads on one line, as it is declared: `enum Shape { Circle(r),
+// Empty }`.
 func EnumSig(x *ast.EnumDecl, runes []rune) string {
 	parts := make([]string, len(x.Variants))
 	for i, v := range x.Variants {
-		parts[i] = VariantSig(v, runes)
+		parts[i] = v.Name
+		if len(v.Fields) > 0 {
+			parts[i] = VariantSig(v, runes)
+		}
 	}
 	return "enum " + x.Name + " { " + strings.Join(parts, ", ") + " }"
 }

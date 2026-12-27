@@ -322,8 +322,7 @@ func (p *printer) flatStmt(s ast.Stmt) (string, bool) {
 	case *ast.RecordDecl:
 		return "record " + x.Name + "(" + p.params(x.Fields) + ")", true
 	case *ast.EnumDecl:
-		// An enum is written one variant to a line, never flat.
-		return "", false
+		return p.flatEnum(x)
 	case *ast.IncludeDecl:
 		out := "include " + x.Name
 		if x.HasPath {
@@ -413,6 +412,22 @@ func (p *printer) flatModifier(body *ast.BlockStmt, kw string, cond ast.Expr) (s
 		return "", false
 	}
 	return inner + " " + kw + " " + c, true
+}
+
+// flatEnum is `enum Name { A(x), B }` on one line: only for one written that way, with
+// no comment inside the braces (RFC 0005).
+func (p *printer) flatEnum(x *ast.EnumDecl) (string, bool) {
+	if x.Pos().Line != x.End().Line || p.hasComment(x.Pos().Offset, x.End().Offset) {
+		return "", false
+	}
+	vs := make([]string, len(x.Variants))
+	for i, v := range x.Variants {
+		vs[i] = v.Name
+		if len(v.Fields) > 0 {
+			vs[i] += "(" + p.params(v.Fields) + ")"
+		}
+	}
+	return "enum " + x.Name + " { " + strings.Join(vs, ", ") + " }", true
 }
 
 func (p *printer) flatMatch(x *ast.MatchExpr) (string, bool) {

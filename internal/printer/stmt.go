@@ -3,6 +3,7 @@ package printer
 import (
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"mzs/internal/ast"
 	"mzs/internal/token"
@@ -98,9 +99,14 @@ func (p *printer) stmt(s ast.Stmt, ind int) {
 	}
 }
 
-// enumDecl writes `enum Name { … }` with one variant to a line (RFC 0005), the way a
-// match writes one arm to a line, and the comments between them where they stood.
+// enumDecl writes `enum Name { … }` (RFC 0005) by the rule every brace follows: one
+// written on one line stays there if it fits, and otherwise there is one variant to a
+// line, the way a match writes one arm to a line, with the comments where they stood.
 func (p *printer) enumDecl(x *ast.EnumDecl, ind int) {
+	if s, ok := p.flatEnum(x); ok && p.col+utf8.RuneCountInString(s) <= Width {
+		p.w(s)
+		return
+	}
 	p.w("enum " + x.Name + " {")
 	p.nl()
 	p.opened(x.NamePos.Line)

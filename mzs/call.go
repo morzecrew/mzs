@@ -918,6 +918,14 @@ func (e ev) moduleMember(mod Value, name string, args []Value, named namedArgs, 
 	if !ok {
 		return Nil(), false, nil
 	}
+	if member.enumOf() != nil && len(args) == 0 {
+		// An enum cannot be called (RFC 0005), so `shapes.Shape` can only mean the
+		// member itself: what `.variants` and a `match` arm read.
+		if err := named.reject(name); err != nil {
+			return Nil(), true, err
+		}
+		return member, true, nil
+	}
 	if member.Kind() == KFunc {
 		// A module's exported `fn` is an ordinary script function, so `m.f(c = 5)` binds
 		// by name exactly as `f(c = 5)` does inside the module (§12.8).
