@@ -401,6 +401,11 @@ func TestEnumVariantsChangesNothingElse(t *testing.T) {
 	if w := prog.Warnings(); len(w) != 0 {
 		t.Errorf("m.E.variants: warnings = %v, want none", w)
 	}
+	for _, src := range []string{`enum E { A }; fn variants(x, y) { 123 }; E.variants(1)`, `enum E { A }; fn variants(x, y = 0) { 123 }; E.variants(y = 1)`} {
+		if _, err := evInterp().Eval(context.Background(), src, nil); err == nil || !strings.Contains(err.Error(), "argument: ") {
+			t.Errorf("%s: err = %v, want the enum's refusal", src, err)
+		}
+	}
 	if v, err := in.Eval(context.Background(), code, nil); err != nil || v.Inspect() != `[["A"],123]` {
 		t.Errorf("m.E.variants beside fn variants = %v, %v; want [[\"A\"],123]", v, err)
 	}

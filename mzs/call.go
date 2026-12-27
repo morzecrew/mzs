@@ -402,8 +402,14 @@ func (e ev) evalCallExpr(n *ast.CallExpr) (Value, error) {
 		if err != nil {
 			return Nil(), err
 		}
-		if n.Variants && len(args) == 1 && len(named) == 0 {
+		if n.Variants && len(args) > 0 {
 			if et := args[0].enumOf(); et != nil {
+				if err := named.reject("variants"); err != nil {
+					return Nil(), e.at(err, n.Lparen)
+				}
+				if len(args) > 1 {
+					return Nil(), e.at(argErrorf("'variants' of %s takes no arguments, got %d", et.Name, len(args)-1), n.Lparen)
+				}
 				return e.enumVariants(et)
 			}
 		}
