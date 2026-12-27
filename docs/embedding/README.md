@@ -78,7 +78,8 @@ pointer. Set `ProgramCache: -1` to turn the cache off; `0` means "use the defaul
 A `*Program` is immutable: compile once, run it from as many goroutines as you like — all
 mutable state lives in the per-Run frame, and two concurrent Runs never see each other's
 `$vars`. One `*Interp` serves unlimited concurrent Runs. `Register`, `RegisterModule`,
-`SetGlobal` and `Unregister` are setup-only and must all happen before the first Run.
+`SetGlobal` and `Unregister` are setup-only and must all happen before the first Run, and not
+while a `Compile` runs on another goroutine.
 
 ## Options
 

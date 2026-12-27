@@ -276,6 +276,13 @@ type compiler struct {
 	// collected before the walk, because a field may be read above the declaration that
 	// names it — inside a function, or simply further up the file.
 	fields map[string]bool
+	// records names every record the unit declares, wherever it does (collectFields):
+	// before the walk resolves `Name {…}`, it is what says the arm may be a record shape.
+	records map[string]bool
+	// named is every name the unit reads by name — an identifier, or a method call that
+	// UFCS may resolve to a function (collectRebinds). A named `fn` called on the spot
+	// whose name is in none of them cannot be called again later.
+	named map[string]bool
 	// imports is what CompileIncludes read (RFC 0003): for each top-level include of a
 	// path, the records the module exports and their fields. importedFields is every such
 	// field, with the record that first declares it for the diagnostics, and importFails
@@ -322,7 +329,10 @@ func (c *compiler) collectFields(file *ast.Program) {
 			return true
 		}
 		if c.fields == nil {
-			c.fields = map[string]bool{}
+			c.fields, c.records = map[string]bool{}, map[string]bool{}
+		}
+		if d.Name != "" {
+			c.records[d.Name] = true
 		}
 		for _, f := range d.Fields {
 			c.fields[f.Name] = true
@@ -402,7 +412,16 @@ func (c *compiler) builtinAwait() bool {
 // It also records, in c.definedScopes, the extent of every scope that may hold a binding
 // of `defined`: such a binding shadows the builtin only for calls inside that scope.
 func (c *compiler) collectRebinds(file *ast.Program) {
-	c.rebound = map[string]bool{}
+	c.rebound, c.named = map[string]bool{}, map[string]bool{}
+	ast.Walk(file, func(n ast.Node) bool {
+		switch t := n.(type) {
+		case *ast.Ident:
+			c.named[t.Name] = true
+		case *ast.MethodCall:
+			c.named[t.Name] = true
+		}
+		return true
+	})
 	var blocks []span
 	var sites []int
 	// fns notes each function's body and parameters, for the deferred defaults a binding
@@ -460,7 +479,7 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 		// call walks what calling t runs at once and adds what it leaves for later. It
 		// reports false when t's callee is not a literal called on the spot.
 		call := func(t *ast.CallExpr, awaitedNow bool) bool {
-			now, later, ok := calledNow(t.Fn)
+			now, later, ok := c.calledNow(t.Fn)
 			if !ok {
 				return false
 			}
@@ -629,11 +648,11 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 				within(d.Var, d.Fallback)
 			}
 		case *ast.MatchExpr:
-			// An arm's names live in its guard and body only. An array or dict arm runs
-			// in an environment of its own, so what its guard binds stays there too; any
-			// other arm's guard runs in the enclosing one and binds there.
+			// An arm's names live in its guard and body only. An array, dict or record arm
+			// runs in an environment of its own, so what its guard binds stays there too;
+			// any other arm's guard runs in the enclosing one and binds there.
 			for _, arm := range d.Arms {
-				if arm.Guard != nil && (arm.Kind == ast.ArmArray || arm.Kind == ast.ArmDict) {
+				if arm.Guard != nil && (arm.Kind == ast.ArmArray || arm.Kind == ast.ArmDict || c.recordShape(&arm)) {
 					end := arm.Guard.End().Offset
 					if arm.Body != nil {
 						end = arm.Body.End().Offset
@@ -717,23 +736,43 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 	c.definedScopes = merged
 }
 
+// recordShape reports whether a value arm is `Name {…}` naming a record, which the walk
+// turns into a record shape (recordArm) after collectRebinds has run. Before the walk no
+// scope says what Name reaches there, so a record the unit declares anywhere, or one a
+// module it includes once exports, is taken to be the one meant.
+func (c *compiler) recordShape(arm *ast.MatchArm) bool {
+	if arm.Kind != ast.ArmValue || len(arm.Pats) != 1 {
+		return false
+	}
+	dp, ok := arm.Pats[0].(*ast.DictPattern)
+	if !ok || dp.Record == nil {
+		return false
+	}
+	if dp.Module != nil {
+		_, ok := c.imports[dp.Module.Name][dp.Record.Name]
+		return ok && !c.twice[dp.Module.Name]
+	}
+	return c.records[dp.Record.Name]
+}
+
 // span is an extent of the source as rune offsets, both ends included.
 type span struct{ from, to int }
 
 // calledNow reports whether a callee is an anonymous function literal, bare or as the
 // last statement of a group, and lists what calling it runs at once: the group's earlier
 // statements, then the literal's defaults and body. An async literal's body runs later,
-// as a task, and comes back as later. A record or a named `fn` has a name that can call
-// it again later, so neither counts.
-func calledNow(fn ast.Node) (now []ast.Node, later ast.Node, ok bool) {
+// as a task, and comes back as later. A record has a name that can call it again later,
+// so it never counts; a named `fn` counts only when nothing in the unit reads its name.
+func (c *compiler) calledNow(fn ast.Node) (now []ast.Node, later ast.Node, ok bool) {
 	var pre []ast.Node
 	for {
 		switch f := fn.(type) {
 		case *ast.FuncLit:
 			return append(pre, defaultsAndBody(f.Params, f.Body)...), nil, true
 		case *ast.FnDecl:
-			// A named one can be called again later by its name, so it stays deferred.
-			if f.Name != "" {
+			// A named one can be called again later by its name, so it stays deferred
+			// unless nothing in the unit reads that name.
+			if f.Name != "" && c.named[f.Name] {
 				return nil, nil, false
 			}
 			// An async one binds its defaults now but runs its body as a task, once the

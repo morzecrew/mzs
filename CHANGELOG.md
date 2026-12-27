@@ -54,11 +54,11 @@ carries no run-time flag.
 function's `defined(x)` is read by `assign-outward`. It made `fn f() { defined(j).k()((k =
 0)) }` report a false `assign-outward`, which `StrictWarnings` would now turn into a compile
 error. A binding of `defined` counts only for calls inside the scope that holds it: a
-loop variable only in the loop body, a rescue variable only in the fallback, a name an array
-or dict arm's pattern or guard binds only in its guard and body (a value arm's guard binds
+loop variable only in the loop body, a rescue variable only in the fallback, a name an array,
+dict or record arm's pattern or guard binds only in its guard and body (a value arm's guard binds
 in the enclosing scope), and a parameter or
 record field in the defaults after it, the functions (`{ … }`, `fn` or a record constructor) its own and earlier defaults build
-(not an anonymous one called on the spot, which runs at once, though an `async fn`'s body still runs later unless the call is awaited on the spot with `.await` or `await(…)` and nothing in the unit or the host takes that name), and the function body. A binding
+(not an anonymous one called on the spot, which runs at once, nor a named `fn` called on the spot whose name nothing in the unit reads, though an `async fn`'s body still runs later unless the call is awaited on the spot with `.await` or `await(…)` and nothing in the unit or the host takes that name), and the function body. A binding
 made in a default lives in its function, and one made in the body also reaches the functions the
 defaults built.
 

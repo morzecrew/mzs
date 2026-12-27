@@ -4190,8 +4190,9 @@ func (p *Program) Warnings() []Warning
 func (p *Program) String() string // pretty-printed AST, for --ast
 ```
 
-Concurrency contract: one `*Interp` may serve unlimited concurrent `Run`s. `Register`,
-`SetGlobal` and option mutation are **not** safe after the first `Run`; do all setup first.
+Concurrency contract: one `*Interp` may serve unlimited concurrent `Run`s and `Compile`s. `Register`,
+`SetGlobal` and option mutation are **not** safe after the first `Run`, nor while a `Compile` runs on
+another goroutine, because a compilation reads the names they change; do all setup first.
 
 ### 13.4 Host functions and globals
 

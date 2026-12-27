@@ -13,7 +13,8 @@ type HostFunc func(c *Ctx, args []Value) (Value, error)
 ```
 
 All four are setup-only: do them between `New` and the first `Run`. They are not safe once
-a Run has started.
+a Run has started, nor while a `Compile` runs on another goroutine: a compilation reads the
+names they change.
 
 ## Register
 

@@ -322,7 +322,8 @@ func quoteMeta(s string) string {
 }
 
 // ---------------------------------------------------------------------------
-// Registration (§13.4). All of it is setup-only: do it before the first Run.
+// Registration (§13.4). All of it is setup-only: do it before the first Run, and not
+// while a Compile runs on another goroutine, since a compilation reads what it changes.
 // ---------------------------------------------------------------------------
 
 // Register installs a global host function. arity -1 makes it variadic. Registering a

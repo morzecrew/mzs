@@ -92,7 +92,6 @@ func TestAssignWarnings(t *testing.T) {
 		{"a later defined parameter does not reach a brace closure an earlier default calls at once", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = { defined(j).k()((k = 0)) }(), defined = fn(v) { true }) {\n  a\n}\nf()", nil},
 		{"a later defined parameter does not reach a group's closure an earlier default calls at once", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = (h := 1; fn() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) {\n  a\n}\nf()", nil},
 		{"a later defined parameter does not reach the defaults of a closure called at once", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = (fn(x = defined(j).k()((k = 0))) { x })(), defined = fn(v) { true }) {\n  a\n}\nf()", nil},
-		{"a later defined parameter reaches a named fn called at once, which its name can call later", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = (fn g() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) {\n  a\n}\nf()", []string{"3:assign-outward"}},
 		{"a later defined parameter reaches a closure passed to one called at once", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = (fn(h) { h })(fn() { defined(j).k()((k = 0)) }), defined = fn(v) { true }) {\n  a()\n}\nf()", []string{"3:assign-outward"}},
 		{"a later defined parameter reaches a closure passed by name to one called at once", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = (fn(h) { h })(h = fn() { defined(j).k()((k = 0)) }), defined = fn(v) { true }) {\n  a()\n}\nf()", []string{"3:assign-outward"}},
 		{"a later defined parameter reaches the body of an async fn called at once", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(t = (async fn() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) {\n  t.await\n}\nf()", []string{"3:assign-outward"}},
@@ -109,6 +108,10 @@ func TestAssignWarnings(t *testing.T) {
 		{"a defined bound in a match guard stays in its arm", "k = fn(b) { fn(v) { v } }\nmatch [1] { [a] if (defined := 1) > 0 -> 0 }\nfn f() { defined(missing).k()((k = 0)) }", nil},
 		{"a defined bound in a match guard shadows in its arm", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f() {\n  match [1] { [a] if (defined := fn(v) { true }) != nil -> defined(j).k()((k = 0)) }\n}", []string{"4:assign-outward"}},
 		{"a value arm's guard binds defined in the enclosing scope", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f() { defined(j).k()((k = 0)) }\nmatch true {\n  true if (defined := fn(v) { true }) != nil -> 0\n}\nf()", []string{"3:assign-outward"}},
+		{"a defined bound in a record arm's guard stays in its arm", "k = fn(b) { fn(v) { v } }\nrecord R(a)\nmatch R(1) { R {a} if (defined := 1) > 0 -> 0 }\nfn f() { defined(missing).k()((k = 0)) }\nf()", nil},
+		{"a later defined parameter does not reach a named fn called once at once", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = (fn g() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) {\n  a\n}\nf()", nil},
+		{"a later defined parameter reaches a named fn called at once and again by name", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = (fn g() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) {\n  g()\n}\nf()", []string{"3:assign-outward"}},
+		{"a later defined parameter reaches a named fn called at once and again by UFCS", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = (fn g(x = 0) { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) {\n  1.g\n}\nf()", []string{"3:assign-outward"}},
 		{"a later defined parameter reaches a closure returned by one called at once", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(g = (fn() { fn() { defined(j).k()((k = 0)) } })(), defined = fn(v) { true }) {\n  g()\n}\nf()", []string{"3:assign-outward"}},
 		{"a defined bound in the body shadows in a function a default built", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(g = fn() { defined(j).k()((k = 0)) }) {\n  fn defined(v) { true }\n  g()\n}\nf()", []string{"3:assign-outward"}},
 		{"a defined bound in the body does not reach an immediate default", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = defined(j).k()((k = 0))) {\n  fn defined(v) { true }\n  a\n}\nf()", nil},
@@ -260,6 +263,8 @@ func TestAssignWarningsArePromoted(t *testing.T) {
 		"a match guard's binding outside its arm":               "match [1] { [a] if (defined := 1) > 0 -> 0 }\nfn f() { defined(j).k()((k = 0)) }",
 		"a closure an earlier default calls at once":            "fn f(a = (fn() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) { a }",
 		"an async fn an earlier default awaits at once":         "fn f(a = (async fn() { defined(j).k()((k = 0)) })().await, defined = fn(v) { true }) { a }",
+		"a record arm's guard binding outside its arm":          "record R(a)\nmatch R(1) { R {a} if (defined := 1) > 0 -> 0 }\nfn f() { defined(j).k()((k = 0)) }",
+		"a named fn an earlier default calls once at once":      "fn f(a = (fn g() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) { a }",
 		"an async fn an earlier default awaits at once by UFCS": "fn f(a = await((async fn() { defined(j).k()((k = 0)) })()), defined = fn(v) { true }) { a }",
 	} {
 		if _, err := New(o).Compile("w.mzs", pre+src+"\nf()"); err != nil {
@@ -372,5 +377,17 @@ func TestAwaitTakenOverByHost(t *testing.T) {
 				t.Errorf("strict %v, step %d: got %q, want %q", strict, i, got, step.want)
 			}
 		}
+	}
+}
+
+// A `module.Name {…}` arm whose module exports the record is a record shape, so a name
+// its guard binds stays in the arm, as it does for a record the file declares.
+func TestImportedRecordArmGuardStaysInArm(t *testing.T) {
+	src := &modSource{files: map[string]string{"lib": "export record R(a)\n"}}
+	o := DefaultOptions()
+	o.ModuleLoader, o.CompileIncludes, o.StrictWarnings = src.loader(), true, true
+	code := "include lib from \"lib\"\nk = fn(b) { fn(v) { v } }\nmatch lib.R(1) { lib.R {a} if (defined := 1) > 0 -> 0 }\nfn f() { defined(missing).k()((k = 0)) }\nf()"
+	if _, err := New(o).Compile("w.mzs", code); err != nil {
+		t.Fatalf("compile: %v", err)
 	}
 }
