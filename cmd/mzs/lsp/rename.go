@@ -1320,7 +1320,7 @@ func (n *names) check(b *resolve.Binding, newName string, edits []textEdit) *ren
 	if (b.Name == "variants" || newName == "variants") && n.includesScript() {
 		for i, u := range n.uses {
 			if (u.Kind == resolve.Method || u.Kind == resolve.MethodLocal) && n.inGroup(i, b) {
-				return refuse("this file includes another script, which may export an enum: on it, '.%s' on line %d would list its variants rather than call '%s'", u.Name, u.Pos.Line, b.Name)
+				return refuse("this file includes another script, which may export an enum: on it, '.variants' lists its variants, so renaming '%s' to '%s' would change what the '.%s' on line %d does", b.Name, newName, u.Name, u.Pos.Line)
 			}
 		}
 	}
