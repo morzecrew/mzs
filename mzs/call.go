@@ -410,7 +410,11 @@ func (e ev) evalCallExpr(n *ast.CallExpr) (Value, error) {
 				if len(args) > 1 {
 					return Nil(), e.at(argErrorf("'variants' of %s takes no arguments, got %d", et.Name, len(args)-1), n.Lparen)
 				}
-				return e.enumVariants(et)
+				v, err := e.enumVariants(et)
+				if err != nil {
+					return Nil(), e.at(err, n.Lparen)
+				}
+				return v, nil
 			}
 		}
 		// RefFunc is the compile pass saying this name is the function rather than a

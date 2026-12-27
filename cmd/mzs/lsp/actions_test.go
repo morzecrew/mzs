@@ -289,6 +289,8 @@ func TestSignatureHelp(t *testing.T) {
 		// A call in the default of a field list still being typed is no variant.
 		{"a call in an unfinished variant's default", "enum Shape {\n  Circle(r = range(0, 10)\n}\n", 1, 21,
 			"range(a: int, b: int = nil, step: int = 1) -> array", []string{"a: int", "b: int = nil", "step: int = 1"}, 1, ""},
+		// The lexer drops a byte-order mark before counting offsets; the slice must too.
+		{"a variant in a file with a byte-order mark", "\ufeffenum Shape { Circle(r) }\nCircle(", 1, 7, "Circle(r)", []string{"r"}, 0, ""},
 		{"bare variant in a call being typed", "enum Shape {\n  Circle(r)\n  Empty\n}\nEmpty(", 4, 6, "Empty()", []string{}, 0, ""},
 		{"builtin", "range(0, ", 0, 9, "range(a: int, b: int = nil, step: int = 1) -> array",
 			[]string{"a: int", "b: int = nil", "step: int = 1"}, 1, ""},
@@ -453,6 +455,7 @@ func TestNoSignatureHelpOutsideACall(t *testing.T) {
 		// The call reaches the enum, which is refused (RFC 0005), not the builtin range.
 		{"an enum named like a builtin", "enum range { A }\nx = range(0, 1)\n", 1, 10},
 		{"an enum named like a builtin in a call being typed", "enum range { A }\nrange(", 1, 6},
+		{"an enum named like a builtin, called as a method", "enum range { A }\nn = 0\nn.range(", 2, 8},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if h := sigAt(t, c.text, c.line, c.char); h != nil {

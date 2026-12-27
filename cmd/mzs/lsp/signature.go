@@ -196,7 +196,11 @@ func signatureFor(d *document, c call, at int) (signature, bool) {
 			return signature{}, false
 		}
 	}
-	if !c.method && enum && script == nil {
+	method, kinds := a.Method(c.name)
+	if enum && script == nil && (!c.method || len(kinds) == 0) {
+		// `range(` or `n.range(` where the file declares `enum range`: the call reaches
+		// the enum and is refused (RFC 0005), so no builtin of that name answers it. A
+		// real method of the name still answers `x.name(`.
 		return signature{}, false
 	}
 	if !c.method && boundLocally(d.text[:at], c.name, script != nil) {
@@ -207,9 +211,8 @@ func signatureFor(d *document, c call, at int) (signature, bool) {
 	if script != nil {
 		return signature{info: scriptSignature(script.Sig, script.Doc), ufcs: true}, true
 	}
-	e, kinds := a.Method(c.name)
 	if c.method && len(kinds) > 0 {
-		return signature{info: dotMethodSignature(c.name, e)}, true
+		return signature{info: dotMethodSignature(c.name, method)}, true
 	}
 	if b, ok := a.Builtin(c.name); ok {
 		return signature{info: stdlibSignature(c.name, b), ufcs: true}, true
@@ -224,7 +227,7 @@ func signatureFor(d *document, c call, at int) (signature, bool) {
 				break
 			}
 		}
-		return signature{info: prefixMethodSignature(c.name, kind, e)}, true
+		return signature{info: prefixMethodSignature(c.name, kind, method)}, true
 	}
 	return signature{}, false
 }
@@ -667,7 +670,9 @@ func fileSignatures(d *document) []doccomment.Item {
 	}
 	toks, comments, _, _ := lexer.Scan(d.name(), d.text)
 	docs := doccomment.Index(comments)
-	rs := []rune(d.text)
+	// The lexer drops a leading byte-order mark before it counts offsets, so the text
+	// they index has to drop it too.
+	rs := []rune(strings.TrimPrefix(d.text, "\ufeff"))
 	var out []doccomment.Item
 	depth, inEnum, enumLine := 0, false, 0
 	for i := 0; i+2 < len(toks); i++ {

@@ -410,3 +410,17 @@ func TestEnumVariantsChangesNothingElse(t *testing.T) {
 		t.Errorf("m.E.variants beside fn variants = %v, %v; want [[\"A\"],123]", v, err)
 	}
 }
+
+// The exemption from the overlap warning is the enum's own `.variants`: any other name on
+// an enum receiver still calls the function, and still warns that it does.
+func TestEnumReceiverKeepsOtherOverlapWarnings(t *testing.T) {
+	files := map[string]string{"m": "export record R(amount)\n"}
+	in, _ := importInterp(true, files)
+	prog, err := in.Compile("main", `include m from "m"; enum E { A }; fn amount(x) { 123 }; E.amount`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := prog.Warnings(); len(w) != 1 || !strings.Contains(w[0].Msg, "'amount' is also a field of m.R") {
+		t.Errorf("warnings = %v, want the overlap warning for amount", w)
+	}
+}

@@ -461,6 +461,7 @@ func TestRenameRefusesWhatWouldChangeTheProgram(t *testing.T) {
 		{"the implicit it", "print([1].map { it + 1 })\n", "it", 0, "x", "no parameter list"},
 		{"a record field", "record M(amount)\nprint(M(1).amount)\n", "amount", 0, "total", "record field"},
 		{"a name an enum answers", "fn names(x) { 1 }\nenum E { A }\nprint(E.names)\n", "names", 0, "variants", "an enum answers '.variants'"},
+		{"the name an enum answers", "fn variants(x) { 1 }\nenum E { A }\nprint(E.variants)\n", "variants", 0, "names", "an enum answers"},
 		// The parameter would shadow the variant B, and the match would stop being checked.
 		{"a shadow that unchecks a match", "enum E { A, B }\nfn f(x) { match 0 { E -> x } }\nprint(f(2))\n", "x", 0, "B", "whether a match is checked"},
 		{"a shadow that unchecks a match by its variants", "enum E { A, B }\nfn f(x) { match x { A -> 1; B -> 2 } }\nfn g(y) { y }\nprint(f(A()), g(1))\n", "g", 0, "A", "whether a match is checked"},

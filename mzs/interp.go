@@ -3384,6 +3384,9 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 		c.maybe--
 	}
 	funcClaims := (c.known(n.Name) && !c.knownModule(n.Name)) || c.hasFunc(n.Name)
+	if c.rec != nil && !module && c.enumMeta(n.Name) {
+		c.rec.Variants = append(c.rec.Variants, n.NamePos)
+	}
 	if module || c.hasMethod(n.Name) || c.recordField(n.Name) || c.enumMeta(n.Name) && !funcClaims {
 		// A module member, a real method and a record's field are all resolved by the
 		// receiver's value, so the dispatch stays where it belongs, at run time. The
@@ -3416,7 +3419,7 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 		} else if c.rec != nil {
 			c.rec.Use(resolve.Use{Pos: n.NamePos, Name: n.Name, Kind: kind, Scope: c.scope.rs, Builtin: c.hasFunc(n.Name)})
 		}
-		if r := c.importedFields[n.Name]; r != "" && !c.namesEnum(n.Recv) {
+		if r := c.importedFields[n.Name]; r != "" && !(c.enumMeta(n.Name) && c.namesEnum(n.Recv)) {
 			// A field another module's record declares never takes a call away from a
 			// function this unit can see (RFC 0003): the call stays what it compiled to
 			// before CompileIncludes, and the overlap is said once, here.

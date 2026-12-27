@@ -1309,6 +1309,12 @@ func (n *names) check(b *resolve.Binding, newName string, edits []textEdit) *ren
 	if !sameChecked(n.res, res) {
 		return refuse("renaming '%s' to '%s' would change whether a match is checked over its enum", b.Name, newName)
 	}
+	// An enum answers `.variants` ahead of a function of that name, and the mark goes
+	// with the spelling: renaming the function to or from `variants` would move a call
+	// between the enum and the function (RFC 0005).
+	if len(n.res.Variants) != len(res.Variants) {
+		return refuse("renaming '%s' to '%s' would change whether an enum answers a '.variants' call", b.Name, newName)
+	}
 	m := &names{d: n.d, res: res, uses: after}
 	m.link()
 	bind, group := bijection{}, bijection{}
