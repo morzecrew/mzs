@@ -121,9 +121,11 @@ v = 2; match 4 { v * 2 -> "double"; else -> "?" }         # double
 inspect(match 9 { 1 -> "one" })                           # nil    no arm, no else
 ```
 
-A `match` whose arms all name variants of one `enum` and has no `else` is checked: the
-compiler wants every variant covered, and no arm firing raises instead of giving `nil`
-([enums](./values.md#enums)).
+A `match` with a subject and no `else`, whose arms all name variants of one `enum` or the
+enum itself, is usually checked: the compiler wants every variant covered, and no arm firing
+raises instead of giving `nil`. Where a name could reach something else, such as a local
+that shadows a variant, the match stays an ordinary one ([enums](./values.md#enums) lists
+the cases).
 
 Commas mean "or", and every pattern in one arm must use the same form:
 
