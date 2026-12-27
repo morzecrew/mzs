@@ -223,6 +223,10 @@ func TestFormat(t *testing.T) {
 		{"a comment in a record default that flattens", "record R(a = 1 + # c\n  2)", "record R(a = 1 + 2)\n# c\n"},
 		{"a comment between a variant's fields", "enum E {\n  A(a, # c\n    b)\n  B\n}", "enum E {\n    A(a, b)\n    # c\n    B\n}\n"},
 		{"a comment after a variant's paren", "enum E {\n  A( # c\n    a)\n}", "enum E {\n    A(a)\n    # c\n}\n"},
+		// Both kinds in one list: the list is copied as it stands, so neither comment
+		// is written twice and their order holds.
+		{"a record with a copied default and another comment", "record R(a, # c\n  b = [1, # keep\n  2])", "record R(a, # c\n  b = [1, # keep\n  2])\n"},
+		{"a variant with a copied default and another comment", "enum E {\n  A(a, # c\n    b = [1, # keep\n    2])\n}", "enum E {\n    A(a, # c\n    b = [1, # keep\n    2])\n}\n"},
 		{"a comment in a variant default that flattens", "enum E {\n  A(a = 1 + # c\n    2)\n}", "enum E {\n    A(a = 1 + 2)\n    # c\n}\n"},
 		{"an enum in a one-line block", "fn f() { enum E { A }; A() }", "fn f() { enum E { A }; A() }\n"},
 		{"a record pattern is written as one", "record M(a)\nmatch m { M{ a } -> a; M{} -> 0 }", "record M(a)\nmatch m { M {a} -> a; M {} -> 0 }\n"},

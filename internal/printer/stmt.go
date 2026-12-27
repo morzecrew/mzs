@@ -87,8 +87,7 @@ func (p *printer) stmt(s ast.Stmt, ind int) {
 	case *ast.ConstDecl:
 		p.constDecl(x, ind)
 	case *ast.RecordDecl:
-		p.w("record " + x.Name + "(" + p.params(x.Fields) + ")")
-		p.skipDefaults(x.Fields)
+		p.w("record " + x.Name + p.fieldList(x))
 	case *ast.EnumDecl:
 		p.enumDecl(x, ind)
 	case ast.Expr:
@@ -117,8 +116,7 @@ func (p *printer) enumDecl(x *ast.EnumDecl, ind int) {
 		p.tab(ind + 1)
 		p.w(v.Name)
 		if len(v.Fields) > 0 {
-			p.w("(" + p.params(v.Fields) + ")")
-			p.skipDefaults(v.Fields)
+			p.w(p.fieldList(v))
 		}
 		line := v.End().Line
 		p.trailing(line)
@@ -132,19 +130,52 @@ func (p *printer) enumDecl(x *ast.EnumDecl, ind int) {
 	p.w("}")
 }
 
-// skipDefaults drops the comments inside the field defaults just written that mustFlat
-// copied from the source, comment and all: the ones with no flat form. A comment in a
-// default that did flatten, between two fields or after the name was not written, and
-// stays for leading() or leftovers() to place.
-func (p *printer) skipDefaults(fields []ast.Param) {
-	for _, f := range fields {
+// fieldList writes a record's or a variant's `(fields)`. A default with no flat form is
+// copied from the source, comments and all (mustFlat), so those comments are dropped from
+// the ones still to write; any other comment in the list — between two fields, after the
+// `(`, in a default that flattened — is placed after the declaration, as a comment in a
+// call's arguments is. When the list holds both kinds, placing the second after would put
+// it behind the first, so the whole list is copied as it stands instead.
+func (p *printer) fieldList(d *ast.RecordDecl) string {
+	from := d.NamePos.Offset + utf8.RuneCountInString(d.Name)
+	to := d.End().Offset
+	var copied [][2]int
+	for _, f := range d.Fields {
 		if f.Default == nil {
 			continue
 		}
 		if _, ok := p.flat(f.Default); !ok {
-			p.skip(f.Default.Pos().Offset, f.Default.End().Offset)
+			copied = append(copied, [2]int{f.Default.Pos().Offset, f.Default.End().Offset})
 		}
 	}
+	inCopied := func(off int) bool {
+		for _, c := range copied {
+			if off >= c[0] && off < c[1] {
+				return true
+			}
+		}
+		return false
+	}
+	other := false
+	for _, c := range p.cmts[p.ci:] {
+		if off := c.Pos.Offset; off >= from && off < to && !inCopied(off) {
+			other = true
+			break
+		}
+	}
+	if len(copied) > 0 && other {
+		open := from
+		for open < to && p.at(open) != '(' {
+			open++
+		}
+		p.drop(from, to)
+		return p.slice(open, to)
+	}
+	s := "(" + p.params(d.Fields) + ")"
+	for _, c := range copied {
+		p.drop(c[0], c[1])
+	}
+	return s
 }
 
 func (p *printer) keywordValue(kw string, x ast.Expr, ind int) {

@@ -291,6 +291,21 @@ func (p *printer) skip(from, to int) {
 	}
 }
 
+// drop removes the comments inside [from, to) from those still to be written, wherever
+// the cursor stands. Unlike skip it does not stop at an earlier comment: one between two
+// fields stays queued for leading() or leftovers(), while the text copied out of a field
+// default already holds its own (skipDefaults).
+func (p *printer) drop(from, to int) {
+	kept := make([]lexer.Comment, 0, len(p.cmts))
+	kept = append(kept, p.cmts[:p.ci]...)
+	for _, c := range p.cmts[p.ci:] {
+		if c.Pos.Offset < from || c.Pos.Offset >= to {
+			kept = append(kept, c)
+		}
+	}
+	p.cmts = kept
+}
+
 // hasParens reports whether pos really points at a `(`. A call written without them —
 // `f { … }`, the trailing closure of §4.2 — carries no position there, and reading rune
 // zero of the file instead would make the answer depend on what the file starts with.
