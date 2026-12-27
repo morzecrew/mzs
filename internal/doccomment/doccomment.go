@@ -25,15 +25,18 @@ const (
 	KindFn     = "fn"
 	KindRecord = "record"
 	KindValue  = "value"
-	// KindEnum is an `enum` (RFC 0005). Its variants are listed after it as KindRecord
+	// KindEnum is an `enum` (RFC 0005). Its variants are listed after it as KindVariant
 	// items, each documented by the comment above its own line.
 	KindEnum = "enum"
+	// KindVariant is one variant of an enum: a record, called as one.
+	KindVariant = "variant"
 )
 
 // Item is one documented name at the top level of a file.
 type Item struct {
 	Name string
-	// Kind is KindFn, KindRecord, KindEnum or KindValue: a binding an assignment creates.
+	// Kind is KindFn, KindRecord, KindEnum, KindVariant or KindValue: a binding an
+	// assignment creates.
 	Kind string
 	// Sig is the declaration as a reader would write it to call it — `fn total(items,
 	// cur = "USD")`, `record Money(amount, cur)` — with each default as it was written.
@@ -205,7 +208,7 @@ func Extract(prog *ast.Program, src string, comments []lexer.Comment) []Item {
 				if vl != line {
 					vdoc = docs.Above(vl)
 				}
-				add(Item{Name: v.Name, Kind: KindRecord, Sig: VariantSig(v, runes), Doc: vdoc, Line: vl})
+				add(Item{Name: v.Name, Kind: KindVariant, Sig: VariantSig(v, runes), Doc: vdoc, Line: vl})
 			}
 		case *ast.ConstDecl:
 			// Every name a const binds is declared here, documented by the comment

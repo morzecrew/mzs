@@ -5,6 +5,7 @@
   "patterns": [
     { "include": "#comment" },
     { "include": "#include-decl" },
+    { "include": "#export-enum-decl" },
     { "include": "#export-decl" },
     { "include": "#const-decl" },
     { "include": "#fn-decl" },
@@ -79,7 +80,7 @@
     },
 
     "export-decl": {
-      "match": "\\b(export)\\s+(?!const\\s+(?:[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*\\s*(?:,|:?=(?!=))|\\{(?:[^{}\"']|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')*(?:\\{(?:[^{}\"']|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')*\\}(?:[^{}\"']|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')*)*\\}\\s*=(?!=)|\\$[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*\\s*=(?!=)))(?:(fn|record|enum)\\s+)?([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*)",
+      "match": "\\b(export)\\s+(?!const\\s+(?:[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*\\s*(?:,|:?=(?!=))|\\{(?:[^{}\"']|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')*(?:\\{(?:[^{}\"']|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')*\\}(?:[^{}\"']|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')*)*\\}\\s*=(?!=)|\\$[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*\\s*=(?!=)))(?:(fn|record)\\s+)?([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*)",
       "captures": {
         "1": { "name": "keyword.control.import.mzs" },
         "2": { "name": "keyword.declaration.function.mzs" },
@@ -109,6 +110,16 @@
       "captures": {
         "1": { "name": "keyword.declaration.type.mzs" },
         "2": { "name": "entity.name.type.mzs" }
+      }
+    },
+
+    "export-enum-decl": {
+      "comment": "RFC 0005: `export enum Name {`, scoped as a type the way `enum Name {` is rather than as a function.",
+      "match": "\\b(export)\\s+(enum)\\s+([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*)(?=\\s*\\{)",
+      "captures": {
+        "1": { "name": "keyword.control.import.mzs" },
+        "2": { "name": "keyword.declaration.type.mzs" },
+        "3": { "name": "entity.name.type.mzs" }
       }
     },
 

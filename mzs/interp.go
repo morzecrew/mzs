@@ -156,6 +156,13 @@ func (in *Interp) compileOnce(name, src string, file *ast.Program, rec *resolve.
 			}
 		}
 	}
+	// A top-level `fn` replaces a record or an enum of its name, in whichever order they
+	// stand: all three hoist.
+	for _, s := range file.Stmts {
+		if d, ok := s.(*ast.FnDecl); ok && d.Name != "" {
+			c.declaredAsFn(d.Name)
+		}
+	}
 	c.stmts(file.Stmts)
 	file.FrameSize = c.scope.size
 	c.pop()
@@ -199,6 +206,9 @@ type cscope struct {
 	// enums maps the names an `enum` declaration bound in this scope to it, which is
 	// what a checked `match` resolves its `Shape ->` arm against (RFC 0005).
 	enums map[string]*ast.EnumDecl
+	// fns marks the names a named `fn` binds in this scope. A record or an enum of such a
+	// name is replaced by whichever declaration runs last, so neither is pinned down.
+	fns map[string]bool
 	// vars are the locals an assignment created in this scope inside a function, with
 	// where each was first written: the candidates for `unused-variable` (RFC 0019).
 	vars map[string]token.Pos
@@ -1559,6 +1569,7 @@ func (c *compiler) declare(name string) {
 	// A new binding of the name is not the record any more, even in the record's own
 	// scope: `M := …` after `record M(…)` makes `M {…}` the call it reads as (RFC 0002).
 	delete(c.scope.recs, name)
+	delete(c.scope.enums, name)
 }
 
 // countBinding tells the const watches of this scope that name was bound here once more.
@@ -1637,6 +1648,12 @@ func (c *compiler) declareEnum(d *ast.EnumDecl) {
 	if prev := s.enums[name]; (prev != nil && prev != d) || (s != c.scope && prev != d) {
 		d = someEnum
 	}
+	if s.recs[name] != nil {
+		s.recs[name], d = someRecord, someEnum
+	}
+	if s.fns[name] {
+		d = someEnum
+	}
 	s.enums[name] = d
 }
 
@@ -1684,7 +1701,8 @@ func (c *compiler) variantOf(pat ast.Expr) (*ast.EnumDecl, *ast.RecordDecl) {
 // so neither counts. It runs before the arms compile, on the patterns as written.
 //
 // The rule reads the arms alone; it never needs the subject's type. A match it does not
-// apply to is the ordinary match of §5.2, which yields nil when no arm fires.
+// apply to is the ordinary match of §5.2, which yields nil when no arm fires — and so is
+// one where a variant's name does not reach that variant, since no arm could name it.
 func (c *compiler) checkCoverage(n *ast.MatchExpr) {
 	if n.Subject == nil || len(n.Arms) == 0 {
 		return
@@ -1721,6 +1739,13 @@ func (c *compiler) checkCoverage(n *ast.MatchExpr) {
 			case !isDictPattern(pat):
 				covered[v] = true
 			}
+		}
+	}
+	// A variant whose name here reaches something else — a local, or a declaration that
+	// replaced it — cannot be named in an arm, so the match cannot be held to it.
+	for _, v := range enum.Variants {
+		if c.recordDecl(v.Name) != v {
+			return
 		}
 	}
 	n.Enum = enum
@@ -1772,7 +1797,38 @@ func (c *compiler) declareRecord(d *ast.RecordDecl) {
 	if prev := s.recs[name]; (prev != nil && prev != d) || (s != c.scope && prev != d) {
 		d = someRecord
 	}
+	// An enum or a `fn` of this name in the scope is replaced by one declaration or the
+	// other, depending on which ran last: neither is the compile pass's to pin down
+	// (RFC 0005).
+	if s.enums[name] != nil {
+		s.enums[name], d = someEnum, someRecord
+	}
+	if s.fns[name] {
+		d = someRecord
+	}
 	s.recs[name] = d
+}
+
+// declaredAsFn marks a name a named `fn` binds: a record or an enum the same scope
+// declares under that name is replaced by whichever runs last, so neither is pinned
+// down any more (RFC 0005).
+func (c *compiler) declaredAsFn(name string) {
+	for s := c.scope; s != nil; s = s.parent {
+		if !s.names[name] {
+			continue
+		}
+		if s.fns == nil {
+			s.fns = map[string]bool{}
+		}
+		s.fns[name] = true
+		if s.recs[name] != nil {
+			s.recs[name] = someRecord
+		}
+		if s.enums[name] != nil {
+			s.enums[name] = someEnum
+		}
+		return
+	}
 }
 
 // patternRecord is the declaration a record shape names, or nil when it names none:
@@ -2032,12 +2088,14 @@ func (c *compiler) fnName(n *ast.FnDecl) {
 		c.notePending(n.Name, n.NamePos, true)
 		c.noteDecl(n.Name, n.NamePos, "function")
 		c.declWrite(n.Name, n.NamePos, "function")
+		c.declaredAsFn(n.Name)
 		return
 	}
 	c.writeKnown(n.Name, n.NamePos)
 	c.useAt(n.Name, n.NamePos, resolve.Name, true)
 	c.noteDeclAt(n.Name, n.NamePos, "function")
 	c.declWrite(n.Name, n.NamePos, "function")
+	c.declaredAsFn(n.Name)
 }
 
 // noteDeclAt records a named `fn` or a `record` that writes a binding already there,

@@ -1668,7 +1668,10 @@ t.mzs:7:3: syntax: match over Shape does not cover Empty: add an arm, or 'else -
 The rule is syntactic and reads only the arms. A match with an `else`, with a literal, `in`,
 `if`, array or plain dict arm, with variants of two enums, with a plain record, without a
 subject, or naming a variant or enum through a binding the compile pass cannot pin down — a
-local that shadows the name, or one declared twice in a scope — is the ordinary match of §5.2.
+local that shadows the name, or a name another declaration in its scope replaces (a second
+enum, a `record` or a `fn` of that name) — is the ordinary match of §5.2. So is one where a
+variant's name does not reach that variant where the match stands, since no arm could name
+it.
 
 At run time, a checked match that no arm takes raises instead of yielding `nil`: its arms
 claimed to be every variant, so there is no honest value to return. The error is a `type`

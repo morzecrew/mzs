@@ -663,6 +663,8 @@ func itemKind(kind string) int {
 		return kindStruct
 	case doccomment.KindEnum:
 		return kindEnum
+	case doccomment.KindVariant:
+		return kindEnumMember
 	}
 	return kindFunction
 }

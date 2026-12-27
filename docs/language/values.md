@@ -324,7 +324,8 @@ value of that variant: a `Circle {r}` arm falls through on a circle whose `r` wa
 and `Circle if s.r > 0` falls through when the guard is false. Write the pattern arm first
 and a bare `Circle ->` after it. An arm naming the enum itself (`Shape -> …`) covers every
 variant. With an `else`, a literal arm, or variants of two enums, the match is an ordinary
-one and is not checked.
+one and is not checked — and so it is where a local or another declaration has taken over a
+variant's or the enum's name.
 
 Because its arms claim to be every variant, a checked match that no arm takes raises rather
 than giving `nil`:

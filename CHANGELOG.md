@@ -53,7 +53,9 @@ variants that the compiler checks.
   ->' to say the rest is deliberate`. A record-pattern arm and a guarded arm never count,
   since either can fall through. At run time, a checked match that no arm takes raises
   `type: match over Shape got string` (or `got Color.Red` for another enum's variant)
-  instead of yielding `nil`.
+  instead of yielding `nil`. A match is left unchecked, as an ordinary match, where a
+  variant or the enum is reached through a name the compiler cannot pin down: a local that
+  shadows it, or a second enum, `record` or `fn` of that name in its scope.
 - **Across modules.** `export enum …` exports the enum and every variant. `shapes.Shape`
   written without parentheses reads the enum rather than calling it, and under
   `Options.CompileIncludes` the variants' fields and `.variants` resolve in the importer.

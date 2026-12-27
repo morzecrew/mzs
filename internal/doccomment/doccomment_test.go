@@ -169,11 +169,11 @@ func TestEnumIsDocumented(t *testing.T) {
 	}
 	want := []Item{
 		{Name: "Shape", Kind: KindEnum, Sig: "enum Shape { Circle(r), Rect(w, h = w) }", Doc: "Shapes.", Line: 2},
-		{Name: "Circle", Kind: KindRecord, Sig: "Circle(r)", Doc: "Round.", Line: 4},
-		{Name: "Rect", Kind: KindRecord, Sig: "Rect(w, h = w)", Line: 5},
+		{Name: "Circle", Kind: KindVariant, Sig: "Circle(r)", Doc: "Round.", Line: 4},
+		{Name: "Rect", Kind: KindVariant, Sig: "Rect(w, h = w)", Line: 5},
 		{Name: "Color", Kind: KindEnum, Sig: "enum Color { Red, Green }", Doc: "Colours.", Exported: true, Line: 8},
-		{Name: "Red", Kind: KindRecord, Sig: "Red()", Exported: true, Line: 8},
-		{Name: "Green", Kind: KindRecord, Sig: "Green()", Exported: true, Line: 8},
+		{Name: "Red", Kind: KindVariant, Sig: "Red()", Exported: true, Line: 8},
+		{Name: "Green", Kind: KindVariant, Sig: "Green()", Exported: true, Line: 8},
 	}
 	if !reflect.DeepEqual(items, want) {
 		t.Errorf("items =\n%+v\nwant\n%+v", items, want)

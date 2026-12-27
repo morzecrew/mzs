@@ -1345,3 +1345,30 @@ func TestEnumIsInTheOutline(t *testing.T) {
 			kinds["Shape"], kinds["Circle"], kinds["Empty"], kindEnum, kindEnumMember, kindEnumMember)
 	}
 }
+
+// Completion after an included module's name offers its enum and variants under the
+// editor's enum kinds, as completion in the module's own file does (RFC 0005).
+func TestCompletionOfAnIncludedEnum(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "shapes.mzs"), []byte("export enum Shape { Circle(r), Empty }\nexport record Box(w)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mainURI := pathToURI(filepath.Join(dir, "main.mzs"))
+	src := "include shapes from \"./shapes.mzs\"\nx = shapes.\n"
+	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(mainURI, src),
+		at("textDocument/completion", mainURI, 2, 1, 11),
+		msg("exit", nil, nil),
+	)
+	var items []completionItem
+	into(t, s.reply(2)["result"], &items)
+	kinds := map[string]int{}
+	for _, it := range items {
+		kinds[it.Label] = it.Kind
+	}
+	if kinds["Shape"] != kindEnum || kinds["Circle"] != kindEnumMember || kinds["Empty"] != kindEnumMember || kinds["Box"] != kindStruct {
+		t.Errorf("completion kinds = Shape:%d Circle:%d Empty:%d Box:%d, want %d, %d, %d, %d",
+			kinds["Shape"], kinds["Circle"], kinds["Empty"], kinds["Box"], kindEnum, kindEnumMember, kindEnumMember, kindStruct)
+	}
+}

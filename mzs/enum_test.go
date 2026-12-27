@@ -102,9 +102,16 @@ func TestEnumCoverage(t *testing.T) {
 		{"a plain record makes it unchecked", "record P(x)\nfn f(s) { match s { Circle -> 1; P -> 2 } }", ""},
 		{"a subject-less match is unchecked", `fn f(s) { match { s.is("Circle") -> 1 } }`, ""},
 		{"a local that shadows a variant makes it unchecked", `fn f(s) { Circle := 1; match s { Circle -> 1; Rect -> 2 } }`, ""},
+		{"a local that shadows a variant no arm names makes it unchecked", `fn f(s) { Circle := 1; match s { Rect -> 1; Empty -> 2 } }`, ""},
 		{"a local that shadows the enum makes it unchecked", `fn f(s) { Shape := 1; match s { Circle -> 1; Shape -> 2 } }`, ""},
 		{"a variant declared twice in a scope makes it unchecked", "enum Two { Circle(x), Rect }\nfn f(s) { match s { Circle -> 1; Rect -> 2 } }", ""},
 		{"an enum declared twice in a scope makes it unchecked", "fn f(s) {\n  enum A { X }\n  enum A { Y }\n  match s { X -> 1; A -> 2 }\n}", ""},
+		{"a record replacing the enum makes it unchecked", "record Shape(x)\nfn f(s) { match s { Shape -> 1 } }", ""},
+		{"an enum replacing a record of its name makes it unchecked", "fn f(s) { match s { Two -> 1 } }\nrecord Two(x)\nenum Two { X }", ""},
+		{"a fn replacing a variant makes it unchecked", "fn f(s) { match s { Circle -> 1; Rect -> 2 } }\nfn Circle() { 1 }", ""},
+		{"a fn replacing the enum makes it unchecked", "fn Shape() { 1 }\nfn f(s) { match s { Shape -> 1 } }", ""},
+		{"a nested fn replacing a variant makes it unchecked", "fn f(s) {\n  enum In { A, B }\n  fn A() { 1 }\n  match s { B -> 1 }\n}", ""},
+		{"an enum replacing a variant makes it unchecked", "enum Circle { Round }\nfn f(s) { match s { Rect -> 1; Empty -> 2 } }\nfn g(s) { match s { Circle -> 1 } }", ""},
 		{"a nested enum is checked in its scope", "fn f(s) {\n  enum In { A, B }\n  match s { A -> 1 }\n}", "9:3: syntax: match over In does not cover B"},
 	}
 	for _, tt := range tests {
@@ -145,6 +152,18 @@ func TestEnumCheckedMatchRaises(t *testing.T) {
 	src := shapeDecl + "fn f(s) { match s { Circle -> 1; Rect -> 2; Empty -> 3 } }\nfn g() { Circle := 0; record Circle(r); Circle(1) }\nf(g())"
 	if e := evErr(t, evInterp(), src, nil); e.Msg != "match over Shape got Circle" {
 		t.Errorf("a look-alike record raised %q, want %q", e.Msg, "match over Shape got Circle")
+	}
+	// A name another declaration replaced is an ordinary match's arm again, at the top
+	// level and in a block, in either order, whatever replaced it.
+	for _, src := range []string{
+		"enum Shape { A, B }\nrecord Shape(x)\nmatch A() { Shape -> 1 }",
+		"fn g() {\n  enum In { A }\n  record In(x)\n  match A() { In -> 1 }\n}\ng()",
+		"fn g() {\n  record In(x)\n  enum In { A }\n  match 5 { In -> 1 }\n}\ng()",
+		"fn g() {\n  fn In() { 1 }\n  enum In { A }\n  match 5 { In -> 1 }\n}\ng()",
+	} {
+		if got := evOK(t, evInterp(), src, nil); !got.IsNil() {
+			t.Errorf("%q = %s, want nil: a replaced enum does not check the match", src, got.Inspect())
+		}
 	}
 	if got := evStr(t, evInterp(), shapeDecl+`match "x" { Circle -> 1; else -> 2 }`); got != "2" {
 		t.Errorf("an unchecked match = %q, want %q", got, "2")
