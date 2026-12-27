@@ -377,3 +377,31 @@ func TestEnumGuardBindingLeavesMatchUnchecked(t *testing.T) {
 		t.Errorf("guard binding another name: err = %v, want the coverage error", err)
 	}
 }
+
+// With an enum in sight, a receiver that is not an enum gets `.variants` exactly as it
+// would without one: a binding that is not a function is still refused, and `?.` still
+// reads the record's own field (RFC 0003). An enum a module exports is recognised as one,
+// so it raises no overlap warning and StrictWarnings accepts it.
+func TestEnumVariantsChangesNothingElse(t *testing.T) {
+	files := map[string]string{"m": "export enum E { A }\nexport record R(variants)\n"}
+	if _, err := importEval(t, true, files, `include m from "m"; variants = 0; m.R(5).variants`); err == nil || !strings.Contains(err.Error(), "not a function") {
+		t.Errorf("a non-function binding: err = %v, want 'not a function'", err)
+	}
+	v, err := importEval(t, true, files, `include m from "m"; fn variants(x) { 123 }; m.R(5)?.variants`)
+	if err != nil || v.Inspect() != "5" {
+		t.Errorf("?.variants on a record: %v, %v; want the field 5", v, err)
+	}
+	code := `include m from "m"; fn variants(x) { 123 }; [m.E.variants, variants(m.E)]`
+	in, _ := importInterp(true, files)
+	in.opts.StrictWarnings = true
+	prog, err := in.Compile("main", code)
+	if err != nil {
+		t.Fatalf("m.E.variants under StrictWarnings: %v", err)
+	}
+	if w := prog.Warnings(); len(w) != 0 {
+		t.Errorf("m.E.variants: warnings = %v, want none", w)
+	}
+	if v, err := in.Eval(context.Background(), code, nil); err != nil || v.Inspect() != `[["A"],123]` {
+		t.Errorf("m.E.variants beside fn variants = %v, %v; want [[\"A\"],123]", v, err)
+	}
+}

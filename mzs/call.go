@@ -377,6 +377,20 @@ func fnName(f *Func) string {
 // Call expressions
 // ---------------------------------------------------------------------------
 
+// enumVariants is `Shape.variants`: a fresh array of the variant names each time, so no
+// program can change what the declaration says, held to MaxCollection like any other.
+func (e ev) enumVariants(et *EnumType) (Value, error) {
+	if err := e.rs.allocCollection(len(et.Variants), len(et.Variants)); err != nil {
+		return Nil(), err
+	}
+	names := et.names()
+	out := make([]Value, len(names))
+	for i, n := range names {
+		out[i] = Str(n)
+	}
+	return Array(out...), nil
+}
+
 func (e ev) evalCallExpr(n *ast.CallExpr) (Value, error) {
 	if id, ok := n.Fn.(*ast.Ident); ok {
 		if id.Name == definedName {
@@ -387,6 +401,11 @@ func (e ev) evalCallExpr(n *ast.CallExpr) (Value, error) {
 		args, named, err := e.evalArgs(n.Args, n.Named)
 		if err != nil {
 			return Nil(), err
+		}
+		if n.Variants && len(args) == 1 && len(named) == 0 {
+			if et := args[0].enumOf(); et != nil {
+				return e.enumVariants(et)
+			}
 		}
 		// RefFunc is the compile pass saying this name is the function rather than a
 		// binding of the same name — the UFCS rewrite of `x.f(y)` reaches here that way
@@ -769,7 +788,7 @@ func (e ev) evalMethodCall(n *ast.MethodCall) (Value, error) {
 // record's own field still comes first (§7.8): that is what the shape is for, and
 // dispatch handles it.
 func (e ev) shadowingFunc(n *ast.MethodCall, recv Value, args []Value, named namedArgs) (Value, bool, error) {
-	if rt := recv.recordType(); rt.Has(n.Name) && !n.FuncFirst {
+	if rt := recv.recordType(); rt.Has(n.Name) {
 		return Nil(), false, nil
 	}
 	// An enum answers `.variants` itself, ahead of any function of that name, as a record
@@ -847,15 +866,7 @@ func (e ev) dispatch(recv Value, name string, args []Value, named namedArgs, pos
 		if len(args) > 0 {
 			return Nil(), argErrorf("'variants' of %s takes no arguments, got %d", et.Name, len(args))
 		}
-		if err := e.rs.allocCollection(len(et.Variants), len(et.Variants)); err != nil {
-			return Nil(), err
-		}
-		names := et.names()
-		out := make([]Value, len(names))
-		for i, n := range names {
-			out[i] = Str(n)
-		}
-		return Array(out...), nil
+		return e.enumVariants(et)
 	}
 	// Unregister narrows the surface a script can reach, and UFCS gives every row two
 	// spellings, so a removed name has to disappear from both of them.

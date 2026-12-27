@@ -702,6 +702,9 @@ func fileSignatures(d *document) []doccomment.Item {
 			}
 			end := closingParen(toks, i+1)
 			if end < 0 {
+				// A field list still being typed holds the rest of the file: nothing in it
+				// is a variant, a call in a default least of all.
+				inEnum = false
 				continue
 			}
 			if from, to := toks[i+1].Pos.Offset, toks[end].End.Offset; from >= 0 && to <= len(rs) && from <= to {

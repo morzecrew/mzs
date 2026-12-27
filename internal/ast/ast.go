@@ -627,6 +627,10 @@ type CallExpr struct {
 	Named  []NamedArg
 	Lparen token.Pos
 	Stop   token.Pos
+	// Variants marks the UFCS rewrite of `x.variants` where an enum is in sight (RFC
+	// 0005): an enum receiver answers its own `.variants` ahead of the function, and any
+	// other receiver gets the call exactly as written.
+	Variants bool
 }
 
 // MethodCall is `recv.name(...)` and `recv?.name(...)`. `x.foo` without parentheses is a
@@ -642,14 +646,10 @@ type MethodCall struct {
 	// Local is set by the compile pass when a binding spelled Name is in lexical scope at
 	// this call. Only then does the evaluator look the name up before the stdlib table
 	// (§8.7), so a call with no such binding pays nothing for the rule.
-	Local bool
-	// FuncFirst is set where only an enum's `.variants` (RFC 0005) kept the call for run
-	// time: a function of the name then answers ahead of a record's field, as it does
-	// where no enum is in sight.
-	FuncFirst bool
-	Cache     any
-	NamePos   token.Pos
-	Stop      token.Pos
+	Local   bool
+	Cache   any
+	NamePos token.Pos
+	Stop    token.Pos
 }
 
 // FuncLit is a closure literal `{ … }` — one of the two function-value forms (D2, §4.1),

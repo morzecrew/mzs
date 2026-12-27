@@ -286,6 +286,9 @@ func TestSignatureHelp(t *testing.T) {
 		{"variant in a call being typed", "## Kinds.\nenum Shape {\n  ## Round.\n  Circle(r, s = f(1))\n  Empty\n}\nCircle(1, ", 6, 10,
 			"Circle(r, s = f(1))", []string{"r", "s = f(1)"}, 1, "Round."},
 		{"variant in a file that parses", "enum Shape { Circle(r), Empty }\nx = Circle(", 1, 11, "Circle(r)", []string{"r"}, 0, ""},
+		// A call in the default of a field list still being typed is no variant.
+		{"a call in an unfinished variant's default", "enum Shape {\n  Circle(r = range(0, 10)\n}\n", 1, 21,
+			"range(a: int, b: int = nil, step: int = 1) -> array", []string{"a: int", "b: int = nil", "step: int = 1"}, 1, ""},
 		{"bare variant in a call being typed", "enum Shape {\n  Circle(r)\n  Empty\n}\nEmpty(", 4, 6, "Empty()", []string{}, 0, ""},
 		{"builtin", "range(0, ", 0, 9, "range(a: int, b: int = nil, step: int = 1) -> array",
 			[]string{"a: int", "b: int = nil", "step: int = 1"}, 1, ""},

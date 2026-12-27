@@ -119,7 +119,7 @@ func (in *Interp) compileOnce(name, src string, file *ast.Program, rec *resolve.
 	case prev != nil:
 		c.armKinds = prev.redo
 		c.imports, c.importedFields, c.importFails, c.twice = prev.imports, prev.importedFields, prev.importFails, prev.twice
-		c.enums = c.enums || prev.enums
+		c.enums, c.importedEnums = c.enums || prev.enums, prev.importedEnums
 	case in.opts.CompileIncludes:
 		c.collectImports(file)
 	}
@@ -344,8 +344,10 @@ type compiler struct {
 	importedFields map[string]string
 	// enums is set when the unit declares an enum or includes a module exporting one:
 	// then `.variants` may be an enum's own (enumMeta).
-	enums       bool
-	importFails []string
+	enums bool
+	// importedEnums is, per included module, the enums it exports.
+	importedEnums map[string]map[string]bool
+	importFails   []string
 	// twice names a module the file includes more than once at the top level. Which of
 	// the two a function body sees depends on when it runs, so neither one's records are
 	// the compile pass's to check a pattern against.
@@ -1037,11 +1039,18 @@ func (c *compiler) recordField(name string) bool { return c.fields[name] }
 // can say whether it is one, so such a call is dispatched at run time.
 func (c *compiler) enumMeta(name string) bool { return name == "variants" && c.enums }
 
-// namesEnum reports whether x is the name of an enum declared here, which no call
-// passes to a function of the member's name.
+// namesEnum reports whether x is surely an enum: the name of one declared here, or
+// `m.E` for an enum an included module exports. Such a receiver answers `.variants`
+// itself, so no warning about the function applies to it.
 func (c *compiler) namesEnum(x ast.Expr) bool {
-	id, ok := x.(*ast.Ident)
-	return ok && c.enumDecl(id.Name) != nil
+	switch t := x.(type) {
+	case *ast.Ident:
+		return c.enumDecl(t.Name) != nil
+	case *ast.MethodCall:
+		m, ok := t.Recv.(*ast.Ident)
+		return ok && len(t.Args) == 0 && c.knownModule(m.Name) && c.importedEnums[m.Name][t.Name]
+	}
+	return false
 }
 
 // importedField reports whether name is a field of a record a module this unit includes
@@ -1099,6 +1108,13 @@ func (c *compiler) collectImports(file *ast.Program) {
 		// An exported enum answers `.variants` (RFC 0005), as one declared here does.
 		if len(enums) > 0 {
 			c.enums = true
+			if c.importedEnums == nil {
+				c.importedEnums = map[string]map[string]bool{}
+			}
+			c.importedEnums[n.Name] = map[string]bool{}
+			for _, e := range enums {
+				c.importedEnums[n.Name][e] = true
+			}
 		}
 	}
 }
@@ -3367,17 +3383,8 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 	if n.Safe {
 		c.maybe--
 	}
-	if module || c.hasMethod(n.Name) || c.recordField(n.Name) || c.enumMeta(n.Name) {
-		if !module && !c.hasMethod(n.Name) && !c.recordField(n.Name) &&
-			((c.known(n.Name) && !c.knownModule(n.Name)) || c.hasFunc(n.Name)) {
-			// Only an enum answers `.variants` ahead of the function: on anything else the
-			// call stays the function's, as it compiles where no enum is in sight — a
-			// field of another module's record included (RFC 0003).
-			n.FuncFirst = true
-			if r := c.importedFields[n.Name]; r != "" && !c.namesEnum(n.Recv) {
-				c.warnAt(n.NamePos, "function-shadows-field", "'%s' is also a field of %s; this calls the function — read the field with m[\"%s\"]", n.Name, r, n.Name)
-			}
-		}
+	funcClaims := (c.known(n.Name) && !c.knownModule(n.Name)) || c.hasFunc(n.Name)
+	if module || c.hasMethod(n.Name) || c.recordField(n.Name) || c.enumMeta(n.Name) && !funcClaims {
 		// A module member, a real method and a record's field are all resolved by the
 		// receiver's value, so the dispatch stays where it belongs, at run time. The
 		// field is tested before the UFCS rewrite below on purpose: where a record's
@@ -3397,7 +3404,7 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 		}
 		return n
 	}
-	if (c.known(n.Name) && !c.knownModule(n.Name)) || c.hasFunc(n.Name) {
+	if funcClaims {
 		kind := resolve.Method
 		if n.Safe && !module && c.localCandidate(n.Name) {
 			// `?.` keeps the dispatch for run time (below), where the receiver's own
@@ -3409,7 +3416,7 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 		} else if c.rec != nil {
 			c.rec.Use(resolve.Use{Pos: n.NamePos, Name: n.Name, Kind: kind, Scope: c.scope.rs, Builtin: c.hasFunc(n.Name)})
 		}
-		if r := c.importedFields[n.Name]; r != "" {
+		if r := c.importedFields[n.Name]; r != "" && !c.namesEnum(n.Recv) {
 			// A field another module's record declares never takes a call away from a
 			// function this unit can see (RFC 0003): the call stays what it compiled to
 			// before CompileIncludes, and the overlap is said once, here.
@@ -3435,7 +3442,9 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 		}
 		args := make([]ast.Expr, 0, len(n.Args)+1)
 		args = append(append(args, n.Recv), n.Args...)
-		return &ast.CallExpr{Fn: fn, Args: args, Named: n.Named, Lparen: n.NamePos, Stop: n.Stop}
+		// Where an enum is in sight, an enum receiver still answers `.variants` itself;
+		// anything else gets this call exactly as it is without one (RFC 0005).
+		return &ast.CallExpr{Fn: fn, Args: args, Named: n.Named, Lparen: n.NamePos, Stop: n.Stop, Variants: c.enumMeta(n.Name)}
 	}
 	if c.importedField(n.Name) {
 		// A field of a record an included module exports (RFC 0003). Only where nothing
