@@ -203,7 +203,7 @@ is stable; the wording is not. The current set:
 | `self-compare` | `'x == x' compares a value with itself; to test for NaN write x.is_nan` |
 | `empty-else` | `this 'else { }' discards every error and answers {}; write 'else nil' to discard on purpose` |
 | `empty-ensure` | `this 'ensure' block is empty and does nothing` |
-| `assign-to-declaration` | `'f' is a function declared at 1:4; assigning to it replaces it` — also for a `record`, a second declaration of the name, an `include` of it, and a `:=` of it in the same scope |
+| `assign-to-declaration` | `'f' is a function declared at 1:4; this function replaces it` — a second `fn` or `record` declaration of a declared name (`this record replaces it` for a record). Any other write to a declared name — `f = 2`, an `include` of it, `f := 2` in the same scope — is a compile error |
 | `assign-outward` | `'=' assigns to 'rate' declared outside this function; use ':=' for a local` — a named `fn` writing a binding outside it that its body has not read first. A nested `fn` or `record` that does so, and does not reach a `fn`'s or a `record`'s binding (that is `assign-to-declaration`), says `this function replaces 'rate' declared outside this function; rename it for a local` (`this record replaces …` for a record); "first" is source order, so a read in a branch that did not run still counts, and so does `xs.rate(…)`, which may call the binding (a record field of that name would answer instead, which the compiler cannot see) |
 
 A rule can be allowed where it is deliberate. `# mzs:allow` and the codes, after code on
@@ -236,9 +236,17 @@ total([10])'
 -e: ok
 ```
 
-A counter reads the binding first and is not reported. Both codes are new in 0.7.0 and,
-for that MINOR only, `StrictWarnings` leaves them alone; 0.8.0 is planned to promote them,
-and to make assigning to a `fn` or `record` name a compile error.
+A counter reads the binding first and is not reported. Both codes were added in 0.7.0,
+when `StrictWarnings` left them alone; from 0.8.0 it promotes them like any other code.
+Assigning to a `fn` or `record` name is a compile error from 0.8.0:
+
+```sh
+$ mzs --check -e 'fn f() { 1 }
+f = 2'
+-e:2:1: syntax: cannot assign to function 'f' (declared at 1:4); a declared name is constant, so use ':=' in an inner scope or another name
+  f = 2
+  ^
+```
 
 ```sh
 $ mzs -e '"food" ~ /\\bfood\\b/'
@@ -255,8 +263,7 @@ Compile without running: report errors and warnings, print `<name>: ok` on stdou
 
 It checks the file it is given. A module that `include name from "./file.mzs"` loads is
 compiled when the include runs, so neither `--check` on the entry script nor running it
-shows that module's warnings: check each module file too (`mzs --check lib.mzs`), which
-matters before 0.8.0 turns `assign-to-declaration` into an error (RFC 0004). A module that
+shows that module's warnings: check each module file too (`mzs --check lib.mzs`). A module that
 includes files through its entry's directory (`../`) may not compile on its own: that
 error means the check did not run, not that the module is clean.
 

@@ -70,15 +70,19 @@ v, err := in.Eval(ctx, `$price.int + 1200`, map[string]mzs.Value{"$price": mzs.S
 
 `Eval` compiles under the fixed name `eval` and runs. `Compile` itself is cached too, keyed
 on `(name, src)`, so calling it twice with the same pair returns the identical `*Program`
-pointer. Set `ProgramCache: -1` to turn the cache off; `0` means "use the default", not
-"disabled".
+pointer, as long as no `Register`, `RegisterModule` or `Unregister` came in between: those
+empty the cache, since the host's names change what a script compiles to. A `*Program`
+kept from before such a call still runs, compiled against the names it saw; compile again
+to check a script against the final setup. Set `ProgramCache: -1` to turn the cache off;
+`0` means "use the default", not "disabled".
 
 ## Concurrency
 
 A `*Program` is immutable: compile once, run it from as many goroutines as you like — all
 mutable state lives in the per-Run frame, and two concurrent Runs never see each other's
 `$vars`. One `*Interp` serves unlimited concurrent Runs. `Register`, `RegisterModule`,
-`SetGlobal` and `Unregister` are setup-only and must all happen before the first Run.
+`SetGlobal` and `Unregister` are setup-only and must all happen before the first Run, and not
+while a `Compile` runs on another goroutine.
 
 ## Options
 
@@ -90,7 +94,7 @@ not allow network access calls `Unregister("http")`, see
 
 | Field | Default | Notes |
 |---|---|---|
-| `StrictWarnings` | `false` | promotes `Program.Warnings()` to a compile error (in 0.7.0, all but `assign-to-declaration` and `assign-outward`) |
+| `StrictWarnings` | `false` | promotes `Program.Warnings()` to a compile error |
 | `Timeout` | `1s` | wall clock per Run; negative disables the deadline |
 | `StepBudget` | `5000000` | `-1` disables |
 | `MaxDepth` | `200` | call/recursion depth; cannot be disabled |

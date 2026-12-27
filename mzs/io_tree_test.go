@@ -247,6 +247,13 @@ func TestIOMutationsNeedConsentAndAnInterface(t *testing.T) {
 			t.Errorf("%s without consent: err = %v", src, err)
 		}
 	}
+
+	// A record field named io binds only inside the constructor, so it must not hide the
+	// check on an io.rm outside it.
+	if _, err := New(Options{FS: sample()}).Compile("t", "include io\nrecord R(io = 1)\nio.rm(\"x\")"); err == nil ||
+		!strings.Contains(err.Error(), "Options.FSMutations is off") {
+		t.Errorf("io.rm beside a field named io: err = %v", err)
+	}
 }
 
 func TestIOClosedMembersAreAbsent(t *testing.T) {

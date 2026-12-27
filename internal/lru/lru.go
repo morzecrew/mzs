@@ -133,13 +133,17 @@ func (c *Cache[K, V]) Remove(key K) bool {
 	return true
 }
 
+// Purge drops every entry. An empty cache is left as it is.
 func (c *Cache[K, V]) Purge() {
 	if c == nil || c.cap <= 0 {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.m = make(map[K]*entry[K, V], c.cap)
+	if len(c.m) == 0 {
+		return
+	}
+	c.m = make(map[K]*entry[K, V])
 	c.head, c.tail = nil, nil
 	c.cost = 0
 }

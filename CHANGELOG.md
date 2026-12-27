@@ -28,6 +28,45 @@ everything since.
 
 Nothing yet.
 
+## 0.8.0 — 2026-12-26
+
+RFC 0004 part 3: a name a named `fn` or a `record` declared is constant. This completes
+the staged change that 0.7.0 began with a warning.
+
+**Breaking (SPEC §21.4).**
+
+- **An assignment to a declared name is a compile error.** `fn f() { 1 }; f = 2` was the
+  `assign-to-declaration` warning in 0.7.0 and is now `syntax: cannot assign to function
+  'f' (declared at 1:4); a declared name is constant, so use ':=' in an inner scope or
+  another name`. The same goes for a compound operator, a destructuring, an `include` of
+  the name and a `:=` of it in the declaration's own scope, and for a `record`. A `:=` in
+  an inner scope and a parameter still make a new binding.
+- **`StrictWarnings` promotes `assign-to-declaration` and `assign-outward`.** In 0.7.0 it
+  left these two codes alone; now it promotes every code.
+
+Not refused: a second `fn` or `record` declaration of the name replaces the first, with the
+`assign-to-declaration` warning (now worded `this function replaces it`). The REPL compiles
+a session's history as one program, so writing a function again at the prompt keeps
+working. A declaration's binding is checked at compile time only; unlike a `const`'s, it
+carries no run-time flag.
+
+**Fixed.** A parameter named `defined` in one function no longer changes how another
+function's `defined(x)` is read by `assign-outward`. It made `fn f() { defined(j).k()((k =
+0)) }` report a false `assign-outward`, which `StrictWarnings` would now turn into a compile
+error. A binding of `defined` counts only for calls inside the scope that holds it: a
+loop variable only in the loop body, a rescue variable only in the fallback, a name an array,
+dict or record arm's pattern or guard binds only in its guard and body (a value arm's guard binds
+in the enclosing scope), and a parameter or
+record field in the defaults after it, the functions (`{ … }`, `fn` or a record constructor) its own and earlier defaults build
+(not an anonymous one called on the spot, which runs at once, nor a named `fn` or a record called on the spot whose name nothing in the unit reads or exports, though an `async fn`'s body still runs later unless the call is awaited on the spot with `.await` or `await(…)` and nothing in the unit or the host takes that name; a record field named `await` takes it only in the defaults after it and what they build, and in what its own and earlier defaults build to run later), and the function body. A binding
+made in a default lives in its function, and one made in the body also reaches the functions the
+defaults built.
+
+**Fixed.** `Register`, `RegisterModule` and `Unregister` drop the interpreter's cached
+compilations. What a name reaches, and so the warnings and errors a compile reports, depend
+on the host's functions and modules, and a `Compile` of the same name and source after a
+registration changed could hand back the program compiled before it.
+
 ## 0.7.1 — 2026-12-26
 
 Fixes to the RFC 0004 warnings that 0.7.0 shipped.
