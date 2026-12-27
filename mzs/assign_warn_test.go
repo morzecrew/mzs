@@ -239,16 +239,19 @@ func TestAssignWarningsArePromoted(t *testing.T) {
 	// the callee's .k() is read before the argument writes k: no assign-outward to promote.
 	const pre = "k = fn(b) { fn(v) { v } }\nj = 0\n"
 	for name, src := range map[string]string{
-		"an unrelated parameter":             "fn unrelated(defined) { defined }\nfn f() { defined(j).k()((k = 0)) }",
-		"a loop variable outside its loop":   "for defined in [] { 0 }\nfn f() { defined(j).k()((k = 0)) }",
-		"a loop's iterable":                  "fn f() { for defined in defined(j).k()((k = [])) { 0 } }",
-		"a rescue variable outside its try":  "try 1 else (defined) -> 0\nfn f() { defined(j).k()((k = 0)) }",
-		"a try's guarded body":               "fn f() { try defined(j).k()((k = 0)) else (defined) -> 0 }",
-		"a match-arm name outside its match": "match [1] { [defined] -> 0 }\nfn f() { defined(j).k()((k = 0)) }",
-		"a match subject":                    "fn f() { match defined(j).k()((k = [])) { [defined] -> 0 } }",
-		"a value pattern":                    "fn f() { match true { defined(j) if defined(j).k()((k = 0)) -> 0 } }",
-		"a later field's immediate default":  "fn f() { record R(g = defined(j).k()((k = 0)), defined = 1)\n R().g }",
-		"a later parameter's default":        "fn f(g = defined(j).k()((k = 0)), defined = 1) { g }",
+		"an unrelated parameter":                        "fn unrelated(defined) { defined }\nfn f() { defined(j).k()((k = 0)) }",
+		"a loop variable outside its loop":              "for defined in [] { 0 }\nfn f() { defined(j).k()((k = 0)) }",
+		"a loop's iterable":                             "fn f() { for defined in defined(j).k()((k = [])) { 0 } }",
+		"a rescue variable outside its try":             "try 1 else (defined) -> 0\nfn f() { defined(j).k()((k = 0)) }",
+		"a try's guarded body":                          "fn f() { try defined(j).k()((k = 0)) else (defined) -> 0 }",
+		"a match-arm name outside its match":            "match [1] { [defined] -> 0 }\nfn f() { defined(j).k()((k = 0)) }",
+		"a match subject":                               "fn f() { match defined(j).k()((k = [])) { [defined] -> 0 } }",
+		"a value pattern":                               "fn f() { match true { defined(j) if defined(j).k()((k = 0)) -> 0 } }",
+		"a later field's immediate default":             "fn f() { record R(g = defined(j).k()((k = 0)), defined = 1)\n R().g }",
+		"a later parameter's default":                   "fn f(g = defined(j).k()((k = 0)), defined = 1) { g }",
+		"a match guard's binding outside its arm":       "match [1] { [a] if (defined := 1) > 0 -> 0 }\nfn f() { defined(j).k()((k = 0)) }",
+		"a closure an earlier default calls at once":    "fn f(a = (fn() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) { a }",
+		"an async fn an earlier default awaits at once": "fn f(a = (async fn() { defined(j).k()((k = 0)) })().await, defined = fn(v) { true }) { a }",
 	} {
 		if _, err := New(o).Compile("w.mzs", pre+src+"\nf()"); err != nil {
 			t.Errorf("%s: %v", name, err)
