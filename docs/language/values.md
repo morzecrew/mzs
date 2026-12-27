@@ -279,6 +279,66 @@ What a record deliberately is not: a class. No inheritance, no methods on the ty
 `self`. Functions over a shape stay free functions and are reached both ways —
 `total(cart)` and `cart.total` are one thing ([./functions.md](./functions.md)).
 
+## Enums
+
+`enum` names a **closed set of shapes**. Each variant is a record — everything above holds
+for it unchanged — and what the enum adds is one name for the set and a `match` the
+compiler checks.
+
+```
+enum Shape {
+  Circle(r)
+  Rect(w, h = w)
+  Empty
+}
+
+c = Circle(2)
+c.r                     # 2
+type(c)                 # "Circle"
+c.is("Shape")           # true — for a value of any variant
+Shape.variants          # ["Circle","Rect","Empty"]
+Empty()                 # {} — a variant with no fields is still built by a call
+```
+
+Variants are separated by commas or line breaks, and each binds its constructor where the
+enum stands, as a `record` would. A top-level enum hoists with all of its variants.
+`Shape` itself is a value you can pass to a `match` arm or ask for `.variants`; it is not
+a constructor, so `Shape(1)` is `type: Shape is an enum, not a constructor: build one of its
+variants (Circle, Rect, Empty)`.
+
+**The checked match.** A `match` with a subject whose arms all name variants of one enum, and
+which has no `else`, must name every variant:
+
+```
+fn area(s) {
+  match s {
+    Circle -> 3.14159 * s.r ** 2
+    Rect   -> s.w * s.h
+  }
+}
+# syntax: match over Shape does not cover Empty: add an arm, or 'else ->' to say the rest is deliberate
+```
+
+Only a **bare, unguarded** variant arm covers its variant, because only it matches every
+value of that variant: a `Circle {r}` arm falls through on a circle whose `r` was deleted,
+and `Circle if s.r > 0` falls through when the guard is false. Write the pattern arm first
+and a bare `Circle ->` after it. An unguarded arm naming the enum itself (`Shape -> …`) covers
+every variant. Without a subject, with an `else`, a literal arm, or variants of two enums, the
+match is an ordinary
+one and is not checked — and so it is where a local or another declaration has taken over a
+variant's or the enum's name.
+
+Because its arms claim to be every variant, a checked match that no arm takes raises rather
+than giving `nil`. With `area` complete — an `Empty -> 0` arm added, and still no `else`:
+
+```
+area("circle")          # type: match over Shape got string
+```
+
+A variant serialises as its fields, like any record. To read one back from JSON, store a tag
+you choose (`{kind: "circle", r: 2}`) and match on it with a
+[dict pattern](./destructuring.md#dict-patterns).
+
 ## Copying
 
 Arrays and dicts are references; `dup` makes a **shallow** copy and is the identity for

@@ -297,6 +297,9 @@ func (v Value) Str() string {
 		return strconv.FormatInt(r.Lo, 10) + op + strconv.FormatInt(r.Hi, 10)
 	case KFunc:
 		f := v.fn()
+		if f.Enum != nil {
+			return "#<enum " + f.Enum.Name + ">"
+		}
 		if f.Name == "" {
 			return "#<fn>"
 		}

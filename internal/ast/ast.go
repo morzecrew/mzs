@@ -261,6 +261,26 @@ type RecordDecl struct {
 	Kw      token.Pos
 	NamePos token.Pos
 	Stop    token.Pos
+	// Enum is the `enum` this record is a variant of (RFC 0005), or nil for a record
+	// declared on its own. A variant has no `record` keyword, so Kw is its name's position.
+	Enum *EnumDecl
+}
+
+// EnumDecl is `enum Name { A(fields), B, … }` (RFC 0005): a closed set of record shapes
+// under one name. Each variant is an ordinary RecordDecl that binds its constructor in the
+// enclosing scope, exactly as a `record` statement would; what the enum adds is Name, a
+// value that answers `x.is("Name")`, a `match` arm for any variant and `Name.variants`,
+// and the compile-time check that a `match` over its variants names every one.
+//
+// Type is filled by the compile pass with the runtime's *EnumType, for the reason
+// RecordDecl.Type is: the identity belongs to the declaration.
+type EnumDecl struct {
+	Name     string
+	Variants []*RecordDecl
+	Type     any
+	Kw       token.Pos
+	NamePos  token.Pos
+	Stop     token.Pos
 }
 
 // BlockStmt is a statement list and a scope of its own: every `{ … }` is a closure, so
@@ -332,6 +352,10 @@ type MatchExpr struct {
 	Arms    []MatchArm
 	Kw      token.Pos
 	Stop    token.Pos
+	// Enum is the *EnumDecl a checked match ranges over (RFC 0005), set by the compile
+	// pass when every arm names a variant of that one enum and there is no `else`. With no
+	// arm firing, such a match raises instead of yielding nil.
+	Enum *EnumDecl
 }
 
 // TryExpr is the whole `try` form (§8.11): `try X else Y`, `try X else (e) -> Y` and the
@@ -603,6 +627,10 @@ type CallExpr struct {
 	Named  []NamedArg
 	Lparen token.Pos
 	Stop   token.Pos
+	// Variants marks the UFCS rewrite of `x.variants` where an enum is in sight (RFC
+	// 0005): an enum receiver answers its own `.variants` ahead of the function, and any
+	// other receiver gets the call exactly as written.
+	Variants bool
 }
 
 // MethodCall is `recv.name(...)` and `recv?.name(...)`. `x.foo` without parentheses is a
@@ -678,6 +706,7 @@ func (*ExportDecl) node()        {}
 func (*ConstDecl) node()         {}
 func (*FnDecl) node()            {}
 func (*RecordDecl) node()        {}
+func (*EnumDecl) node()          {}
 func (*BlockStmt) node()         {}
 func (*IfExpr) node()            {}
 func (*WhileExpr) node()         {}
@@ -720,6 +749,7 @@ func (*ExportDecl) stmt()  {}
 func (*ConstDecl) stmt()   {}
 func (*FnDecl) stmt()      {}
 func (*RecordDecl) stmt()  {}
+func (*EnumDecl) stmt()    {}
 func (*BlockStmt) stmt()   {}
 func (*IfExpr) stmt()      {}
 func (*WhileExpr) stmt()   {}
@@ -794,6 +824,8 @@ func (n *FnDecl) End() token.Pos { return n.Stop }
 
 func (n *RecordDecl) Pos() token.Pos { return n.Kw }
 func (n *RecordDecl) End() token.Pos { return n.Stop }
+func (n *EnumDecl) Pos() token.Pos   { return n.Kw }
+func (n *EnumDecl) End() token.Pos   { return n.Stop }
 
 func (n *BlockStmt) Pos() token.Pos { return n.Start }
 func (n *BlockStmt) End() token.Pos { return n.Stop }

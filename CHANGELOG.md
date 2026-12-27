@@ -28,6 +28,58 @@ everything since.
 
 Nothing yet.
 
+## 0.9.0 — 2026-12-27
+
+RFC 0005: `enum`, a closed set of record shapes under one name, and a `match` over its
+variants that the compiler checks.
+
+**Added.**
+
+- **`enum Name { A(fields), B, … }`.** Each variant is a record in every respect (§7.8):
+  `Circle(2).r`, `type(c) == "Circle"`, JSON, equality, `dup` and `merge` are unchanged. A
+  variant with no field list is a record with no fields, built as `Empty()`. Variants are
+  separated by commas or line breaks, bind their constructors where the enum stands, and
+  hoist with it at the top level. `enum` is positional like `record`, so `enum = 3` still
+  compiles.
+- **The enum's name.** `x.is("Shape")` is true for a value of any variant; `Shape` as a
+  `match` arm matches any variant; `Shape.variants` is a new array of the variant names in
+  declaration order, answered ahead of a function named `variants`. `Shape` prints as `#<enum Shape>` and is not a constructor: `Shape(1)` is
+  `type: Shape is an enum, not a constructor: build one of its variants (…)`. It is constant
+  like every declared name, and so is each variant.
+- **The checked `match`.** A `match` with a subject and no `else`, whose every arm names a
+  variant of one enum (bare or as a record pattern, guarded or not) or the enum itself,
+  must cover every variant with a bare, unguarded variant arm or an unguarded arm naming the
+  enum. Otherwise it is `syntax: match over Shape does not cover Empty: add an arm, or 'else
+  ->' to say the rest is deliberate`. A record-pattern arm and a guarded arm never count,
+  since either can fall through. At run time, a checked match that no arm takes raises
+  `type: match over Shape got string` (or `got Color.Red` for another enum's variant)
+  instead of yielding `nil`. A match is left unchecked, as an ordinary match, where a
+  variant or the enum is reached through a name the compiler cannot pin down: a local that
+  shadows it (one an arm's guard binds included), or another enum, `record` or `fn` of that
+  name anywhere in the file.
+- **Across modules.** `export enum …` exports the enum and every variant. `shapes.Shape`
+  (and `shapes.Shape()`, the same expression) reads the enum rather than calling it, and under
+  `Options.CompileIncludes` the variants' fields and `.variants` resolve in the importer.
+- **Tooling.** `mzs fmt` keeps an enum written on one line on one line and otherwise writes
+  one variant to a line with its comments. `mzs doc`, hover and completion show the enum
+  and each variant. The LSP outline lists them with the enum and enum-member kinds. The VS
+  Code grammar highlights `enum Name {` and gains an `enum` snippet. Rename follows enums and
+  variants, and refuses to rename a function to `variants` where an enum would answer
+  `.variants` instead.
+
+**Fixed.**
+
+- `mzs doc`, hover, signature help and the outline no longer misquote parameter defaults in a
+  file that starts with a byte-order mark (`fn f(a = 1)` read as `fn f(a =  )`).
+
+The RFC's open questions were settled as proposed or on the conservative side: a guarded
+arm does not count toward coverage, a fieldless variant is a constructor rather than a
+value, and `Shape.parse` is left out.
+
+**Compatibility.** Additive. `enum Name {` did not parse before, and the checked match applies
+only to arms naming an enum's variants. The `assign-to-declaration` warning now says "an
+enum" where an enum is replaced.
+
 ## 0.8.0 — 2026-12-26
 
 RFC 0004 part 3: a name a named `fn` or a `record` declared is constant. This completes

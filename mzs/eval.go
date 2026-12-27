@@ -98,6 +98,13 @@ func (e ev) hoist(stmts []ast.Stmt) {
 			if d.Name != "" {
 				e.env.Set(d.Name, e.makeRecord(d))
 			}
+		case *ast.EnumDecl:
+			for _, v := range d.Variants {
+				e.env.Set(v.Name, e.makeRecord(v))
+			}
+			if d.Name != "" {
+				e.env.Set(d.Name, e.makeEnum(d))
+			}
 		}
 	}
 }
@@ -167,6 +174,8 @@ func (e ev) execStmt(s ast.Stmt) (Value, error) {
 		return v, nil
 	case *ast.RecordDecl:
 		return e.evalRecordDecl(n)
+	case *ast.EnumDecl:
+		return e.evalEnumDecl(n)
 	case *ast.ReturnStmt:
 		v, err := e.evalOpt(n.X)
 		if err != nil {
@@ -902,6 +911,11 @@ func (e ev) evalMatch(n *ast.MatchExpr) (Value, error) {
 		}
 		return e.execBlock(arm.Body)
 	}
+	if n.Enum != nil {
+		// A checked match claimed its arms are every variant (RFC 0005), so a subject no
+		// arm took is not a value of that enum, and there is no honest value to return.
+		return Nil(), e.at(typeErrorf("match over %s got %s", n.Enum.Name, describeFor(subject)), n.Kw)
+	}
 	return Nil(), nil
 }
 
@@ -971,6 +985,11 @@ func (e ev) armFires(arm *ast.MatchArm, subject Value, hasSubject bool) (*Env, b
 func (e ev) patternFires(pat, v Value) (bool, error) {
 	if pat.Kind() == KRegex {
 		return e.matches(pat, v)
+	}
+	if et := pat.enumOf(); et != nil {
+		// `match s { Shape -> … }` (RFC 0005): any variant of that enum, by identity.
+		rt := v.recordType()
+		return rt != nil && rt.Enum == et, nil
 	}
 	if rt := pat.recordCtor(); rt != nil {
 		// `match m { Money -> … }` (§7.8). Equality against the constructor is the one

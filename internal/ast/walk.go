@@ -40,6 +40,10 @@ func Walk(n Node, f func(Node) bool) {
 		Walk(x.Body, f)
 	case *RecordDecl:
 		walkParams(x.Fields, f)
+	case *EnumDecl:
+		for _, v := range x.Variants {
+			Walk(v, f)
+		}
 	case *BlockStmt:
 		walkStmts(x.Stmts, f)
 	case *IfExpr:
@@ -196,6 +200,8 @@ func isNilNode(n Node) bool {
 	case *FnDecl:
 		return x == nil
 	case *RecordDecl:
+		return x == nil
+	case *EnumDecl:
 		return x == nil
 	case *BlockStmt:
 		return x == nil
@@ -355,6 +361,11 @@ func dump(sb *strings.Builder, n Node, depth int) {
 		labeled("body:", x.Body)
 	case *RecordDecl:
 		line("RecordDecl " + x.Name + " (" + paramsText(x.Fields) + ")")
+	case *EnumDecl:
+		line("EnumDecl " + x.Name)
+		for _, v := range x.Variants {
+			child(v)
+		}
 	case *BlockStmt:
 		line("Block")
 		for _, s := range x.Stmts {

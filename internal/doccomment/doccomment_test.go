@@ -2,6 +2,7 @@ package doccomment
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -156,5 +157,54 @@ func TestConstIsDocumented(t *testing.T) {
 	}
 	if !reflect.DeepEqual(items, want) {
 		t.Errorf("items =\n%+v\nwant\n%+v", items, want)
+	}
+}
+
+// An enum is documented as itself and then as its variants (RFC 0005): each variant by the
+// comment above its own line, and none by the enum's when it shares the enum's line.
+func TestEnumIsDocumented(t *testing.T) {
+	src := "## Shapes.\nenum Shape {\n  ## Round.\n  Circle(r)\n  Rect(w, h = w)\n}\n## Colours.\nexport enum Color { Red, Green }\n"
+	items, err := Parse("t.mzs", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Item{
+		{Name: "Shape", Kind: KindEnum, Sig: "enum Shape { Circle(r), Rect(w, h = w) }", Doc: "Shapes.", Line: 2},
+		{Name: "Circle", Kind: KindVariant, Sig: "Circle(r)", Doc: "Round.", Line: 4},
+		{Name: "Rect", Kind: KindVariant, Sig: "Rect(w, h = w)", Line: 5},
+		{Name: "Color", Kind: KindEnum, Sig: "enum Color { Red, Green }", Doc: "Colours.", Exported: true, Line: 8},
+		{Name: "Red", Kind: KindVariant, Sig: "Red()", Exported: true, Line: 8},
+		{Name: "Green", Kind: KindVariant, Sig: "Green()", Exported: true, Line: 8},
+	}
+	if !reflect.DeepEqual(items, want) {
+		t.Errorf("items =\n%+v\nwant\n%+v", items, want)
+	}
+}
+
+// Two variants on one line share the comment above it only in the sense that it sits above
+// the first: the second has no line of its own to be documented from.
+func TestVariantsSharingALine(t *testing.T) {
+	items, err := Parse("t.mzs", "enum Shape {\n  ## Round.\n  Circle(r), Rect(w)\n}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 3 || items[1].Doc != "Round." || items[2].Doc != "" {
+		t.Errorf("items = %+v, want Circle documented and Rect not", items)
+	}
+}
+
+// The lexer drops a byte-order mark before it counts offsets, so the defaults a signature
+// quotes are read from the text without it.
+func TestSignaturesAfterAByteOrderMark(t *testing.T) {
+	items, err := Parse("t.mzs", "\ufeffenum E { V(x=42) }\nfn f(a = 1) { a }\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, it := range items {
+		got = append(got, it.Sig)
+	}
+	if want := "enum E { V(x = 42) }|V(x = 42)|fn f(a = 1)"; strings.Join(got, "|") != want {
+		t.Errorf("signatures = %q, want %q", strings.Join(got, "|"), want)
 	}
 }

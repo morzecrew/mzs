@@ -62,6 +62,30 @@ type call struct {
 // A `{` ends the search: the cursor is in a block or a closure body, and a call around
 // the block is not what is being typed. A `{` whose first entry is `key:` is a dict
 // literal, and the search goes on past it.
+// inEnumBody reports whether the name at toks[at] stands directly in the braces of an
+// `enum Name {`, where `Name(` declares a variant instead of calling anything. A name
+// inside an open `(` or `[` — a call in a field's default — is not.
+func inEnumBody(toks []token.Token, at int) bool {
+	depth := 0
+	for j := at - 1; j >= 0; j-- {
+		switch toks[j].Kind {
+		case token.RPAREN, token.RBRACKET, token.RBRACE:
+			depth++
+		case token.LPAREN, token.LBRACKET:
+			if depth == 0 {
+				return false
+			}
+			depth--
+		case token.LBRACE:
+			if depth == 0 {
+				return j >= 2 && toks[j-1].Kind == token.IDENT && toks[j-2].Kind == token.IDENT && toks[j-2].Value == "enum"
+			}
+			depth--
+		}
+	}
+	return false
+}
+
 func enclosingCall(src string) (call, bool) {
 	// The lexer's EOF stays at the end: the scan below ignores it, and every suffix
 	// handed to dictLiteral already carries the sentinel the parser's lookahead stops
@@ -82,6 +106,9 @@ func enclosingCall(src string) (call, bool) {
 			if toks[i].Kind == token.LPAREN && i > 0 && toks[i-1].Kind == token.IDENT {
 				if i > 1 && (toks[i-2].Kind == token.KW_FN || toks[i-2].Kind == token.IDENT && toks[i-2].Value == "record") {
 					return call{}, false // a parameter list being written, not a call
+				}
+				if inEnumBody(toks, i-1) {
+					return call{}, false // a variant's field list being written (RFC 0005)
 				}
 				start := i + 1
 				if lastComma >= 0 {
@@ -164,7 +191,14 @@ type signature struct {
 func signatureFor(d *document, c call, at int) (signature, bool) {
 	a := apidoc.Load()
 	var script *doccomment.Item
+	enum := false
 	for _, it := range fileSignatures(d) {
+		if it.Name == c.name && it.Kind == doccomment.KindEnum {
+			// `range(` where the file declares `enum range`: the call reaches the enum and
+			// is refused (RFC 0005), so no builtin of that name answers it.
+			enum = true
+			continue
+		}
 		// A documented value (`replace = 1`) is no candidate: it has no parameters to show,
 		// and a method call ignores a binding that is not a function.
 		if it.Name == c.name && it.Kind != doccomment.KindValue {
@@ -175,7 +209,8 @@ func signatureFor(d *document, c call, at int) (signature, bool) {
 	if c.recv != "" {
 		if items, _, ok := includedItems(d, c.recv); ok {
 			for _, it := range items {
-				if it.Name == c.name && it.Sig != "" {
+				// An enum is no candidate here either: calling one is refused (RFC 0005).
+				if it.Name == c.name && it.Sig != "" && it.Kind != doccomment.KindEnum {
 					return signature{info: scriptSignature(it.Sig, it.Doc)}, true
 				}
 			}
@@ -188,6 +223,13 @@ func signatureFor(d *document, c call, at int) (signature, bool) {
 			return signature{}, false
 		}
 	}
+	method, kinds := a.Method(c.name)
+	if enum && script == nil && (!c.method || len(kinds) == 0) {
+		// `range(` or `n.range(` where the file declares `enum range`: the call reaches
+		// the enum and is refused (RFC 0005), so no builtin of that name answers it. A
+		// real method of the name still answers `x.name(`.
+		return signature{}, false
+	}
 	if !c.method && boundLocally(d.text[:at], c.name, script != nil) {
 		// `f(` where f is a parameter, a loop variable or a local: the call runs that
 		// value, whose parameters are not known here.
@@ -196,9 +238,8 @@ func signatureFor(d *document, c call, at int) (signature, bool) {
 	if script != nil {
 		return signature{info: scriptSignature(script.Sig, script.Doc), ufcs: true}, true
 	}
-	e, kinds := a.Method(c.name)
 	if c.method && len(kinds) > 0 {
-		return signature{info: dotMethodSignature(c.name, e)}, true
+		return signature{info: dotMethodSignature(c.name, method)}, true
 	}
 	if b, ok := a.Builtin(c.name); ok {
 		return signature{info: stdlibSignature(c.name, b), ufcs: true}, true
@@ -213,7 +254,7 @@ func signatureFor(d *document, c call, at int) (signature, bool) {
 				break
 			}
 		}
-		return signature{info: prefixMethodSignature(c.name, kind, e)}, true
+		return signature{info: prefixMethodSignature(c.name, kind, method)}, true
 	}
 	return signature{}, false
 }
@@ -647,17 +688,20 @@ func paramName(label string) string {
 // its doc comment. A file that parses is read through internal/doccomment, as `mzs doc`
 // reads it. A file being typed — and a file with a call half written in it is one —
 // does not parse, so then the declarations are read off the tokens instead: every
-// `fn name(` and `record Name(` outside any braces, signature as written, with the `##`
-// comment directly above it.
+// `fn name(` and `record Name(` outside any braces, and every `Variant(` directly inside
+// a top-level `enum Name {` (RFC 0005), signature as written, with the `##` comment
+// directly above it.
 func fileSignatures(d *document) []doccomment.Item {
 	if items, err := doccomment.Parse(d.name(), d.text); err == nil {
 		return items
 	}
 	toks, comments, _, _ := lexer.Scan(d.name(), d.text)
 	docs := doccomment.Index(comments)
-	rs := []rune(d.text)
+	// The lexer drops a leading byte-order mark before it counts offsets, so the text
+	// they index has to drop it too.
+	rs := []rune(strings.TrimPrefix(d.text, "\ufeff"))
 	var out []doccomment.Item
-	depth := 0
+	depth, inEnum, prevLine := 0, false, 0
 	for i := 0; i+2 < len(toks); i++ {
 		t := toks[i]
 		switch t.Kind {
@@ -666,6 +710,46 @@ func fileSignatures(d *document) []doccomment.Item {
 			continue
 		case token.RBRACE:
 			depth--
+			if depth == 0 {
+				inEnum = false
+			}
+			continue
+		}
+		if depth == 0 && t.Kind == token.IDENT && t.Value == "enum" && toks[i+1].Kind == token.IDENT && toks[i+2].Kind == token.LBRACE {
+			inEnum, prevLine = true, t.Pos.Line
+			out = append(out, doccomment.Item{Name: toks[i+1].Value, Kind: doccomment.KindEnum, Doc: docs.Above(t.Pos.Line)})
+			continue
+		}
+		if depth == 1 && inEnum && t.Kind == token.IDENT {
+			// A variant on the enum's own line, or on the line of the variant before it,
+			// has no line above it of its own: the comment there documents the enum, or
+			// that first variant, as doccomment.Parse has it.
+			doc := ""
+			if t.Pos.Line != prevLine {
+				doc = docs.Above(t.Pos.Line)
+			}
+			prevLine = t.Pos.Line
+			if toks[i+1].Kind != token.LPAREN {
+				// A bare variant is a record with no fields: `Empty()` builds it.
+				out = append(out, doccomment.Item{Name: t.Value, Kind: doccomment.KindVariant, Sig: t.Value + "()", Doc: doc})
+				continue
+			}
+			end := closingParen(toks, i+1)
+			if end < 0 {
+				// A field list still being typed holds the rest of the file: nothing in it
+				// is a variant, a call in a default least of all.
+				inEnum = false
+				continue
+			}
+			if from, to := toks[i+1].Pos.Offset, toks[end].End.Offset; from >= 0 && to <= len(rs) && from <= to {
+				out = append(out, doccomment.Item{
+					Name: t.Value,
+					Kind: doccomment.KindVariant,
+					Sig:  t.Value + string(rs[from:to]),
+					Doc:  doc,
+				})
+			}
+			i = end
 			continue
 		}
 		if depth != 0 || toks[i+1].Kind != token.IDENT || toks[i+2].Kind != token.LPAREN {

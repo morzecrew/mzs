@@ -1,6 +1,8 @@
 package mzs
 
 import (
+	"strings"
+
 	"mzs/internal/ast"
 	"mzs/internal/token"
 )
@@ -34,6 +36,51 @@ import (
 type RecordType struct {
 	Name   string
 	Fields []string
+	// Enum is the enum this shape is a variant of (RFC 0005), or nil.
+	Enum *EnumType
+}
+
+// EnumType is one `enum` declaration (RFC 0005): a closed set of record shapes. Like a
+// RecordType it is built by the compile pass and shared by every Run of the program, so
+// `match s { Shape -> … }` asks identity, not a name.
+type EnumType struct {
+	Name     string
+	Variants []*RecordType
+}
+
+// newEnumType builds the runtime type for a declaration whose variants already carry
+// their own types, and points each variant back at it.
+func newEnumType(n *ast.EnumDecl) *EnumType {
+	et := &EnumType{Name: n.Name}
+	for _, v := range n.Variants {
+		rt, ok := v.Type.(*RecordType)
+		if !ok || rt == nil {
+			rt = newRecordType(v)
+			v.Type = rt
+		}
+		rt.Enum = et
+		et.Variants = append(et.Variants, rt)
+	}
+	return et
+}
+
+// names is the variant names, in declaration order: what `Shape.variants` answers.
+func (et *EnumType) names() []string {
+	out := make([]string, len(et.Variants))
+	for i, v := range et.Variants {
+		out[i] = v.Name
+	}
+	return out
+}
+
+// describeFor is how a checked match names a value it did not expect: a variant of an
+// enum by both names (`Color.Red`), so one of a different enum is not mistaken for a
+// shape of this one, and anything else by its type.
+func describeFor(v Value) string {
+	if rt := v.recordType(); rt != nil && rt.Enum != nil {
+		return rt.Enum.Name + "." + rt.Name
+	}
+	return v.TypeName()
 }
 
 // Has reports whether name is one of the record's fields. Field lists are short enough
@@ -110,6 +157,14 @@ func (v Value) recordType() *RecordType {
 	return nil
 }
 
+// enumOf is the enum a value names, set only on the binding an `enum` declaration makes.
+func (v Value) enumOf() *EnumType {
+	if f := v.fn(); f != nil && v.k == KFunc {
+		return f.Enum
+	}
+	return nil
+}
+
 // recordCtor is the shape a function constructs, or nil for every other function. It is
 // what makes a bare `Money` a pattern rather than a value to compare against (§5.3).
 func (v Value) recordCtor() *RecordType {
@@ -143,6 +198,72 @@ func (e ev) makeRecord(n *ast.RecordDecl) Value {
 		// tree, as a function does (Func.tree), so coverage counts it wherever it runs.
 		tree: e.rs.tree,
 	})
+}
+
+// enumTypeFor is the enum one declaration names, by the rule recordTypeFor follows: the
+// type the compile pass parked on the node, or one built here and kept for the Run. Its
+// variants are the very types their constructors build, so the two always agree.
+func (rs *runState) enumTypeFor(n *ast.EnumDecl) *EnumType {
+	if et, ok := n.Type.(*EnumType); ok && et != nil {
+		return et
+	}
+	if et, ok := rs.sh.fallbackEnums[n]; ok {
+		return et
+	}
+	et := &EnumType{Name: n.Name}
+	for _, v := range n.Variants {
+		rt := rs.recordTypeFor(v)
+		rt.Enum = et
+		et.Variants = append(et.Variants, rt)
+	}
+	if rs.sh.fallbackEnums == nil {
+		rs.sh.fallbackEnums = map[*ast.EnumDecl]*EnumType{}
+	}
+	rs.sh.fallbackEnums[n] = et
+	return et
+}
+
+// makeEnum evaluates the name half of an `enum` declaration: the value `Shape` holds.
+// The variants are bound by the caller, as the records they are.
+func (e ev) makeEnum(n *ast.EnumDecl) Value {
+	et := e.rs.enumTypeFor(n)
+	if e.rs.sh.enums == nil {
+		e.rs.sh.enums = make(map[string]bool, 2)
+	}
+	e.rs.sh.enums[et.Name] = true
+	return funcOf(&Func{Name: n.Name, Enum: et, Env: e.env, Arity: -1, tree: e.rs.tree})
+}
+
+// evalEnumDecl runs the declaration statement: every variant's constructor is bound in
+// this scope, then the enum's name. Its value is the enum.
+func (e ev) evalEnumDecl(n *ast.EnumDecl) (Value, error) {
+	// Every name is guarded before any is bound, so a refused declaration leaves nothing
+	// behind (RFC 0004).
+	if n.Name != "" {
+		if err := e.guardConst(n.Name, token.ASSIGN, n.NamePos); err != nil {
+			return Nil(), err
+		}
+	}
+	for _, v := range n.Variants {
+		if err := e.guardConst(v.Name, token.ASSIGN, v.NamePos); err != nil {
+			return Nil(), err
+		}
+	}
+	for _, v := range n.Variants {
+		e.env.Set(v.Name, e.makeRecord(v))
+	}
+	en := e.makeEnum(n)
+	if n.Name != "" {
+		e.env.Set(n.Name, en)
+	}
+	return en, nil
+}
+
+// enumCallError is the refusal of `Shape(…)`: an enum names a set of shapes, and the
+// value to build is one of them.
+func enumCallError(et *EnumType) error {
+	return typeErrorf("%s is an enum, not a constructor: build one of its variants (%s)",
+		et.Name, strings.Join(et.names(), ", "))
 }
 
 // declareRecord notes that this Run has a shape of that name, which is all `is` needs:

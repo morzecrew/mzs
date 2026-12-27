@@ -282,6 +282,16 @@ func TestSignatureHelp(t *testing.T) {
 		{"declared below the call", "f(1, \nfn f(a, b) { a }\n", 0, 5,
 			"fn f(a, b)", []string{"a", "b"}, 1, ""},
 		{"record", "record P(x, y)\np = P(1, ", 1, 9, "record P(x, y)", []string{"x", "y"}, 1, ""},
+		// A half-written call does not parse; a variant is still read off the tokens.
+		{"variant in a call being typed", "## Kinds.\nenum Shape {\n  ## Round.\n  Circle(r, s = f(1))\n  Empty\n}\nCircle(1, ", 6, 10,
+			"Circle(r, s = f(1))", []string{"r", "s = f(1)"}, 1, "Round."},
+		{"variant in a file that parses", "enum Shape { Circle(r), Empty }\nx = Circle(", 1, 11, "Circle(r)", []string{"r"}, 0, ""},
+		// A call in the default of a field list still being typed is no variant.
+		{"a call in an unfinished variant's default", "enum Shape {\n  Circle(r = range(0, 10)\n}\n", 1, 21,
+			"range(a: int, b: int = nil, step: int = 1) -> array", []string{"a: int", "b: int = nil", "step: int = 1"}, 1, ""},
+		// The lexer drops a byte-order mark before counting offsets; the slice must too.
+		{"a variant in a file with a byte-order mark", "\ufeffenum Shape { Circle(r) }\nCircle(", 1, 7, "Circle(r)", []string{"r"}, 0, ""},
+		{"bare variant in a call being typed", "enum Shape {\n  Circle(r)\n  Empty\n}\nEmpty(", 4, 6, "Empty()", []string{}, 0, ""},
 		{"builtin", "range(0, ", 0, 9, "range(a: int, b: int = nil, step: int = 1) -> array",
 			[]string{"a: int", "b: int = nil", "step: int = 1"}, 1, ""},
 		{"rest parameter", "println(1, 2, 3, ", 0, 17, "println(*args) -> nil", []string{"*args"}, 0, ""},
@@ -404,6 +414,34 @@ func TestSignatureHelp(t *testing.T) {
 	}
 }
 
+// The comment above `enum` documents the enum, not a variant on its line, in a file
+// being typed as in one that parses (doccomment.Parse).
+func TestSignatureHelpLeavesTheEnumsDocToTheEnum(t *testing.T) {
+	for _, text := range []string{"## Shapes.\nenum Shape { Circle(r) }\nCircle(", "## Shapes.\nenum Shape { Circle(r) }\nx = Circle(1)\n"} {
+		h := sigAt(t, text, 2, strings.Index(strings.Split(text, "\n")[2], "(")+1)
+		if h == nil || len(h.Signatures) != 1 || h.Signatures[0].Label != "Circle(r)" {
+			t.Fatalf("%q: signature help = %+v, want Circle(r)", text, h)
+		}
+		if d := h.Signatures[0].Documentation; d != nil && d.Value != "" {
+			t.Errorf("%q: documentation = %q, want none", text, d.Value)
+		}
+	}
+	// A variant on a line of its own keeps the comment above it.
+	h := sigAt(t, "## Shapes.\nenum Shape {\n  ## Round.\n  Circle(r) }\nCircle(", 4, 7)
+	if h == nil || len(h.Signatures) != 1 || h.Signatures[0].Documentation == nil || h.Signatures[0].Documentation.Value != "Round." {
+		t.Errorf("a variant on its own line: signature help = %+v, want its doc", h)
+	}
+	// A second variant on that line has no line of its own above it, in the token reading
+	// of a file that does not parse as in doccomment.Parse.
+	h = sigAt(t, "enum Shape {\n  ## Round.\n  Circle(r), Rect(w) }\nRect(", 3, 5)
+	if h == nil || len(h.Signatures) != 1 || h.Signatures[0].Label != "Rect(w)" {
+		t.Fatalf("a variant sharing a line: signature help = %+v, want Rect(w)", h)
+	}
+	if d := h.Signatures[0].Documentation; d != nil && d.Value != "" {
+		t.Errorf("a variant sharing a line: documentation = %q, want none", d.Value)
+	}
+}
+
 func TestNoSignatureHelpOutsideACall(t *testing.T) {
 	for _, c := range []struct {
 		name, text string
@@ -423,6 +461,12 @@ func TestNoSignatureHelpOutsideACall(t *testing.T) {
 		{"unknown function", "nothing(1, ", 0, 11},
 		// The call runs the parameter, whose parameters are unknown, not the top-level fn f.
 		{"a parameter named like a top-level fn", "fn f(a, b) { a }\nfn g(f) { f(1, ", 1, 15},
+		// The call reaches the enum, which is refused (RFC 0005), not the builtin range.
+		{"an enum named like a builtin", "enum range { A }\nx = range(0, 1)\n", 1, 10},
+		{"an enum named like a builtin in a call being typed", "enum range { A }\nrange(", 1, 6},
+		{"a variant's field list being written", "enum Shape { Circle(r) }\nenum T {\n  Circle(", 2, 9},
+		{"a variant's field list after another variant", "enum Shape {\n  A(x),\n  Circle(", 2, 9},
+		{"an enum named like a builtin, called as a method", "enum range { A }\nn = 0\nn.range(", 2, 8},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if h := sigAt(t, c.text, c.line, c.char); h != nil {
@@ -452,6 +496,35 @@ func TestSignatureHelpForAnIncludedModule(t *testing.T) {
 	}
 	if doc := h.Signatures[0].Documentation; doc == nil || doc.Value != "Total of a cart." {
 		t.Errorf("documentation = %+v, want the summary line", doc)
+	}
+}
+
+// An included enum's variants have signature help; the enum, which cannot be called, has
+// none (RFC 0005).
+func TestSignatureHelpForAnIncludedEnum(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "shapes.mzs"), []byte("export enum Shape { Circle(r), Empty }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	main := pathToURI(filepath.Join(dir, "main.mzs"))
+	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(main, "include shapes from \"./shapes.mzs\"\na = shapes.Circle(\nb = shapes.Shape(\n"),
+		at("textDocument/signatureHelp", main, 2, 1, 18),
+		at("textDocument/signatureHelp", main, 3, 2, 17),
+		msg("exit", nil, nil),
+	)
+	var h signatureHelp
+	into(t, s.reply(2)["result"], &h)
+	if len(h.Signatures) != 1 || h.Signatures[0].Label != "Circle(r)" {
+		t.Errorf("signature help for a variant = %+v, want Circle(r)", h)
+	}
+	if r := s.reply(3)["result"]; r != nil {
+		var e signatureHelp
+		into(t, r, &e)
+		if len(e.Signatures) != 0 {
+			t.Errorf("signature help for the enum = %+v, want none", e)
+		}
 	}
 }
 

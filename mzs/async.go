@@ -146,11 +146,15 @@ type runShared struct {
 	// half the whole Run shares. It is created on the first declaration and stays nil in
 	// the Runs that declare none, which is the common case and pays nothing.
 	records map[string]bool
+	// enums is the same for the `enum` declarations of the Run (RFC 0005), so
+	// `x.is("Shape")` answers for a value of any variant.
+	enums map[string]bool
 
 	// fallbackRecords gives one identity to a declaration the compile pass never saw, so
 	// that the hoist and the declaration itself agree on it. It stays nil for every
 	// program Compile produced, which fills ast.RecordDecl.Type for all of them.
 	fallbackRecords map[*ast.RecordDecl]*RecordType
+	fallbackEnums   map[*ast.EnumDecl]*EnumType
 }
 
 // task is what an async call returns: a goroutine, the value it will produce, and the

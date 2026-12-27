@@ -2,6 +2,7 @@ package printer
 
 import (
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"mzs/internal/ast"
 	"mzs/internal/lexer"
 	"mzs/internal/parser"
+	"mzs/internal/token"
 )
 
 var update = flag.Bool("update", false, "rewrite the .golden files from the current output")
@@ -211,6 +213,24 @@ func TestFormat(t *testing.T) {
 		{"membership and an anonymous rest", "match e { {age: in 18..65 , ** } -> 1 }", "match e { {age: in 18..65, **} -> 1 }\n"},
 		{"a pattern as a loop variable", "for k , { total } in by { k }", "for k, {total} in by { k }\n"},
 		{"an array pattern as a loop variable", "for [ i , r ] in pairs { i }", "for [i, r] in pairs { i }\n"},
+		{"an enum on one line stays there", "enum  Color{Red ,Green( hex = 1 ),}", "enum Color { Red, Green(hex = 1) }\n"},
+		{"an enum across lines is one variant a line", "enum Shape {\n Circle(r), Rect(w,h)\n  Empty }", "enum Shape {\n    Circle(r)\n    Rect(w, h)\n    Empty\n}\n"},
+		{"an enum keeps its comments", "enum Shape { # kinds\n  Circle(r) # round\n  # none\n  Empty\n}", "enum Shape {\n    # kinds\n    Circle(r)  # round\n    # none\n    Empty\n}\n"},
+		{"an exported enum", "export enum E {A}", "export enum E { A }\n"},
+		{"a comment in a variant's default", "enum E {\n  A(xs = [1, # keep\n    2])\n  B\n}", "enum E {\n    A(xs = [1, # keep\n    2])\n    B\n}\n"},
+		{"a comment in a record's default", "record R(xs = [1, # keep\n    2])", "record R(xs = [1, # keep\n    2])\n"},
+		// Only a default copied as it stands carries its comment; any other comment in a
+		// field list is placed after it, as before.
+		{"a comment between a record's fields", "record R(a, # c\n  b)", "record R(a, b)\n# c\n"},
+		{"a comment in a record default that flattens", "record R(a = 1 + # c\n  2)", "record R(a = 1 + 2)\n# c\n"},
+		{"a comment between a variant's fields", "enum E {\n  A(a, # c\n    b)\n  B\n}", "enum E {\n    A(a, b)\n    # c\n    B\n}\n"},
+		{"a comment after a variant's paren", "enum E {\n  A( # c\n    a)\n}", "enum E {\n    A(a)\n    # c\n}\n"},
+		// Both kinds in one list: the list is copied as it stands, so neither comment
+		// is written twice and their order holds.
+		{"a record with a copied default and another comment", "record R(a, # c\n  b = [1, # keep\n  2])", "record R(a, # c\n  b = [1, # keep\n  2])\n"},
+		{"a variant with a copied default and another comment", "enum E {\n  A(a, # c\n    b = [1, # keep\n    2])\n}", "enum E {\n    A(a, # c\n    b = [1, # keep\n    2])\n}\n"},
+		{"a comment in a variant default that flattens", "enum E {\n  A(a = 1 + # c\n    2)\n}", "enum E {\n    A(a = 1 + 2)\n    # c\n}\n"},
+		{"an enum in a one-line block", "fn f() { enum E { A }; A() }", "fn f() { enum E { A }; A() }\n"},
 		{"a record pattern is written as one", "record M(a)\nmatch m { M{ a } -> a; M{} -> 0 }", "record M(a)\nmatch m { M {a} -> a; M {} -> 0 }\n"},
 		{"a call that reads both ways keeps its closure spelling", "match x { choose{it} -> 1 }", "match x { choose { it } -> 1 }\n"},
 		{"an empty closure that reads both ways is written as the call", "match x { choose{} -> 1 }", "match x {\n    choose {\n    } -> 1\n}\n"},
@@ -388,5 +408,42 @@ func TestLongSingleArgumentStaysPut(t *testing.T) {
 	}
 	if got != src {
 		t.Errorf("got\n%s\nwant it unchanged", got)
+	}
+}
+
+// drop removes the comments in its span wherever the cursor stands: past the cursor
+// with nothing queued before the span it is skip, and with an earlier comment queued that
+// comment stays, at the cursor.
+func TestDrop(t *testing.T) {
+	at := func(offs ...int) []lexer.Comment {
+		cs := make([]lexer.Comment, len(offs))
+		for i, o := range offs {
+			cs[i].Pos = token.Pos{Offset: o}
+		}
+		return cs
+	}
+	offsets := func(p *printer) []int {
+		var out []int
+		for _, c := range p.cmts[p.ci:] {
+			out = append(out, c.Pos.Offset)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name     string
+		cmts     []int
+		from, to int
+		want     []int
+	}{
+		{"nothing before the span", []int{5, 7, 20}, 4, 10, []int{20}},
+		{"a comment before the span", []int{1, 5, 7, 20}, 4, 10, []int{1, 20}},
+		{"nothing in the span", []int{1, 20}, 4, 10, []int{1, 20}},
+		{"an empty queue", nil, 4, 10, nil},
+	} {
+		p := &printer{cmts: at(tc.cmts...)}
+		p.drop(tc.from, tc.to)
+		if got := offsets(p); fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			t.Errorf("%s: queue = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

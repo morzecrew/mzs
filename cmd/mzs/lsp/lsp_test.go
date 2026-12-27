@@ -1309,3 +1309,86 @@ func TestConstInHoverAndOutline(t *testing.T) {
 		t.Errorf("symbols = %v, want %s", got, want)
 	}
 }
+
+// The lexer drops a byte-order mark before it counts offsets, so the outline's details
+// read the defaults they quote from the text without it.
+func TestEnumOutlineAfterAByteOrderMark(t *testing.T) {
+	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(uri, "\ufeffenum E { V(x=42) }\n"),
+		msg("textDocument/documentSymbol", 2, map[string]any{"textDocument": map[string]any{"uri": uri}}),
+		msg("exit", nil, nil),
+	)
+	var syms []documentSymbol
+	into(t, s.reply(2)["result"], &syms)
+	var got []string
+	for _, sym := range syms {
+		got = append(got, sym.Detail)
+	}
+	if want := "enum E { V(x = 42) },E.V(x = 42)"; strings.Join(got, ",") != want {
+		t.Errorf("details = %v, want %s", got, want)
+	}
+}
+
+// An enum is in the outline with each of its variants after it, under the editor's enum
+// and enum-member kinds, and completion offers them the same way (RFC 0005).
+func TestEnumIsInTheOutline(t *testing.T) {
+	src := "## Shapes.\nenum Shape {\n  Circle(r)\n  Empty\n}\nx = 1\n\n"
+	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(uri, src),
+		msg("textDocument/documentSymbol", 2, map[string]any{"textDocument": map[string]any{"uri": uri}}),
+		at("textDocument/completion", uri, 3, 6, 0),
+		msg("exit", nil, nil),
+	)
+	var syms []documentSymbol
+	into(t, s.reply(2)["result"], &syms)
+	var got []string
+	for _, sym := range syms {
+		got = append(got, fmt.Sprintf("%s/%d/%s", sym.Name, sym.Kind, sym.Detail))
+	}
+	want := "Shape/10/enum Shape { Circle(r), Empty },Circle/22/Shape.Circle(r),Empty/22/Shape.Empty(),x/13/x"
+	if strings.Join(got, ",") != want {
+		t.Errorf("symbols = %v, want %s", got, want)
+	}
+	if len(syms) > 1 && syms[1].SelectionRange.Start != (position{Line: 2, Character: 2}) {
+		t.Errorf("Circle selects %+v, want its name at 2:2", syms[1].SelectionRange)
+	}
+	var items []completionItem
+	into(t, s.reply(3)["result"], &items)
+	kinds := map[string]int{}
+	for _, it := range items {
+		kinds[it.Label] = it.Kind
+	}
+	if kinds["Shape"] != kindEnum || kinds["Circle"] != kindEnumMember || kinds["Empty"] != kindEnumMember {
+		t.Errorf("completion kinds = Shape:%d Circle:%d Empty:%d, want %d, %d, %d",
+			kinds["Shape"], kinds["Circle"], kinds["Empty"], kindEnum, kindEnumMember, kindEnumMember)
+	}
+}
+
+// Completion after an included module's name offers its enum and variants under the
+// editor's enum kinds, as completion in the module's own file does (RFC 0005).
+func TestCompletionOfAnIncludedEnum(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "shapes.mzs"), []byte("export enum Shape { Circle(r), Empty }\nexport record Box(w)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mainURI := pathToURI(filepath.Join(dir, "main.mzs"))
+	src := "include shapes from \"./shapes.mzs\"\nx = shapes.\n"
+	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(mainURI, src),
+		at("textDocument/completion", mainURI, 2, 1, 11),
+		msg("exit", nil, nil),
+	)
+	var items []completionItem
+	into(t, s.reply(2)["result"], &items)
+	kinds := map[string]int{}
+	for _, it := range items {
+		kinds[it.Label] = it.Kind
+	}
+	if kinds["Shape"] != kindEnum || kinds["Circle"] != kindEnumMember || kinds["Empty"] != kindEnumMember || kinds["Box"] != kindStruct {
+		t.Errorf("completion kinds = Shape:%d Circle:%d Empty:%d Box:%d, want %d, %d, %d, %d",
+			kinds["Shape"], kinds["Circle"], kinds["Empty"], kinds["Box"], kindEnum, kindEnumMember, kindEnumMember, kindStruct)
+	}
+}

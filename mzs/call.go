@@ -170,6 +170,10 @@ func (e ev) invoke(fn Value, args []Value, named namedArgs, pos token.Pos) (Valu
 		}
 		defer func() { e.rs.file, e.rs.tree = prev, prevTree }()
 	}
+	if f.Enum != nil {
+		e.rs.file = prev
+		return Nil(), e.atCall(enumCallError(f.Enum), pos)
+	}
 	env, err := e.bindParams(f, args, named)
 	if err != nil {
 		// A default that failed is positioned already, in the callee's file. What is not
@@ -373,6 +377,20 @@ func fnName(f *Func) string {
 // Call expressions
 // ---------------------------------------------------------------------------
 
+// enumVariants is `Shape.variants`: a fresh array of the variant names each time, so no
+// program can change what the declaration says, held to MaxCollection like any other.
+func (e ev) enumVariants(et *EnumType) (Value, error) {
+	if err := e.rs.allocCollection(len(et.Variants), len(et.Variants)); err != nil {
+		return Nil(), err
+	}
+	names := et.names()
+	out := make([]Value, len(names))
+	for i, n := range names {
+		out[i] = Str(n)
+	}
+	return Array(out...), nil
+}
+
 func (e ev) evalCallExpr(n *ast.CallExpr) (Value, error) {
 	if id, ok := n.Fn.(*ast.Ident); ok {
 		if id.Name == definedName {
@@ -383,6 +401,21 @@ func (e ev) evalCallExpr(n *ast.CallExpr) (Value, error) {
 		args, named, err := e.evalArgs(n.Args, n.Named)
 		if err != nil {
 			return Nil(), err
+		}
+		if n.Variants && len(args) > 0 {
+			if et := args[0].enumOf(); et != nil {
+				if err := named.reject("variants"); err != nil {
+					return Nil(), e.at(err, n.Lparen)
+				}
+				if len(args) > 1 {
+					return Nil(), e.at(argErrorf("'variants' of %s takes no arguments, got %d", et.Name, len(args)-1), n.Lparen)
+				}
+				v, err := e.enumVariants(et)
+				if err != nil {
+					return Nil(), e.at(err, n.Lparen)
+				}
+				return v, nil
+			}
 		}
 		// RefFunc is the compile pass saying this name is the function rather than a
 		// binding of the same name — the UFCS rewrite of `x.f(y)` reaches here that way
@@ -768,6 +801,11 @@ func (e ev) shadowingFunc(n *ast.MethodCall, recv Value, args []Value, named nam
 	if rt := recv.recordType(); rt.Has(n.Name) {
 		return Nil(), false, nil
 	}
+	// An enum answers `.variants` itself, ahead of any function of that name, as a record
+	// answers its fields (RFC 0005).
+	if n.Name == "variants" && recv.enumOf() != nil {
+		return Nil(), false, nil
+	}
 	fv, ok := Nil(), false
 	if n.Local {
 		// A binding that does not hold a function is not a candidate: `count = 0` must
@@ -828,6 +866,17 @@ func (e ev) dispatch(recv Value, name string, args []Value, named namedArgs, pos
 				name, rt.Name, len(args))
 		}
 		return recv.Get(Str(name)), nil
+	}
+	// `Shape.variants` is the one question an enum answers by name (RFC 0005). A fresh
+	// array each time, so no program can change what the declaration says.
+	if et := recv.enumOf(); et != nil && name == "variants" {
+		if err := named.reject(name); err != nil {
+			return Nil(), err
+		}
+		if len(args) > 0 {
+			return Nil(), argErrorf("'variants' of %s takes no arguments, got %d", et.Name, len(args))
+		}
+		return e.enumVariants(et)
 	}
 	// Unregister narrows the surface a script can reach, and UFCS gives every row two
 	// spellings, so a removed name has to disappear from both of them.
@@ -897,6 +946,14 @@ func (e ev) moduleMember(mod Value, name string, args []Value, named namedArgs, 
 	member, ok := mod.odict().Get(Str(name))
 	if !ok {
 		return Nil(), false, nil
+	}
+	if member.enumOf() != nil && len(args) == 0 {
+		// An enum cannot be called (RFC 0005), so `shapes.Shape` can only mean the
+		// member itself: what `.variants` and a `match` arm read.
+		if err := named.reject(name); err != nil {
+			return Nil(), true, err
+		}
+		return member, true, nil
 	}
 	if member.Kind() == KFunc {
 		// A module's exported `fn` is an ordinary script function, so `m.f(c = 5)` binds

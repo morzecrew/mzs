@@ -107,6 +107,7 @@ top to bottom, the first hit wins, and the value of the `match` is the value of 
 | `[p, …]` | the subject is an array or range of that length; bare names bind |
 | `{k: p, …}` | the subject is a dict with those keys and each value fits; bare names bind ([dict patterns](./destructuring.md#dict-patterns)) |
 | `Money {k: p, …}` | the subject was built by that record and fits the dict pattern ([dict patterns](./destructuring.md#dict-patterns)) |
+| `Shape` (an enum's name) | the subject was built by any variant of that enum ([enums](./values.md#enums)) |
 | `else` | always; last arm only |
 
 ```
@@ -119,6 +120,12 @@ match "menu" { in "main menu here" -> "sub"; else -> "no" } # sub  substring
 v = 2; match 4 { v * 2 -> "double"; else -> "?" }         # double
 inspect(match 9 { 1 -> "one" })                           # nil    no arm, no else
 ```
+
+A `match` with a subject and no `else`, whose arms all name variants of one `enum` or the
+enum itself, is usually checked: the compiler wants every variant covered, and no arm firing
+raises instead of giving `nil`. Where a name could reach something else, such as a local
+that shadows a variant, the match stays an ordinary one ([enums](./values.md#enums) lists
+the cases).
 
 Commas mean "or", and every pattern in one arm must use the same form:
 

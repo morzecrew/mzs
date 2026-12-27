@@ -71,9 +71,10 @@ func init() {
 				// It answers by **name**, which is the same question `type` answers, so
 				// the two can never disagree. Identity is a question only `match` can
 				// ask, because only there is the constructor itself in hand (§5.3).
-				if c.rs.sh.records[name] {
+				if c.rs.sh.records[name] || c.rs.sh.enums[name] {
+					// An enum's name answers for every one of its variants (RFC 0005).
 					rt := args[0].recordType()
-					return Bool(rt != nil && rt.Name == name), nil
+					return Bool(rt != nil && (rt.Name == name || rt.Enum != nil && rt.Enum.Name == name)), nil
 				}
 				return Nil(), c.ArgErrorf("is: unknown type name %s", quoteString(name))
 			}

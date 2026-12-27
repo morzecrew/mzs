@@ -45,6 +45,8 @@ const (
 	Arm
 	// Rescue is the error a `try … (e) -> …` binds.
 	Rescue
+	// Enum is an `enum` declaration's name (RFC 0005).
+	Enum
 )
 
 // Scope is one scope of the compile pass: the file's, or one `{ … }` (D2, §8.2).
@@ -128,6 +130,14 @@ type Result struct {
 	// Errors is how many errors the compile reported; a tool may refuse to act on a
 	// file the compiler could not make sense of.
 	Errors int
+	// Checked says, for each `match` with a subject in the order the compile pass met
+	// them, whether it is checked over an enum (RFC 0005) — and over which: the enum's
+	// declaration site, or the zero Pos. A rename must leave every entry as it was.
+	Checked []token.Pos
+	// Variants lists, in the order the compile pass met them, the `.variants` calls an
+	// enum could answer ahead of a function (RFC 0005). The mark goes with the spelling,
+	// so a rename must leave the list as it was.
+	Variants []token.Pos
 }
 
 // Recorder collects a Result while the compile pass runs.

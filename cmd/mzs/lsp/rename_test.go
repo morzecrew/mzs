@@ -264,6 +264,18 @@ func TestReferencesOfAHoistedFnListACompoundTargetThatReadsIt(t *testing.T) {
 	}
 }
 
+func TestReferencesOfAHoistedEnumListACompoundTargetThatReadsIt(t *testing.T) {
+	// The file hoists the enum and its variants, so the target reads them.
+	text := "if true { E += (E := 1) }\nenum E { A }\nprint(\"ok\")\n"
+	if got, want := refsFor(t, text, "E", 2, true), []string{"0:10-11", "1:5-6"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the hoisted enum: %v, want %v", got, want)
+	}
+	text = "if true { A += (A := 1) }\nenum E { A }\nprint(\"ok\")\n"
+	if got, want := refsFor(t, text, "A", 2, true), []string{"0:10-11", "1:9-10"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the hoisted variant: %v, want %v", got, want)
+	}
+}
+
 func TestReferencesOfABuiltinAreNull(t *testing.T) {
 	line, char := spot(t, "print(len([1]))\n", "len", 0)
 	s := run(t, msg("initialize", 1, map[string]any{}), open(uri, "print(len([1]))\n"),
@@ -380,6 +392,12 @@ func TestRenameRewritesEveryOccurrence(t *testing.T) {
 		{"inside an interpolation",
 			"n = 1\nprint(\"${n} and ${n}\")\n", "n", 0, "count2",
 			"count2 = 1\nprint(\"${count2} and ${count2}\")\n"},
+		{"an enum, its variant and their arms",
+			"enum Shape { Circle(r), Empty }\nmatch Circle(1) { Circle -> print(Shape.variants); Empty -> 0 }\n", "Circle", 0, "Round",
+			"enum Shape { Round(r), Empty }\nmatch Round(1) { Round -> print(Shape.variants); Empty -> 0 }\n"},
+		{"an enum's name",
+			"enum Shape { Circle(r) }\nmatch Circle(1) { Shape -> print(Shape.variants) }\n", "Shape", 0, "Form",
+			"enum Form { Circle(r) }\nmatch Circle(1) { Form -> print(Form.variants) }\n"},
 		{"a record and its pattern",
 			"record Money(amount)\nmatch Money(1) { Money {amount} -> print(amount) }\n", "Money", 0, "Cash",
 			"record Cash(amount)\nmatch Cash(1) { Cash {amount} -> print(amount) }\n"},
@@ -442,6 +460,13 @@ func TestRenameRefusesWhatWouldChangeTheProgram(t *testing.T) {
 		{"a built-in module", "include json\nprint(json.encode(1))\n", "json", 0, "j", "built-in module"},
 		{"the implicit it", "print([1].map { it + 1 })\n", "it", 0, "x", "no parameter list"},
 		{"a record field", "record M(amount)\nprint(M(1).amount)\n", "amount", 0, "total", "record field"},
+		{"a name an enum answers", "fn names(x) { 1 }\nenum E { A }\nprint(E.names)\n", "names", 0, "variants", "an enum answers '.variants'"},
+		{"the name an included enum may answer", "include lib from \"lib.mzs\"\nfn variants(x) { 1 }\nprint(lib.E.variants)\n", "variants", 0, "names", "renaming 'variants' to 'names' would change what the '.variants' on line 3 does"},
+		{"a name an included enum would answer", "include lib from \"lib.mzs\"\nfn names(x) { 1 }\nprint(lib.E.names)\n", "names", 0, "variants", "renaming 'names' to 'variants' would change what the '.names' on line 3 does"},
+		{"the name an enum answers", "fn variants(x) { 1 }\nenum E { A }\nprint(E.variants)\n", "variants", 0, "names", "an enum answers"},
+		// The parameter would shadow the variant B, and the match would stop being checked.
+		{"a shadow that unchecks a match", "enum E { A, B }\nfn f(x) { match 0 { E -> x } }\nprint(f(2))\n", "x", 0, "B", "whether a match is checked"},
+		{"a shadow that unchecks a match by its variants", "enum E { A, B }\nfn f(x) { match x { A -> 1; B -> 2 } }\nfn g(y) { y }\nprint(f(A()), g(1))\n", "g", 0, "A", "whether a match is checked"},
 		{"a field read", "record M(amount)\nprint(M(1).amount)\n", "amount", 1, "total", "not a name this file binds"},
 		{"a file with errors", "x = 1\nprint(nope)\n", "x", 0, "y", "has errors"},
 		{"a method that may be the binding", "count = 0\nprint([1].count)\n", "count", 0, "n", "may call 'count'"},

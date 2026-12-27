@@ -163,7 +163,7 @@ func link(bs []*resolve.Binding, uses []resolve.Use) ([]*resolve.Binding, map[*r
 		case inScope(u.B.Scope, fn):
 			// An include in a function body writes a name the file binds by the time
 			// it runs, as `=` does (§12.8).
-			if k := u.B.Kind; k != resolve.Assigned && k != resolve.Include && k != resolve.Module && k != resolve.Fn && k != resolve.Record {
+			if k := u.B.Kind; k != resolve.Assigned && k != resolve.Include && k != resolve.Module && k != resolve.Fn && k != resolve.Record && k != resolve.Enum {
 				continue
 			}
 		default:
@@ -658,9 +658,10 @@ type earlyScope struct {
 }
 
 // existsAt reports whether binding k exists when code at run key at runs: it was
-// declared before, or it is a top-level `fn` or `record`, which the file hoists (§8.2).
+// declared before, or it is a top-level `fn`, `record`, `enum` or variant, which the
+// file hoists (§8.2, RFC 0005).
 func (n *names) existsAt(k *resolve.Binding, at runKey) bool {
-	if k.Scope.Parent == nil && (k.Kind == resolve.Fn || k.Kind == resolve.Record) {
+	if k.Scope.Parent == nil && (k.Kind == resolve.Fn || k.Kind == resolve.Record || k.Kind == resolve.Enum) {
 		for _, st := range n.tree.Stmts {
 			switch d := st.(type) {
 			case *ast.FnDecl:
@@ -670,6 +671,15 @@ func (n *names) existsAt(k *resolve.Binding, at runKey) bool {
 			case *ast.RecordDecl:
 				if d.NamePos == k.Pos {
 					return true
+				}
+			case *ast.EnumDecl:
+				if d.NamePos == k.Pos {
+					return true
+				}
+				for _, v := range d.Variants {
+					if v.NamePos == k.Pos {
+						return true
+					}
 				}
 			}
 		}
@@ -1119,10 +1129,26 @@ func (n *names) includesScript() bool {
 	return found
 }
 
+// declaresEnum reports whether the file declares an enum anywhere (RFC 0005).
+func (n *names) declaresEnum() bool {
+	found := false
+	ast.Walk(n.tree, func(x ast.Node) bool {
+		if _, ok := x.(*ast.EnumDecl); ok {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
 // fieldNamed reports whether a record the file declares has a field of this name, which a
 // `.name` reads in place of a function on that record's values (§4.3).
 func (n *names) fieldNamed(name string) bool {
 	found := false
+	// An enum answers `.variants` before any function of that name (RFC 0005).
+	if name == "variants" && n.declaresEnum() {
+		return true
+	}
 	ast.Walk(n.tree, func(x ast.Node) bool {
 		if r, ok := x.(*ast.RecordDecl); ok {
 			for _, f := range r.Fields {
@@ -1212,6 +1238,9 @@ func rename(d *document, p position, newName string) ([]textEdit, *renameError) 
 	if n.fieldNamed(newName) {
 		for i, u := range n.uses {
 			if (u.Kind == resolve.Method || u.Kind == resolve.MethodLocal) && n.inGroup(i, b) {
+				if newName == "variants" && n.declaresEnum() {
+					return nil, refuse("an enum answers '.variants': on an enum, '.variants' on line %d would list its variants instead of calling '%s'", u.Pos.Line, b.Name)
+				}
 				return nil, refuse("a record field is named '%s': on that record's values, '.%s' on line %d would read the field instead of calling '%s'", newName, newName, u.Pos.Line, b.Name)
 			}
 		}
@@ -1274,6 +1303,27 @@ func (n *names) check(b *resolve.Binding, newName string, edits []textEdit) *ren
 			return refuse("the '%s' on line %d may run before the binding exists, and the builtin '%s' would answer it until then", u.Name, u.Pos.Line, newName)
 		}
 	}
+	// A name can shadow a variant, or stop shadowing one, without changing what any name
+	// refers to; it still turns a checked match into an ordinary one or back (RFC 0005).
+	// Which enum is checked is compared by its place among the bindings.
+	if !sameChecked(n.res, res) {
+		return refuse("renaming '%s' to '%s' would change whether a match is checked over its enum", b.Name, newName)
+	}
+	// An enum answers `.variants` ahead of a function of that name, and the mark goes
+	// with the spelling: renaming the function to or from `variants` would move a call
+	// between the enum and the function (RFC 0005).
+	if len(n.res.Variants) != len(res.Variants) {
+		return refuse("renaming '%s' to '%s' would change whether an enum answers a '.variants' call", b.Name, newName)
+	}
+	// An included script may export an enum the server does not read, and on that enum
+	// `.variants` lists its variants whatever function is named so.
+	if (b.Name == "variants" || newName == "variants") && n.includesScript() {
+		for i, u := range n.uses {
+			if (u.Kind == resolve.Method || u.Kind == resolve.MethodLocal) && n.inGroup(i, b) {
+				return refuse("this file includes another script, which may export an enum: on it, '.variants' lists its variants, so renaming '%s' to '%s' would change what the '.%s' on line %d does", b.Name, newName, u.Name, u.Pos.Line)
+			}
+		}
+	}
 	m := &names{d: n.d, res: res, uses: after}
 	m.link()
 	bind, group := bijection{}, bijection{}
@@ -1294,6 +1344,46 @@ func (n *names) check(b *resolve.Binding, newName string, edits []textEdit) *ren
 		}
 	}
 	return nil
+}
+
+// sameChecked reports whether two compiles of one file, before and after a rename, check
+// the same matches over the same enums. The enum is told by its declaration's index
+// among the bindings, which a rename does not reorder, since its position moves.
+func sameChecked(before, after *resolve.Result) bool {
+	if len(before.Checked) != len(after.Checked) {
+		return false
+	}
+	if len(before.Checked) == 0 {
+		return true
+	}
+	// Each result's bindings are indexed by position once, the first binding at a
+	// position winning, so the comparison is linear in the file rather than in bindings
+	// times matches.
+	positions := func(r *resolve.Result) map[token.Pos]int {
+		m := make(map[token.Pos]int, len(r.Bindings))
+		for i, b := range r.Bindings {
+			if _, ok := m[b.Pos]; !ok {
+				m[b.Pos] = i
+			}
+		}
+		return m
+	}
+	index := func(m map[token.Pos]int, at token.Pos) int {
+		if !at.IsValid() {
+			return -1
+		}
+		if i, ok := m[at]; ok {
+			return i
+		}
+		return -2
+	}
+	bm, am := positions(before), positions(after)
+	for i := range before.Checked {
+		if index(bm, before.Checked[i]) != index(am, after.Checked[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // bijection pairs bindings of the text before a rename with bindings after it, and

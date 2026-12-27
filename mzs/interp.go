@@ -119,6 +119,7 @@ func (in *Interp) compileOnce(name, src string, file *ast.Program, rec *resolve.
 	case prev != nil:
 		c.armKinds = prev.redo
 		c.imports, c.importedFields, c.importFails, c.twice = prev.imports, prev.importedFields, prev.importFails, prev.twice
+		c.enums, c.importedEnums = c.enums || prev.enums, prev.importedEnums
 	case in.opts.CompileIncludes:
 		c.collectImports(file)
 	}
@@ -140,14 +141,27 @@ func (in *Interp) compileOnce(name, src string, file *ast.Program, rec *resolve.
 				}
 			}
 		case *ast.RecordDecl:
+			c.hoistRecord(d)
+		case *ast.EnumDecl:
+			// An enum hoists as its records do, and its own name with them (RFC 0005).
 			if d.Name != "" {
 				if !c.known(d.Name) {
 					c.declare(d.Name)
-					c.bindAt(d.Name, d.NamePos, resolve.Record, resolve.Name)
-					c.noteDecl(d.Name, d.NamePos, "record")
+					c.bindAt(d.Name, d.NamePos, resolve.Enum, resolve.Name)
+					c.noteDecl(d.Name, d.NamePos, "enum")
 				}
-				c.declareRecord(d)
+				c.declareEnum(d)
 			}
+			for _, v := range d.Variants {
+				c.hoistRecord(v)
+			}
+		}
+	}
+	// A top-level `fn` replaces a record or an enum of its name, in whichever order they
+	// stand: all three hoist.
+	for _, s := range file.Stmts {
+		if d, ok := s.(*ast.FnDecl); ok && d.Name != "" {
+			c.declaredAsFn(d.Name)
 		}
 	}
 	c.stmts(file.Stmts)
@@ -190,6 +204,12 @@ type cscope struct {
 	// lets `Money {amount} ->` be told from a call with a trailing closure (RFC 0002).
 	// A later binding of the same name in an inner scope shadows it, as for any name.
 	recs map[string]*ast.RecordDecl
+	// enums maps the names an `enum` declaration bound in this scope to it, which is
+	// what a checked `match` resolves its `Shape ->` arm against (RFC 0005).
+	enums map[string]*ast.EnumDecl
+	// fns marks the names a named `fn` binds in this scope. A record or an enum of such a
+	// name is replaced by whichever declaration runs last, so neither is pinned down.
+	fns map[string]bool
 	// vars are the locals an assignment created in this scope inside a function, with
 	// where each was first written: the candidates for `unused-variable` (RFC 0019).
 	vars map[string]token.Pos
@@ -322,7 +342,12 @@ type compiler struct {
 	// says which includes could not be read, so a `.field` nothing resolves can name why.
 	imports        map[string]map[string][]string
 	importedFields map[string]string
-	importFails    []string
+	// enums is set when the unit declares an enum or includes a module exporting one:
+	// then `.variants` may be an enum's own (enumMeta).
+	enums bool
+	// importedEnums is, per included module, the enums it exports.
+	importedEnums map[string]map[string]bool
+	importFails   []string
 	// twice names a module the file includes more than once at the top level. Which of
 	// the two a function body sees depends on when it runs, so neither one's records are
 	// the compile pass's to check a pattern against.
@@ -341,6 +366,9 @@ type compiler struct {
 	// loop or `try` variable. It is what lets a method call compiled before the binding
 	// still try it at run time (§8.7), the way a prefix call reaches it by name.
 	bound map[string]bool
+	// decls counts the `fn`, `record` and `enum` declarations of each name in the unit, at
+	// any depth: a checked match needs its enum and variants declared once (RFC 0005).
+	decls map[string]int
 
 	// rec, when set, is told which binding every name reaches (internal/resolve), for
 	// the language server's references and rename. A normal compile leaves it nil.
@@ -357,6 +385,14 @@ type compiler struct {
 // question methodAnyKind answers for the stdlib (§6.3 step 2).
 func (c *compiler) collectFields(file *ast.Program) {
 	ast.Walk(file, func(n ast.Node) bool {
+		if e, ok := n.(*ast.EnumDecl); ok {
+			// An enum answers `.variants` (RFC 0005), so the name is one some receiver
+			// in this unit can answer.
+			if e.Name != "" {
+				c.enums = true
+			}
+			return true
+		}
 		d, ok := n.(*ast.RecordDecl)
 		if !ok {
 			return true
@@ -379,8 +415,10 @@ func (c *compiler) collectFields(file *ast.Program) {
 // a method call needs answered: `fn g(x) { x.upper }; upper = { … }; g("a")` reaches the
 // closure as `upper(x)` would. The set over-approximates on purpose — a name bound
 // anywhere is looked up at run time, and only a value that is a function there wins.
+//
+// It also counts, in c.decls, the declarations of each name anywhere in the unit.
 func (c *compiler) collectBound(file *ast.Program) {
-	c.bound = map[string]bool{}
+	c.bound, c.decls = map[string]bool{}, map[string]int{}
 	params := func(ps []ast.Param) {
 		for _, p := range ps {
 			c.bound[p.Name] = true
@@ -392,7 +430,17 @@ func (c *compiler) collectBound(file *ast.Program) {
 			c.bound[d.Name] = true
 		case *ast.FnDecl:
 			c.bound[d.Name] = true
+			c.decls[d.Name]++
 			params(d.Params)
+		case *ast.RecordDecl:
+			// A record is a function value too, `export record` included, which does not
+			// hoist: `x.len` must reach `record len(n)` as `len(x)` does. An enum's
+			// variants are records, and the walk reaches them here.
+			c.bound[d.Name] = true
+			c.decls[d.Name]++
+		case *ast.EnumDecl:
+			c.bound[d.Name] = true
+			c.decls[d.Name]++
 		case *ast.FuncLit:
 			params(d.Params)
 		case *ast.ForExpr:
@@ -415,7 +463,10 @@ func (c *compiler) collectBound(file *ast.Program) {
 // which declares the name. A record field named await is not one either: it binds only
 // in the defaults after it, which collectRebinds treats apart (awaitSpans). With no
 // source to scan the answer is no.
-func (c *compiler) builtinAwait(fields map[int]bool) bool {
+//
+// variants is where an `enum` names a variant await (RFC 0005): the name binds the
+// variant's constructor, though no `record` stands in front of it.
+func (c *compiler) builtinAwait(fields, variants map[int]bool) bool {
 	if c.src == "" || c.hasFunc("await") {
 		return false
 	}
@@ -431,7 +482,7 @@ func (c *compiler) builtinAwait(fields map[int]bool) bool {
 		if prev.Kind == token.DOT || prev.Kind == token.SAFEDOT {
 			continue
 		}
-		declares := prev.Kind == token.KW_FN || (prev.Kind == token.IDENT && prev.Value == "record")
+		declares := prev.Kind == token.KW_FN || (prev.Kind == token.IDENT && prev.Value == "record") || variants[t.Pos.Offset]
 		if i+1 < len(toks) && toks[i+1].Kind == token.LPAREN && !declares {
 			continue
 		}
@@ -453,7 +504,7 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 	// their extents, where `.await` may reach the field instead of the task method.
 	// awaitEarly holds the defaults up to and including the first such field's own:
 	// what they build to run later runs once the field is bound, so it joins too.
-	awaitFields := map[int]bool{}
+	awaitFields, awaitVariants := map[int]bool{}, map[int]bool{}
 	var awaitSpans []span
 	var awaitEarly []ast.Expr
 	var read func(ast.Node) bool
@@ -511,6 +562,9 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 			ast.Walk(t.Value, read)
 			return false
 		case *ast.RecordDecl:
+			if t.Enum != nil && t.Name == "await" {
+				awaitVariants[t.NamePos.Offset] = true
+			}
 			bound := false
 			for i, f := range t.Fields {
 				if bound && f.Default != nil {
@@ -583,7 +637,7 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 	//
 	// An async one's body runs later, as a task, unless the call is awaited on the spot:
 	// the task method `.await` waits for it before the next default binds.
-	awaitedAnywhere := c.builtinAwait(awaitFields)
+	awaitedAnywhere := c.builtinAwait(awaitFields, awaitVariants)
 	awaitSpans = mergeSpans(awaitSpans)
 	// awaited reports whether `.await` at off is the task method: no field named await
 	// is in scope there. It is asked at each awaited call, since a record built on the
@@ -980,6 +1034,25 @@ func (c *compiler) localCandidate(name string) bool {
 // recordField reports whether name is a field of some record declared in this unit.
 func (c *compiler) recordField(name string) bool { return c.fields[name] }
 
+// enumMeta reports whether `.name` may be an enum's own `.variants` (RFC 0005): the unit
+// declares an enum, or includes a module that exports one. Only the receiver's value
+// can say whether it is one, so such a call is dispatched at run time.
+func (c *compiler) enumMeta(name string) bool { return name == "variants" && c.enums }
+
+// namesEnum reports whether x is surely an enum: the name of one declared here, or
+// `m.E` for an enum an included module exports. Such a receiver answers `.variants`
+// itself, so no warning about the function applies to it.
+func (c *compiler) namesEnum(x ast.Expr) bool {
+	switch t := x.(type) {
+	case *ast.Ident:
+		return c.enumDecl(t.Name) != nil
+	case *ast.MethodCall:
+		m, ok := t.Recv.(*ast.Ident)
+		return ok && len(t.Args) == 0 && c.knownModule(m.Name) && c.importedEnums[m.Name][t.Name]
+	}
+	return false
+}
+
 // importedField reports whether name is a field of a record a module this unit includes
 // at the top level exports, as CompileIncludes read it (RFC 0003).
 func (c *compiler) importedField(name string) bool { return c.importedFields[name] != "" }
@@ -1011,7 +1084,7 @@ func (c *compiler) collectImports(file *ast.Program) {
 		if !ok || !n.HasPath || n.Name == "" || c.twice[n.Name] {
 			continue
 		}
-		recs, err := readExports(load, c.file, n.Path)
+		recs, enums, err := readExports(load, c.file, n.Path)
 		if err != nil {
 			c.importFails = append(c.importFails, fmt.Sprintf("module '%s' could not be read at compile time: %v", n.Name, err))
 			continue
@@ -1032,42 +1105,85 @@ func (c *compiler) collectImports(file *ast.Program) {
 				}
 			}
 		}
+		// An exported enum answers `.variants` (RFC 0005), as one declared here does.
+		if len(enums) > 0 {
+			c.enums = true
+			if c.importedEnums == nil {
+				c.importedEnums = map[string]map[string]bool{}
+			}
+			c.importedEnums[n.Name] = map[string]bool{}
+			for _, e := range enums {
+				c.importedEnums[n.Name][e] = true
+			}
+		}
 	}
 }
 
 // readExports parses a module's source and lists the records it exports with their
 // fields: `export record Name(…)`, and a bare `export Name` that names a top-level record.
-// Nothing is compiled or run, and nothing is kept but names.
-func readExports(load ModuleLoader, from, path string) (map[string][]string, error) {
+// The variants of an `enum` are records like any other, and the enums exported by name
+// are listed too, sorted (RFC 0005). Nothing is compiled or run, and nothing is kept but
+// names.
+func readExports(load ModuleLoader, from, path string) (map[string][]string, []string, error) {
 	resolved, src, err := load(from, path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if resolved == "" {
 		resolved = path
 	}
 	file, err := parser.Parse(resolved, src)
 	if err != nil {
-		return nil, fmt.Errorf("it does not parse")
+		return nil, nil, fmt.Errorf("it does not parse")
 	}
 	decls := map[string]*ast.RecordDecl{}
+	enumDecls := map[string]bool{}
+	// The last declaration of a name is what the module binds it to, so a record or a fn
+	// that replaces an enum takes the enum mark away, and an enum or a fn that replaces a
+	// record or a variant takes its fields.
+	enum := func(d *ast.EnumDecl) {
+		enumDecls[d.Name] = true
+		delete(decls, d.Name)
+		for _, v := range d.Variants {
+			decls[v.Name] = v
+		}
+	}
+	record := func(d *ast.RecordDecl) {
+		decls[d.Name] = d
+		delete(enumDecls, d.Name)
+	}
 	for _, s := range file.Stmts {
 		switch d := s.(type) {
 		case *ast.RecordDecl:
-			decls[d.Name] = d
+			record(d)
+		case *ast.EnumDecl:
+			enum(d)
+		case *ast.FnDecl:
+			delete(enumDecls, d.Name)
+			delete(decls, d.Name)
 		case *ast.ExportDecl:
-			if r, ok := d.Decl.(*ast.RecordDecl); ok {
-				decls[r.Name] = r
+			switch r := d.Decl.(type) {
+			case *ast.RecordDecl:
+				record(r)
+			case *ast.EnumDecl:
+				enum(r)
+			case *ast.FnDecl:
+				delete(enumDecls, r.Name)
+				delete(decls, r.Name)
 			}
 		}
 	}
 	recs := map[string][]string{}
+	var enums []string
 	for _, s := range file.Stmts {
 		d, ok := s.(*ast.ExportDecl)
 		if !ok {
 			continue
 		}
 		for _, name := range d.Names {
+			if enumDecls[name] {
+				enums = append(enums, name)
+			}
 			if r := decls[name]; r != nil {
 				fields := make([]string, len(r.Fields))
 				for i, f := range r.Fields {
@@ -1077,7 +1193,8 @@ func readExports(load ModuleLoader, from, path string) (map[string][]string, err
 			}
 		}
 	}
-	return recs, nil
+	sort.Strings(enums)
+	return recs, enums, nil
 }
 
 func (c *compiler) push() {
@@ -1239,7 +1356,11 @@ func (c *compiler) declWarn(name string, pos token.Pos, d declSite) {
 		return
 	}
 	if kind, ok := c.declAt[pos]; ok {
-		c.warnAt(pos, "assign-to-declaration", "'%s' is a %s declared at %d:%d; this %s replaces it", name, d.kind, d.pos.Line, d.pos.Col, kind)
+		article := "a"
+		if d.kind == "enum" {
+			article = "an"
+		}
+		c.warnAt(pos, "assign-to-declaration", "'%s' is %s %s declared at %d:%d; this %s replaces it", name, article, d.kind, d.pos.Line, d.pos.Col, kind)
 		return
 	}
 	c.syntaxErrorf(pos, "cannot assign to %s '%s' (declared at %d:%d); a declared name is constant, so use ':=' in an inner scope or another name", d.kind, name, d.pos.Line, d.pos.Col)
@@ -1506,6 +1627,7 @@ func (c *compiler) declare(name string) {
 	// A new binding of the name is not the record any more, even in the record's own
 	// scope: `M := …` after `record M(…)` makes `M {…}` the call it reads as (RFC 0002).
 	delete(c.scope.recs, name)
+	delete(c.scope.enums, name)
 }
 
 // countBinding tells the const watches of this scope that name was bound here once more.
@@ -1549,6 +1671,209 @@ func (c *compiler) missingInclude(name string) bool {
 	return ok
 }
 
+// hoistRecord declares a top-level record ahead of the statements, so a call above the
+// declaration reaches it (§8.2, §7.8).
+func (c *compiler) hoistRecord(d *ast.RecordDecl) {
+	if d.Name == "" {
+		return
+	}
+	if !c.known(d.Name) {
+		c.declare(d.Name)
+		c.bindAt(d.Name, d.NamePos, resolve.Record, resolve.Name)
+		c.noteDecl(d.Name, d.NamePos, "record")
+	}
+	c.declareRecord(d)
+}
+
+// someEnum stands for "an enum, but which one depends on the path taken", as someRecord
+// does for records: a match naming it is not checked (RFC 0005).
+var someEnum = &ast.EnumDecl{}
+
+// declareEnum marks the binding an `enum` writes as that declaration, by the rule
+// declareRecord follows.
+func (c *compiler) declareEnum(d *ast.EnumDecl) {
+	name := d.Name
+	s := c.scope
+	for ; s != nil && !s.names[name]; s = s.parent {
+	}
+	if s == nil {
+		c.declare(name)
+		s = c.scope
+	}
+	if s.enums == nil {
+		s.enums = map[string]*ast.EnumDecl{}
+	}
+	if prev := s.enums[name]; (prev != nil && prev != d) || (s != c.scope && prev != d) {
+		d = someEnum
+	}
+	if s.recs[name] != nil {
+		s.recs[name], d = someRecord, someEnum
+	}
+	if s.fns[name] {
+		d = someEnum
+	}
+	s.enums[name] = d
+}
+
+// enumDecl is the `enum` name resolves to, or nil when the nearest binding of the name
+// is anything else.
+func (c *compiler) enumDecl(name string) *ast.EnumDecl {
+	for s := c.scope; s != nil; s = s.parent {
+		if s.names[name] {
+			if d := s.enums[name]; d != someEnum {
+				return d
+			}
+			return nil
+		}
+	}
+	return nil
+}
+
+// variantOf is the enum a match pattern names a variant of — `Circle` or `Circle {r}`
+// resolving to a variant's declaration — or nil for any other pattern.
+func (c *compiler) variantOf(pat ast.Expr) (*ast.EnumDecl, *ast.RecordDecl) {
+	var name string
+	switch t := pat.(type) {
+	case *ast.Ident:
+		name = t.Name
+	case *ast.DictPattern:
+		if t.Record == nil || t.Module != nil {
+			return nil, nil
+		}
+		name = t.Record.Name
+	default:
+		return nil, nil
+	}
+	d := c.recordDecl(name)
+	if d == nil || d == someRecord || d.Enum == nil {
+		return nil, nil
+	}
+	return d.Enum, d
+}
+
+// checkCoverage is the checked match of RFC 0005. A match with a subject and no `else`
+// whose every arm pattern names a variant of one enum — bare, as a record pattern, with or
+// without a guard — or the enum itself, must cover every variant with an arm that matches
+// all of its values: a bare variant with no guard, or the enum's own name. A record
+// pattern can fall through on a value missing a key, and a guard on any arm can be false,
+// so neither counts. It runs before the arms compile, on the patterns as written.
+//
+// The rule reads the arms alone; it never needs the subject's type. A match it does not
+// apply to is the ordinary match of §5.2, which yields nil when no arm fires — and so is
+// one where a variant's name does not reach that variant, since no arm could name it.
+func (c *compiler) checkCoverage(n *ast.MatchExpr) {
+	if n.Subject == nil || len(n.Arms) == 0 {
+		return
+	}
+	var enum *ast.EnumDecl
+	covered := map[*ast.RecordDecl]bool{}
+	all := false
+	for i := range n.Arms {
+		arm := &n.Arms[i]
+		if arm.Kind != ast.ArmValue || len(arm.Pats) == 0 {
+			return
+		}
+		for _, pat := range arm.Pats {
+			e, v := c.variantOf(pat)
+			if e == nil {
+				id, ok := pat.(*ast.Ident)
+				if !ok {
+					return
+				}
+				if e = c.enumDecl(id.Name); e == nil {
+					return
+				}
+			}
+			if enum != nil && e != enum {
+				return
+			}
+			enum = e
+			if arm.Guard != nil {
+				continue
+			}
+			switch {
+			case v == nil:
+				all = true
+			case !isDictPattern(pat):
+				covered[v] = true
+			}
+		}
+	}
+	// A variant whose name here reaches something else — a local, or a declaration that
+	// replaced it — cannot be named in an arm, so the match cannot be held to it. Nor can
+	// one that any other declaration in the unit shares a name with: a body that runs
+	// before the match may replace it, and which bodies run first is not the compile
+	// pass's to know. The enum's own name is held to the same rule.
+	if c.decls[enum.Name] > 1 {
+		return
+	}
+	for _, v := range enum.Variants {
+		if c.recordDecl(v.Name) != v || c.decls[v.Name] > 1 {
+			return
+		}
+	}
+	// A guard runs before the arms after it are tried, and what it binds is still bound
+	// when they are: `A if (A := false) -> …` leaves a later `A` naming that local. So a
+	// guard that writes the enum's name or a variant's leaves the match unchecked.
+	names := map[string]bool{enum.Name: true}
+	for _, v := range enum.Variants {
+		names[v.Name] = true
+	}
+	for i := range n.Arms {
+		if g := n.Arms[i].Guard; g != nil && writesAny(g, names) {
+			return
+		}
+	}
+	n.Enum = enum
+	if all {
+		return
+	}
+	var missing []string
+	for _, v := range enum.Variants {
+		if !covered[v] {
+			missing = append(missing, v.Name)
+		}
+	}
+	if len(missing) > 0 {
+		c.syntaxErrorf(n.Kw, "match over %s does not cover %s: add an arm, or 'else ->' to say the rest is deliberate",
+			enum.Name, strings.Join(missing, ", "))
+	}
+}
+
+// writesAny reports whether an assignment anywhere in x, a destructuring one included,
+// has one of names among its targets. Every identifier in a target counts, an index or a field's receiver included:
+// the answer may only err towards "yes".
+func writesAny(x ast.Node, names map[string]bool) bool {
+	found := false
+	ast.Walk(x, func(m ast.Node) bool {
+		if found {
+			return false
+		}
+		var target ast.Node
+		switch a := m.(type) {
+		case *ast.AssignExpr:
+			target = a.Target
+		case *ast.DestructureAssign:
+			target = a.Pattern
+		}
+		if target != nil {
+			ast.Walk(target, func(t ast.Node) bool {
+				if id, ok := t.(*ast.Ident); ok && names[id.Name] {
+					found = true
+				}
+				return !found
+			})
+		}
+		return !found
+	})
+	return found
+}
+
+func isDictPattern(x ast.Expr) bool {
+	_, ok := x.(*ast.DictPattern)
+	return ok
+}
+
 // someRecord stands for "a record, but which one depends on the path taken": the name
 // holds a record constructor, so `Name {…}` is a record pattern, but the fields are not
 // known statically and the shape test at run time is the whole answer.
@@ -1577,7 +1902,38 @@ func (c *compiler) declareRecord(d *ast.RecordDecl) {
 	if prev := s.recs[name]; (prev != nil && prev != d) || (s != c.scope && prev != d) {
 		d = someRecord
 	}
+	// An enum or a `fn` of this name in the scope is replaced by one declaration or the
+	// other, depending on which ran last: neither is the compile pass's to pin down
+	// (RFC 0005).
+	if s.enums[name] != nil {
+		s.enums[name], d = someEnum, someRecord
+	}
+	if s.fns[name] {
+		d = someRecord
+	}
 	s.recs[name] = d
+}
+
+// declaredAsFn marks a name a named `fn` binds: a record or an enum the same scope
+// declares under that name is replaced by whichever runs last, so neither is pinned
+// down any more (RFC 0005).
+func (c *compiler) declaredAsFn(name string) {
+	for s := c.scope; s != nil; s = s.parent {
+		if !s.names[name] {
+			continue
+		}
+		if s.fns == nil {
+			s.fns = map[string]bool{}
+		}
+		s.fns[name] = true
+		if s.recs[name] != nil {
+			s.recs[name] = someRecord
+		}
+		if s.enums[name] != nil {
+			s.enums[name] = someEnum
+		}
+		return
+	}
 }
 
 // patternRecord is the declaration a record shape names, or nil when it names none:
@@ -1810,6 +2166,9 @@ func (c *compiler) stmt(s ast.Stmt) ast.Stmt {
 	case *ast.RecordDecl:
 		c.record(n)
 		return n
+	case *ast.EnumDecl:
+		c.enum(n)
+		return n
 	case *ast.BlockStmt:
 		c.blockValued(n, !c.takeDiscarded())
 		return n
@@ -1834,12 +2193,14 @@ func (c *compiler) fnName(n *ast.FnDecl) {
 		c.notePending(n.Name, n.NamePos, true)
 		c.noteDecl(n.Name, n.NamePos, "function")
 		c.declWrite(n.Name, n.NamePos, "function")
+		c.declaredAsFn(n.Name)
 		return
 	}
 	c.writeKnown(n.Name, n.NamePos)
 	c.useAt(n.Name, n.NamePos, resolve.Name, true)
 	c.noteDeclAt(n.Name, n.NamePos, "function")
 	c.declWrite(n.Name, n.NamePos, "function")
+	c.declaredAsFn(n.Name)
 }
 
 // noteDeclAt records a named `fn` or a `record` that writes a binding already there,
@@ -1977,6 +2338,32 @@ func (c *compiler) record(n *ast.RecordDecl) {
 				f.Name, n.Name, f.Name, f.Name)
 		}
 	}
+}
+
+// enum compiles an `enum` declaration (RFC 0005): its name binds as a record's does, and
+// each variant is compiled as the record it is. The *EnumType is built here, for the reason
+// a record's type is: identity belongs to the declaration.
+func (c *compiler) enum(n *ast.EnumDecl) {
+	if n.Name != "" {
+		c.noteDeclName(n.NamePos, "enum")
+		if !c.known(n.Name) {
+			c.declare(n.Name)
+			c.bindAt(n.Name, n.NamePos, resolve.Enum, resolve.Name)
+			c.notePending(n.Name, n.NamePos, true)
+			c.noteDecl(n.Name, n.NamePos, "enum")
+			c.declWrite(n.Name, n.NamePos, "enum")
+		} else {
+			c.writeKnown(n.Name, n.NamePos)
+			c.useAt(n.Name, n.NamePos, resolve.Name, true)
+			c.noteDeclAt(n.Name, n.NamePos, "enum")
+			c.declWrite(n.Name, n.NamePos, "enum")
+		}
+		c.declareEnum(n)
+	}
+	for _, v := range n.Variants {
+		c.record(v)
+	}
+	n.Type = newEnumType(n)
 }
 
 // itName is the parameter a bare `{ … }` gets (§8.9). It is synthesised rather than
@@ -2155,6 +2542,14 @@ func (c *compiler) expr(x ast.Expr) ast.Expr {
 		return n
 	case *ast.MatchExpr:
 		n.Subject = c.expr(n.Subject)
+		c.checkCoverage(n)
+		if c.rec != nil && n.Subject != nil {
+			var at token.Pos
+			if n.Enum != nil {
+				at = n.Enum.NamePos
+			}
+			c.rec.Checked = append(c.rec.Checked, at)
+		}
 		for i := range n.Arms {
 			arm := &n.Arms[i]
 			c.recordArm(arm, n.Subject != nil)
@@ -3002,7 +3397,11 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 	if n.Safe {
 		c.maybe--
 	}
-	if module || c.hasMethod(n.Name) || c.recordField(n.Name) {
+	funcClaims := (c.known(n.Name) && !c.knownModule(n.Name)) || c.hasFunc(n.Name)
+	if c.rec != nil && !module && c.enumMeta(n.Name) {
+		c.rec.Variants = append(c.rec.Variants, n.NamePos)
+	}
+	if module || c.hasMethod(n.Name) || c.recordField(n.Name) || c.enumMeta(n.Name) && !funcClaims {
 		// A module member, a real method and a record's field are all resolved by the
 		// receiver's value, so the dispatch stays where it belongs, at run time. The
 		// field is tested before the UFCS rewrite below on purpose: where a record's
@@ -3022,7 +3421,7 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 		}
 		return n
 	}
-	if (c.known(n.Name) && !c.knownModule(n.Name)) || c.hasFunc(n.Name) {
+	if funcClaims {
 		kind := resolve.Method
 		if n.Safe && !module && c.localCandidate(n.Name) {
 			// `?.` keeps the dispatch for run time (below), where the receiver's own
@@ -3034,7 +3433,7 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 		} else if c.rec != nil {
 			c.rec.Use(resolve.Use{Pos: n.NamePos, Name: n.Name, Kind: kind, Scope: c.scope.rs, Builtin: c.hasFunc(n.Name)})
 		}
-		if r := c.importedFields[n.Name]; r != "" {
+		if r := c.importedFields[n.Name]; r != "" && !(c.enumMeta(n.Name) && c.namesEnum(n.Recv)) {
 			// A field another module's record declares never takes a call away from a
 			// function this unit can see (RFC 0003): the call stays what it compiled to
 			// before CompileIncludes, and the overlap is said once, here.
@@ -3060,7 +3459,9 @@ func (c *compiler) methodCall(n *ast.MethodCall) ast.Expr {
 		}
 		args := make([]ast.Expr, 0, len(n.Args)+1)
 		args = append(append(args, n.Recv), n.Args...)
-		return &ast.CallExpr{Fn: fn, Args: args, Named: n.Named, Lparen: n.NamePos, Stop: n.Stop}
+		// Where an enum is in sight, an enum receiver still answers `.variants` itself;
+		// anything else gets this call exactly as it is without one (RFC 0005).
+		return &ast.CallExpr{Fn: fn, Args: args, Named: n.Named, Lparen: n.NamePos, Stop: n.Stop, Variants: c.enumMeta(n.Name)}
 	}
 	if c.importedField(n.Name) {
 		// A field of a record an included module exports (RFC 0003). Only where nothing
@@ -3101,6 +3502,9 @@ func (c *compiler) undefinedMethod(name string, pos token.Pos) {
 		}
 		for f := range c.importedFields {
 			c.pool = append(c.pool, f)
+		}
+		if c.enums {
+			c.pool = append(c.pool, "variants")
 		}
 	}
 	why := ""
