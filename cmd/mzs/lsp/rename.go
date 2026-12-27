@@ -163,7 +163,7 @@ func link(bs []*resolve.Binding, uses []resolve.Use) ([]*resolve.Binding, map[*r
 		case inScope(u.B.Scope, fn):
 			// An include in a function body writes a name the file binds by the time
 			// it runs, as `=` does (§12.8).
-			if k := u.B.Kind; k != resolve.Assigned && k != resolve.Include && k != resolve.Module && k != resolve.Fn && k != resolve.Record {
+			if k := u.B.Kind; k != resolve.Assigned && k != resolve.Include && k != resolve.Module && k != resolve.Fn && k != resolve.Record && k != resolve.Enum {
 				continue
 			}
 		default:
@@ -658,9 +658,10 @@ type earlyScope struct {
 }
 
 // existsAt reports whether binding k exists when code at run key at runs: it was
-// declared before, or it is a top-level `fn` or `record`, which the file hoists (§8.2).
+// declared before, or it is a top-level `fn`, `record` or `enum` (with its variants),
+// which the file hoists (§8.2, RFC 0005).
 func (n *names) existsAt(k *resolve.Binding, at runKey) bool {
-	if k.Scope.Parent == nil && (k.Kind == resolve.Fn || k.Kind == resolve.Record) {
+	if k.Scope.Parent == nil && (k.Kind == resolve.Fn || k.Kind == resolve.Record || k.Kind == resolve.Enum) {
 		for _, st := range n.tree.Stmts {
 			switch d := st.(type) {
 			case *ast.FnDecl:
@@ -670,6 +671,15 @@ func (n *names) existsAt(k *resolve.Binding, at runKey) bool {
 			case *ast.RecordDecl:
 				if d.NamePos == k.Pos {
 					return true
+				}
+			case *ast.EnumDecl:
+				if d.NamePos == k.Pos {
+					return true
+				}
+				for _, v := range d.Variants {
+					if v.NamePos == k.Pos {
+						return true
+					}
 				}
 			}
 		}
@@ -1124,6 +1134,10 @@ func (n *names) includesScript() bool {
 func (n *names) fieldNamed(name string) bool {
 	found := false
 	ast.Walk(n.tree, func(x ast.Node) bool {
+		// An enum answers `.variants` before any function of that name (RFC 0005).
+		if e, ok := x.(*ast.EnumDecl); ok && name == "variants" && e.Name != "" {
+			found = true
+		}
 		if r, ok := x.(*ast.RecordDecl); ok {
 			for _, f := range r.Fields {
 				if f.Name == name {

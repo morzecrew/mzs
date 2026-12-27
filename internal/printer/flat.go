@@ -321,6 +321,9 @@ func (p *printer) flatStmt(s ast.Stmt) (string, bool) {
 		return p.flatKeyword("next", x.X)
 	case *ast.RecordDecl:
 		return "record " + x.Name + "(" + p.params(x.Fields) + ")", true
+	case *ast.EnumDecl:
+		// An enum is written one variant to a line, never flat.
+		return "", false
 	case *ast.IncludeDecl:
 		out := "include " + x.Name
 		if x.HasPath {

@@ -103,6 +103,9 @@ const (
 	kindKeyword  = 14
 	kindVariable = 6
 	kindStruct   = 22
+	// An enum and its variants (RFC 0005).
+	kindEnum       = 13
+	kindEnumMember = 20
 )
 
 type completionItem struct {
@@ -292,4 +295,7 @@ const (
 	symbolModule   = 2
 	symbolVariable = 13
 	symbolConstant = 14
+	// An enum and its variants (RFC 0005).
+	symbolEnum       = 10
+	symbolEnumMember = 22
 )

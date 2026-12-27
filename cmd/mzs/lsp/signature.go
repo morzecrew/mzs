@@ -167,7 +167,7 @@ func signatureFor(d *document, c call, at int) (signature, bool) {
 	for _, it := range fileSignatures(d) {
 		// A documented value (`replace = 1`) is no candidate: it has no parameters to show,
 		// and a method call ignores a binding that is not a function.
-		if it.Name == c.name && it.Kind != doccomment.KindValue {
+		if it.Name == c.name && it.Kind != doccomment.KindValue && it.Kind != doccomment.KindEnum {
 			script = &it
 			break
 		}

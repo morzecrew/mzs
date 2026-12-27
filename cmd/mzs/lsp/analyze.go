@@ -316,6 +316,26 @@ func (d *document) declare(stmt ast.Stmt, add func(decl)) {
 			full:      d.nodeRange(x),
 			nameRange: d.spanAt(x.NamePos.Line, x.NamePos.Col),
 		})
+	case *ast.EnumDecl:
+		// The enum, then each variant: a variant binds its constructor in this scope as
+		// a `record` does, so it is declared here as much as the enum's name is.
+		rs := []rune(d.text)
+		add(decl{
+			name:      x.Name,
+			detail:    doccomment.EnumSig(x, rs),
+			kind:      symbolEnum,
+			full:      d.nodeRange(x),
+			nameRange: d.spanAt(x.NamePos.Line, x.NamePos.Col),
+		})
+		for _, v := range x.Variants {
+			add(decl{
+				name:      v.Name,
+				detail:    x.Name + "." + doccomment.VariantSig(v, rs),
+				kind:      symbolEnumMember,
+				full:      d.nodeRange(v),
+				nameRange: d.spanAt(v.NamePos.Line, v.NamePos.Col),
+			})
+		}
 	case *ast.IncludeDecl:
 		detail := "include " + x.Name
 		if x.HasPath {
@@ -626,6 +646,10 @@ func declKind(symbol int) int {
 		// A record is its constructor and its shape at once; the editor's struct icon
 		// says the second, which is what the name is for.
 		return kindStruct
+	case symbolEnum:
+		return kindEnum
+	case symbolEnumMember:
+		return kindEnumMember
 	}
 	return kindVariable
 }
@@ -637,6 +661,8 @@ func itemKind(kind string) int {
 		return kindVariable
 	case doccomment.KindRecord:
 		return kindStruct
+	case doccomment.KindEnum:
+		return kindEnum
 	}
 	return kindFunction
 }

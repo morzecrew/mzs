@@ -87,6 +87,8 @@ func (p *printer) stmt(s ast.Stmt, ind int) {
 		p.constDecl(x, ind)
 	case *ast.RecordDecl:
 		p.w("record " + x.Name + "(" + p.params(x.Fields) + ")")
+	case *ast.EnumDecl:
+		p.enumDecl(x, ind)
 	case ast.Expr:
 		// An `fn` declaration and a bare block are expressions too (§6.1), so both reach
 		// writeExpr and both may stay on the line they were written on.
@@ -94,6 +96,32 @@ func (p *printer) stmt(s ast.Stmt, ind int) {
 	default:
 		p.w(p.text(s))
 	}
+}
+
+// enumDecl writes `enum Name { … }` with one variant to a line (RFC 0005), the way a
+// match writes one arm to a line, and the comments between them where they stood.
+func (p *printer) enumDecl(x *ast.EnumDecl, ind int) {
+	p.w("enum " + x.Name + " {")
+	p.nl()
+	p.opened(x.NamePos.Line)
+	for _, v := range x.Variants {
+		p.leading(v.Pos().Offset, ind+1)
+		p.blank(v.Pos().Line)
+		p.tab(ind + 1)
+		p.w(v.Name)
+		if len(v.Fields) > 0 {
+			p.w("(" + p.params(v.Fields) + ")")
+		}
+		line := v.End().Line
+		p.trailing(line)
+		p.nl()
+		if p.last < line {
+			p.last = line
+		}
+	}
+	p.leading(x.Stop.Offset, ind+1)
+	p.tab(ind)
+	p.w("}")
 }
 
 func (p *printer) keywordValue(kw string, x ast.Expr, ind int) {

@@ -25,12 +25,15 @@ const (
 	KindFn     = "fn"
 	KindRecord = "record"
 	KindValue  = "value"
+	// KindEnum is an `enum` (RFC 0005). Its variants are listed after it as KindRecord
+	// items, each documented by the comment above its own line.
+	KindEnum = "enum"
 )
 
 // Item is one documented name at the top level of a file.
 type Item struct {
 	Name string
-	// Kind is KindFn, KindRecord or KindValue: a binding an assignment creates.
+	// Kind is KindFn, KindRecord, KindEnum or KindValue: a binding an assignment creates.
 	Kind string
 	// Sig is the declaration as a reader would write it to call it — `fn total(items,
 	// cur = "USD")`, `record Money(amount, cur)` — with each default as it was written.
@@ -193,6 +196,17 @@ func Extract(prog *ast.Program, src string, comments []lexer.Comment) []Item {
 			add(Item{Name: x.Name, Kind: KindFn, Sig: head + x.Name + "(" + params(x.Params, runes) + ")", Doc: doc, Line: line})
 		case *ast.RecordDecl:
 			add(Item{Name: x.Name, Kind: KindRecord, Sig: "record " + x.Name + "(" + params(x.Fields, runes) + ")", Doc: doc, Line: line})
+		case *ast.EnumDecl:
+			add(Item{Name: x.Name, Kind: KindEnum, Sig: EnumSig(x, runes), Doc: doc, Line: line})
+			for _, v := range x.Variants {
+				// A variant on the enum's own line has no line above it of its own:
+				// the comment there documents the enum.
+				vl, vdoc := v.Pos().Line, ""
+				if vl != line {
+					vdoc = docs.Above(vl)
+				}
+				add(Item{Name: v.Name, Kind: KindRecord, Sig: VariantSig(v, runes), Doc: vdoc, Line: vl})
+			}
 		case *ast.ConstDecl:
 			// Every name a const binds is declared here, documented by the comment
 			// above the statement (RFC 0004).
@@ -234,6 +248,21 @@ func Extract(prog *ast.Program, src string, comments []lexer.Comment) []Item {
 		}
 	}
 	return out
+}
+
+// EnumSig is how an `enum` reads on one line: `enum Shape { Circle(r), Empty }`.
+func EnumSig(x *ast.EnumDecl, runes []rune) string {
+	parts := make([]string, len(x.Variants))
+	for i, v := range x.Variants {
+		parts[i] = VariantSig(v, runes)
+	}
+	return "enum " + x.Name + " { " + strings.Join(parts, ", ") + " }"
+}
+
+// VariantSig is how one variant of an enum is called: `Circle(r)`, and `Empty()` for one
+// with no fields, since a variant is a record and its constructor takes the parentheses.
+func VariantSig(v *ast.RecordDecl, runes []rune) string {
+	return v.Name + "(" + params(v.Fields, runes) + ")"
 }
 
 // patternNames lists the names a destructuring target binds, in source order, at every
