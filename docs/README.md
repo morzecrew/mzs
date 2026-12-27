@@ -27,7 +27,7 @@ Reference documentation for mzs, an embeddable scripting language written in Go,
 | Page | Answers |
 |---|---|
 | [language/README.md](./language/README.md) | The three rules, expression orientation, the keyword list, an index of these pages |
-| [language/values.md](./language/values.md) | The kinds and their literals, `record` shapes, truthiness, equality, copying |
+| [language/values.md](./language/values.md) | The kinds and their literals, `record` shapes, `enum`s, truthiness, equality, copying |
 | [language/operators.md](./language/operators.md) | The precedence table, integer division, no implicit conversion, the runes that are not operators |
 | [language/control-flow.md](./language/control-flow.md) | `if`, `while`, `for`, `break`/`next`, statement modifiers, `match` — all as expressions |
 | [language/destructuring.md](./language/destructuring.md) | One shape rule in three places: assignment, `match` arm, `for` header |

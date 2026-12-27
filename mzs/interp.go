@@ -1288,7 +1288,11 @@ func (c *compiler) declWarn(name string, pos token.Pos, d declSite) {
 		return
 	}
 	if kind, ok := c.declAt[pos]; ok {
-		c.warnAt(pos, "assign-to-declaration", "'%s' is a %s declared at %d:%d; this %s replaces it", name, d.kind, d.pos.Line, d.pos.Col, kind)
+		article := "a"
+		if d.kind == "enum" {
+			article = "an"
+		}
+		c.warnAt(pos, "assign-to-declaration", "'%s' is %s %s declared at %d:%d; this %s replaces it", name, article, d.kind, d.pos.Line, d.pos.Col, kind)
 		return
 	}
 	c.syntaxErrorf(pos, "cannot assign to %s '%s' (declared at %d:%d); a declared name is constant, so use ':=' in an inner scope or another name", d.kind, name, d.pos.Line, d.pos.Col)

@@ -1,0 +1,105 @@
+# 54 — enum: a closed set of shapes, and a match the compiler checks.
+#
+#   mzs examples/54_enums.mzs
+#
+# A booking bot reads events off a queue. There are exactly four kinds of event, and the
+# question every handler asks is "which one is this". With plain records that set lives in
+# the author's head: add a fifth kind and every `match` that does not name it quietly
+# yields nil. An `enum` writes the set down, and a `match` over its variants that misses
+# one does not compile:
+#
+#   fn label(e) { match e { Booked -> "booked"; Cancelled -> "cancelled" } }
+#   # syntax: match over Event does not cover Moved, Paid: add an arm, or 'else ->' to
+#   # say the rest is deliberate
+
+include json
+
+fn show(label, v) { println("${label.ljust(44)}→ ${v.inspect}") }
+
+## One event off the queue. Each variant is a record: fields, defaults, JSON, equality.
+enum Event {
+  Booked(client, slot)
+  Moved(client, from, to)
+  Cancelled(client, reason = "no reason given")
+  Paid(client, amount)
+}
+
+println("=== the variants are records ===")
+println("")
+
+e = Moved("ann", "10:00", "12:30")
+show("e.to", e.to)
+show("type(e)", type(e))
+show("e.is(\"Event\")", e.is("Event"))
+show("e.is(\"dict\")", e.is("dict"))
+show("Cancelled(\"bob\").reason: a default", Cancelled("bob").reason)
+show("Event.variants", Event.variants)
+
+println("")
+println("=== a checked match names every variant ===")
+println("")
+
+## What the bot says back. Remove an arm and the file stops compiling.
+fn reply(e) {
+  match e {
+    Booked    -> "See you at ${e.slot}, ${e.client}."
+    Moved     -> "Moved from ${e.from} to ${e.to}."
+    Cancelled -> "Cancelled: ${e.reason}."
+    Paid      -> "Thank you for ${e.amount} ₽."
+  }
+}
+
+queue = [Booked("ann", "10:00"), e, Paid("ann", 1500), Cancelled("bob")]
+for ev in queue {
+  show(type(ev), reply(ev))
+}
+
+println("")
+println("=== a pattern arm is not coverage on its own ===")
+println("")
+
+# `Paid {amount}` takes the record apart, but a variant is a mutable dict and may have lost
+# the key, so it cannot promise to match every Paid: a bare `Paid ->` still has to follow.
+# An arm naming the enum itself covers whatever is left.
+fn fee(e) {
+  match e {
+    Paid {amount} if amount >= 1000 -> 0
+    Paid                            -> 50
+    Event                           -> nil
+  }
+}
+show("fee(Paid(\"ann\", 1500))", fee(Paid("ann", 1500)))
+show("fee(Paid(\"bob\", 300))", fee(Paid("bob", 300)))
+show("fee(Booked(\"ann\", \"9:00\"))", fee(Booked("ann", "9:00")))
+
+println("")
+println("=== what came in that is not an Event ===")
+println("")
+
+# The arms claimed to be every variant, so a value no arm takes is an error, not nil.
+show("reply(\"hello\")", try reply("hello") else (err) -> err["message"])
+
+enum Signal { Ping, Pong }
+show("reply(Ping())", try reply(Ping()) else (err) -> err["message"])
+show("Event(1): the enum is not a constructor", try Event(1) else (err) -> err["message"])
+
+println("")
+println("=== JSON carries fields, so the tag is yours ===")
+println("")
+
+# A variant serialises as its fields, like any record. A tag the program chooses is what
+# reads it back, and a dict pattern is how.
+fn encode(e) { {kind: type(e).lower, **e}.json }
+fn decode(text) {
+  match json.parse(text) {
+    {kind: "booked", client, slot}      -> Booked(client, slot)
+    {kind: "paid", client, amount}      -> Paid(client, amount)
+    {kind: "cancelled", client, reason} -> Cancelled(client, reason)
+    {kind: "moved", client, from, to}   -> Moved(client, from, to)
+  }
+}
+
+wire = encode(Paid("ann", 1500))
+show("encode(Paid(\"ann\", 1500))", wire)
+back = decode(wire)
+show("decode(…) is a Paid again", [type(back), back.amount, back == Paid("ann", 1500)])

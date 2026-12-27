@@ -265,6 +265,10 @@ before `fn` (§8.14), and is an ordinary identifier everywhere else. `async = 1`
 `record Name(` is three tokens that no expression of §4 can be, so the declaration of §7.8
 is recognisable without spending the name. `record = 3` and `fn record(x)` both compile.
 
+`enum` is **not** a keyword either: `enum Name {` is three tokens that no expression of §4
+can be, so the declaration of §7.9 is recognisable the way `record`'s is. `enum = 3` and
+`fn enum(x)` both compile.
+
 `const` is **not** a keyword: it is read positionally, as the first token of a statement
 followed by `IDENT =`, `IDENT ,`, a `{ … }` that an `=` follows, or a `$` name (§8.17), and
 none of those is an expression of §4 today. `const = 3` and `const + 1` still compile, and
@@ -640,11 +644,11 @@ StmtList       = SEP* [ Stmt ( SEP+ Stmt )* SEP* ] ;
 Stmt           = BareStmt { Modifier } ;
 Modifier       = "if" Expr | "while" Expr ;
 
-BareStmt       = IncludeStmt | ExportStmt | ConstStmt | FnDecl | RecordDecl | ReturnStmt
+BareStmt       = IncludeStmt | ExportStmt | ConstStmt | FnDecl | RecordDecl | EnumDecl | ReturnStmt
                | BreakStmt | NextStmt | Destructure | Expr ;
 
 IncludeStmt    = "include" IDENT [ "from" STRING ] ;   (* §12.8; "from" is positional *)
-ExportStmt     = "export" ( FnDecl | RecordDecl | Assignment | ConstStmt | IDENT ) ;
+ExportStmt     = "export" ( FnDecl | RecordDecl | EnumDecl | Assignment | ConstStmt | IDENT ) ;
 ConstStmt      = "const" ( DictTarget | IDENT { "," ConstTarget } ) "=" Expr ;  (* §8.17; positional *)
 ConstTarget    = IDENT | "*" IDENT | DictTarget ;     (* every leaf an IDENT: no array pattern *)
 
@@ -684,6 +688,12 @@ RecordDecl     = "record" IDENT "(" FieldList ")" ;    (* "record" is positional
                (* a declaration, and it hoists exactly as a named FnDecl does (§8.2) *)
 FieldList      = [ Field { "," Field } [ "," ] ] ;
 Field          = IDENT [ "=" Expr ] ;                  (* a Param without "*rest" *)
+
+(* ---------- enums (§7.9) ---------- *)
+
+EnumDecl       = "enum" IDENT "{" SEP* Variant { ( "," | SEP+ ) Variant } [ "," ] SEP* "}" ;
+               (* "enum" is positional, §3.5; it hoists, with its variants, as RecordDecl does *)
+Variant        = IDENT [ "(" FieldList ")" ] ;         (* a record: `B` alone has no fields *)
 
 (* ---------- control flow (all are expressions) ---------- *)
 
@@ -1008,6 +1018,7 @@ Arms are separated by a newline or `;`, so `match` works on one line.
 | a literal (`"yes"`, `42`, `true`, `nil`) | `subject == pattern` |
 | a regex literal, or any expression of kind regex | `subject ~ pattern` |
 | a record's name (`Money`) | the subject was built by that `record` declaration (§7.8) |
+| an enum's name (`Shape`) | the subject was built by a variant of that `enum` declaration (§7.9) |
 | `Money {k: p, …}` | the subject was built by the record constructor the name holds when the arm runs, and fits the dict pattern — a record shape (§8.15) |
 | `money.Money {k: p, …}` | the same, for a record the included module `money` exports — known only under `Options.CompileIncludes` (§7.8) |
 | `in expr` | `expr.has(subject)` — array, range, dict keys, or substring of a string |
@@ -1075,8 +1086,9 @@ intent = match {
 ### 5.5 Value and evaluation
 
 Arms are tested top to bottom and the first match wins. The value of the `match` is the value
-of the winning arm's body. With no matching arm and no `else`, the value is `nil`. The
-subject is evaluated exactly once.
+of the winning arm's body. With no matching arm and no `else`, the value is `nil` — except
+in a checked match over an enum's variants, which raises (§7.9). The subject is evaluated
+exactly once.
 
 ```
 s = $__sent.lower.trim
@@ -1173,7 +1185,8 @@ type Stmt interface { Node; stmt() }   // every Expr is also a Stmt via ExprStmt
 | `BreakStmt` | `X Expr` (may be nil) |
 | `NextStmt` | `X Expr` (may be nil) |
 | `FnDecl` | `Name string` (empty for the anonymous form, §4.1), `Params []Param`, `Body *BlockStmt`, `Async bool` (§8.14) |
-| `RecordDecl` | `Name string`, `Fields []Param` (no `*rest`), `Type any` — the runtime's record type, filled at compile time the way `RegexLit.compiled` is (§7.8) |
+| `RecordDecl` | `Name string`, `Fields []Param` (no `*rest`), `Type any` — the runtime's record type, filled at compile time the way `RegexLit.compiled` is (§7.8); `Enum *EnumDecl` — the enum it is a variant of, or nil (§7.9) |
+| `EnumDecl` | `Name string`, `Variants []*RecordDecl`, `Type any` — the runtime's enum type, filled at compile time (§7.9) |
 | `BlockStmt` | `Stmts []Stmt` — a statement list; carries its own scope (§8.2). An Expr as well as a Stmt: its value is its last statement (§8.1), which is what a braced `try` clause is (§8.11) |
 
 **Control flow (expressions)**
@@ -1348,7 +1361,8 @@ that takes an array must not be handed one by accident.
 A dict built by a `record` constructor reports the record's name instead — `type(m)` is
 `"Money"` — and answers `is("dict")` with `true`, because that is what it is (§7.8). It is
 the one place a type name is not a kind name, and the one place the set is open: a program
-declares its own.
+declares its own. A variant of an `enum` is such a record, and `is` answers the enum's name
+for it as well (§7.9).
 
 The data structure is called a **dict**, never a "map" — `map` is the higher-order function
 (§12.3), and one name may not mean two things (D17).
@@ -1590,6 +1604,81 @@ changes, and a shape with an addition of its own names it in the message (a `Dec
 type, no `method_missing`, no `self`. Functions over a shape stay free functions and are
 reached both ways (D18), which is what keeps one namespace and one spelling per thing.
 
+### 7.9 Enums
+
+```
+enum Shape {
+  Circle(r)
+  Rect(w, h = w)
+  Empty
+}
+
+fn area(s) {
+  match s {
+    Circle -> 3.14159 * s.r ** 2
+    Rect   -> s.w * s.h
+    Empty  -> 0
+  }
+}
+```
+
+An enum is a closed set of record shapes under one name, and nothing else is added: **a
+variant is a record** in every respect of §7.8. `Circle(2)` is a labelled dict, `type(c)` is
+`"Circle"`, `c.r` reads the field, and JSON, equality, hashing, `dup` and `merge` are what
+they are for any record. A variant with no field list is a record with no fields: `Empty`
+names its constructor and `Empty()` builds `{}` with the label — a constructor rather than
+a value, so that "a variant is a record" has no exception.
+
+**The declaration.** `enum Name { Variant, … }` is a statement (§4); variants are separated
+by commas or line breaks. Each variant binds its constructor in the enclosing scope exactly
+as a `record` statement would, so variant names must not collide with other names there, and
+a top-level enum hoists with all of its variants (§8.2). An enum with no variants, a variant
+named twice or named like the enum, and a variant field list with `*rest` or a repeated
+field are syntax errors. `Name` is bound to the enum itself, which is constant like every
+declared name (§8.17).
+
+**The enum's name.** `Shape` is a value usable in three places, and called in none:
+
+* `x.is("Shape")` is true for a value of any of its variants, and false for anything else;
+  like every `is` it answers by name (§7.8).
+* `Shape` as a `match` arm (§5.3) matches a value of any of its variants — by identity, as a
+  record arm does.
+* `Shape.variants` is a new array of the variant names, in declaration order.
+
+It is a function value only so that no tenth kind is needed (§7.1): `type(Shape)` is
+`"function"`, it prints as `#<enum Shape>`, and calling it is `type: Shape is an enum, not a
+constructor: build one of its variants (Circle, Rect, Empty)`. A module may `export enum …`,
+which exports the enum and every variant; `shapes.Shape` written without parentheses reads
+the member rather than calling it, since an enum cannot be called.
+
+**The checked `match`.** A `match` *with a subject* and *without `else`*, whose every arm
+pattern is a variant of one enum — bare (`Circle`) or a record shape (`Circle {r}`, §8.15),
+with or without an `if` guard — or that enum's own name, is checked at compile time. Each
+variant must be named by an arm that **matches every value of that variant**, and only two
+arm shapes can promise that: the bare variant with no guard, and the enum's name with no
+guard, which covers every variant. A record shape never counts — a variant is a mutable dict,
+`c.delete("r")` keeps the label, and a missing key does not match — and a guarded arm never
+counts, since its guard may be false. A variant left uncovered is a syntax error at the
+`match`:
+
+```
+t.mzs:7:3: syntax: match over Shape does not cover Empty: add an arm, or 'else ->' to say the rest is deliberate
+```
+
+The rule is syntactic and reads only the arms. A match with an `else`, with a literal, `in`,
+`if`, array or plain dict arm, with variants of two enums, with a plain record, without a
+subject, or naming a variant or enum through a binding the compile pass cannot pin down — a
+local that shadows the name, or one declared twice in a scope — is the ordinary match of §5.2.
+
+At run time, a checked match that no arm takes raises instead of yielding `nil`: its arms
+claimed to be every variant, so there is no honest value to return. The error is a `type`
+error at the `match`, naming what came in — `type: match over Shape got string`, or `type:
+match over Shape got Color.Red` for a variant of another enum.
+
+**JSON.** A variant serialises as its fields, like any record; the label is not content
+(§7.8). Reading one back needs a tag the program chooses (`{kind: "circle", r: 2}`), and
+dict patterns (§8.15) are how it is read.
+
 ---
 
 ## 8. Evaluation semantics
@@ -1611,9 +1700,10 @@ ends the program with that value.
 * `:=` always **creates or shadows** a binding in the current scope.
 * `$name` never resolves through the chain: it reads and writes the **globals table** of the
   interpreter run (§10).
-* Top-level `fn` and `record` declarations are hoisted: they are bound before the first
-  statement runs, so `f(1,2)` may appear above `fn f(a, b) { … }` and `Money(1500)` above
-  `record Money(amount, currency)` (§7.8). A declaration `export` wraps is **not** — for
+* Top-level `fn`, `record` and `enum` declarations are hoisted: they are bound before the
+  first statement runs, so `f(1,2)` may appear above `fn f(a, b) { … }` and `Money(1500)`
+  above `record Money(amount, currency)` (§7.8); an enum's name and every variant are bound
+  together (§7.9). A declaration `export` wraps is **not** — for
   either keyword — because it is the `export` statement that stands at the top level, and
   that one binds where it is written like any other statement (§12.8).
 
@@ -2297,11 +2387,13 @@ export const limit = 10            # §12.8: every name it binds is exported
   `const {p: [a]} = d`); positions are bound with the comma form.
 * The statement's value is the value bound, as an assignment's is.
 
-A name a named `fn` or a `record` declared is constant as well (RFC 0004). A write the
+A name a named `fn`, a `record` or an `enum` declared is constant as well (RFC 0004), and an
+enum's variants with it (§7.9). A write the
 compile pass resolves to that binding is a compile error — `=`, a compound operator, a
 destructuring, an `include` of the name, or a `:=` of it in the declaration's own scope:
 `syntax: cannot assign to function 'f' (declared at 1:4); a declared name is constant, so use
-':=' in an inner scope or another name` (`record 'P'` for a record). A `:=` in an inner scope
+':=' in an inner scope or another name` (`record 'P'` for a record or a variant, `enum 'E'`
+for an enum). A `:=` in an inner scope
 and a parameter make new bindings and stay legal.
 
 A second `fn` or `record` declaration of the name is not an assignment: it replaces the
@@ -2521,7 +2613,7 @@ Conventions used in the tables:
 | `len` | `len(x) -> int` | rune length of a String, element count of Array/Dict/Range; `nil` → 0 | `s.len > 2` |
 | `empty` | `empty(x) -> bool` | `len(x) == 0` | `xs.empty` |
 | `type` | `type(x) -> string` | §7.2 names, or the record's name (§7.8) | `type(1) == "int"` |
-| `is` | `is(x, name: string) -> bool` | kind test; also answers a record name declared in this run (§7.8). An unknown name is an argument error, never `false` | `x.is("array")` |
+| `is` | `is(x, name: string) -> bool` | kind test; also answers a record name declared in this run (§7.8), and an enum's name for any of its variants (§7.9). An unknown name is an argument error, never `false` | `x.is("array")` |
 | `str` | `str(x) -> string` | §12.7 | `str(1) == "1"` |
 | `int` | `int(x) -> int` | §12.7, never raises | `"12abc".int == 12` |
 | `float` | `float(x) -> float` | §12.7 | `"1.5".float` |

@@ -152,6 +152,9 @@ filesystem before any of these names exist.
 | `record Money(amount, currency = "RUB"); Money(1500).amount` | `1500` |
 | `record Money(a, c); type(Money(1, "RUB"))` | `Money` |
 | `record M(a); match M(1) { M -> "shape"; else -> "no" }` | `shape` |
+| `enum Shape { Circle(r), Empty }; Circle(2).is("Shape")` | `true` |
+| `enum Shape { Circle(r), Empty }; Shape.variants` | `["Circle","Empty"]` |
+| `enum Shape { Circle(r), Empty }; match Empty() { Circle -> "c"; Empty -> "e" }` | `e` |
 
 ## Tasks and waiting
 

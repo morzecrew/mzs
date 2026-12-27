@@ -262,3 +262,17 @@ func TestEnumAcrossModules(t *testing.T) {
 		t.Errorf("readExports enums = %v, want [Shape]", enums)
 	}
 }
+
+// A second enum of one name replaces the first, warned about as any declaration is that
+// writes a declared name again (RFC 0004).
+func TestEnumRedeclarationIsWarned(t *testing.T) {
+	t.Parallel()
+	prog, err := evInterp().Compile("t.mzs", "enum E { A }\nenum E { B }\nE.variants")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := prog.Warnings()
+	if len(ws) != 1 || ws[0].Msg != "'E' is an enum declared at 1:6; this enum replaces it" {
+		t.Errorf("warnings = %+v, want the one assign-to-declaration warning", ws)
+	}
+}

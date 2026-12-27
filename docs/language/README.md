@@ -93,6 +93,7 @@ Words that look like keywords and are not — none of them is in the list above:
 | `async` | read positionally, only directly before `fn` ([./async.md](./async.md)) |
 | `from` | read positionally, only inside `include x from "…"` |
 | `record` | read positionally, only as `record Name(` ([./values.md](./values.md#records)) |
+| `enum` | read positionally, only as `enum Name {` ([./values.md](./values.md#enums)) |
 | `const` | read positionally, only as `const name =`, `const a, b =` or `const {…} =`; `const name :=` and `const $x =` are read too, to report them as errors ([./functions.md](./functions.md#const)) |
 | `it` | the parameter a closure with no parameter list declares |
 | `_` | a plain name, by convention an unused parameter |
@@ -156,7 +157,7 @@ x = 1; x = 5
 
 | Page | Covers |
 |---|---|
-| [./values.md](./values.md) | the kinds, every literal form, `record`, truthiness, copying |
+| [./values.md](./values.md) | the kinds, every literal form, `record`, `enum`, truthiness, copying |
 | [./operators.md](./operators.md) | precedence, arithmetic, comparison, `~`, `??`, ranges, assignment |
 | [./control-flow.md](./control-flow.md) | `if` / `while` / `for`, modifiers, `match` in depth |
 | [./destructuring.md](./destructuring.md) | one shape rule in assignment, `match` arms and `for` |
