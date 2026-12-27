@@ -366,18 +366,31 @@ func (c *compiler) collectBound(file *ast.Program) {
 // which waits for the task. A function the program can see under that name answers the
 // call first (§8.7): a binding of any kind — a parameter, a field, a pattern's name, an
 // include — or a host function. Every binding of the name in this unit spells it as an
-// identifier token, so the scan reads the tokens rather than one AST form at a time; an
-// identifier right after `.` or `?.` is a method name, not a binding. With no source to
-// scan the answer is no.
+// identifier token, so the scan reads the tokens rather than one AST form at a time. Two
+// spellings are not bindings: a method name right after `.` or `?.`, and a call
+// `await(…)`, which is the same method by UFCS — unless `fn` or `record` comes before it,
+// which declares the name. With no source to scan the answer is no.
 func (c *compiler) builtinAwait() bool {
 	if c.src == "" || c.hasFunc("await") {
 		return false
 	}
 	toks, _ := lexer.Lex(c.file, c.src)
 	for i, t := range toks {
-		if t.Kind == token.IDENT && t.Value == "await" && (i == 0 || (toks[i-1].Kind != token.DOT && toks[i-1].Kind != token.SAFEDOT)) {
-			return false
+		if t.Kind != token.IDENT || t.Value != "await" {
+			continue
 		}
+		var prev token.Token
+		if i > 0 {
+			prev = toks[i-1]
+		}
+		if prev.Kind == token.DOT || prev.Kind == token.SAFEDOT {
+			continue
+		}
+		declares := prev.Kind == token.KW_FN || (prev.Kind == token.IDENT && prev.Value == "record")
+		if i+1 < len(toks) && toks[i+1].Kind == token.LPAREN && !declares {
+			continue
+		}
+		return false
 	}
 	return true
 }
@@ -475,6 +488,12 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 				add(m)
 				return false
 			case *ast.CallExpr:
+				// `await(task)` is `task.await` by UFCS (§12).
+				if id, ok := t.Fn.(*ast.Ident); ok && awaited && id.Name == "await" && len(t.Args) == 1 && len(t.Named) == 0 {
+					if inner, ok := t.Args[0].(*ast.CallExpr); ok && call(inner, true) {
+						return false
+					}
+				}
 				return !call(t, false)
 			case *ast.MethodCall:
 				if awaited && t.Name == "await" && !t.Safe && len(t.Args) == 0 && len(t.Named) == 0 {

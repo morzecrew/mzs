@@ -179,7 +179,7 @@ callee's read of `k` was missed and a false `assign-outward` reported — fatal 
 `StrictWarnings` now that the code is promoted. A binding of `defined` shadows the builtin
 only for calls inside the scope that holds it: a parameter or field reaches the defaults
 after it, the functions (`{ … }`, `fn` or a record constructor) its own and earlier defaults build
-(not an anonymous one called on the spot, which runs at once, though an `async fn`'s body still runs later unless the call is awaited on the spot with `.await` and nothing in the unit or the host takes that name), and the body (parameters bind
+(not an anonymous one called on the spot, which runs at once, though an `async fn`'s body still runs later unless the call is awaited on the spot with `.await` or `await(…)` and nothing in the unit or the host takes that name), and the body (parameters bind
 in order, §8.7); a loop's names its body; a rescue variable its fallback; the names an array or
 dict arm's pattern or guard binds its guard and body (a value arm's guard binds in the
 enclosing scope); an assignment's or
