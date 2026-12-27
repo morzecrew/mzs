@@ -1127,6 +1127,7 @@ cascade.
 | `for i in 1.. { … }`, `(1..)` | `an endless range is not a value; for a counter write seq { (i) -> i + 1 }` |
 | `x = ..5` | `a range needs both bounds outside an index; x[..b] slices from the start` |
 | `xs[a.., n]` | `an open range is the whole index: write x[a..] or x[..b], not x[a.., n]` |
+| `xs[c ?? a..]` | `an open range is the whole index: write x[a..] or x[..b], not an operand of another operator` |
 | `a in b in c` | `'in' is non-associative: write (a in b) in c if that is what you meant` |
 | `f(1, a: 2)` | `a named argument is written 'a = …'; for a dict argument write f({a: …})` |
 | `f(a = 1, 2)` | `a positional argument may not follow a named one; move it before 'a = …'` |

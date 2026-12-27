@@ -108,6 +108,10 @@ type parser struct {
 	// `]` ends it (RFC 0006). Every other bracket resets it.
 	openEnd bool
 
+	// openRange is the open range read under openEnd in the current index, which must
+	// turn out to be the whole index; `xs[0 ?? 1..]` reads one inside an operand.
+	openRange *ast.RangeExpr
+
 	// arm counts the `match` arm patterns we are inside at bracket depth zero (§5.3).
 	// While it is non-zero a `->` closes the pattern, so `(1) -> { … }` is an arm and
 	// not the arrow function of §4.1 — the same kind of rule as header's, over the
@@ -1406,7 +1410,11 @@ func (p *parser) parseRangeTail(lo ast.Expr) ast.Expr {
 		if exclusive {
 			p.errorAt(op.Pos, "an open range ends at the last element; write x[a..]")
 		}
-		return &ast.RangeExpr{Lo: lo, Exclusive: exclusive, OpPos: op.Pos}
+		rng := &ast.RangeExpr{Lo: lo, Exclusive: exclusive, OpPos: op.Pos}
+		if p.openRange == nil {
+			p.openRange = rng
+		}
+		return rng
 	}
 	if p.openEnd && p.kind() == token.COMMA {
 		p.errorAt(op.Pos, "an open range is the whole index: write x[a..] or x[..b], not x[a.., n]")
@@ -1579,9 +1587,13 @@ func (p *parser) parseIndexTail(x ast.Expr) ast.Expr {
 			p.parseBinary(token.PrecRange + 1)
 		}
 	} else {
-		p.openEnd = true
+		prev := p.openRange
+		p.openEnd, p.openRange = true, nil
 		idx = p.parseExpr()
-		p.openEnd = false
+		if r := p.openRange; r != nil && ast.Expr(r) != idx {
+			p.errorAt(r.OpPos, "an open range is the whole index: write x[a..] or x[..b], not an operand of another operator")
+		}
+		p.openEnd, p.openRange = false, prev
 	}
 	var idx2 ast.Expr
 	p.skipNewlines()
@@ -2954,6 +2966,13 @@ func (p *parser) endsOperand() bool {
 	case token.RBRACKET, token.RPAREN, token.RBRACE, token.COMMA, token.NEWLINE, token.EOF:
 		return true
 	case token.LBRACE:
+		// A dict operand (§3.12) is still an operand in a header, as braceDict reads it:
+		// `for i in 1..{a: 2}.len { … }` keeps its bound. An empty `{}` is a dict only
+		// when the body's `{` follows it; `for i in 1.. { }` is the endless range.
+		i := p.pos + 1
+		if p.dictFollowsAt(i) || (p.kindAt(i) == token.RBRACE && p.kindAt(i+1) == token.LBRACE) {
+			return false
+		}
 		return p.header > 0
 	}
 	return false

@@ -2002,8 +2002,15 @@ func (e ev) slice(recv Value, start, count int) (Value, error) {
 	if err := e.rs.allocCollection(end-start, end-start); err != nil {
 		return Nil(), err
 	}
-	xs := recv.Elems()
 	out := make([]Value, end-start)
-	copy(out, xs[start:end])
+	if r := recv.rng(); r != nil {
+		// Only the selected elements are built and charged; a Range is never
+		// materialised to be sliced.
+		for i := range out {
+			out[i] = Int(r.At(start + i))
+		}
+		return arrayOf(out), nil
+	}
+	copy(out, recv.Elems()[start:end])
 	return arrayOf(out), nil
 }

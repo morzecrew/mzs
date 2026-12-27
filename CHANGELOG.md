@@ -52,6 +52,10 @@ resolved after, which no program can have wanted:
 - A bound before the start clamps: `[1, 2, 3][-5..1]` is `[1, 2]`, not `[2, 3]` (the old
   path wrapped a negative start twice).
 
+**Fixed.** Slicing a Range builds only the selected elements. It used to build the whole
+range first, outside `Options.MaxCollection` and the memory budget, so
+`(1..2000000000)[5..7]` allocated two billion elements to return three.
+
 ## 0.9.0 — 2026-12-27
 
 RFC 0005: `enum`, a closed set of record shapes under one name, and a `match` over its
