@@ -115,7 +115,7 @@
 
     "export-enum-decl": {
       "comment": "RFC 0005: `export enum Name {`, scoped as a type the way `enum Name {` is rather than as a function.",
-      "match": "\\b(export)\\s+(enum)\\s+(?!(?:if|else|match|while|for|in|break|next|return|try|ensure|include|export|fn|true|false)\\b)([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*)(?=\\s*\\{)",
+      "match": "\\b(export)\\s+(enum)\\s+(?!(?:if|else|match|while|for|in|break|next|return|try|ensure|include|export|fn|true|false|nil)\\b)([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*)(?=\\s*\\{)",
       "captures": {
         "1": { "name": "keyword.control.import.mzs" },
         "2": { "name": "keyword.declaration.type.mzs" },
@@ -125,7 +125,7 @@
 
     "enum-decl": {
       "comment": "RFC 0005: `enum Name { \u2026 }`. 'enum' is positional, so it only highlights in front of a name that is not a keyword and a '{' (not `for enum in {…}`).",
-      "match": "\\b(enum)\\s+(?!(?:if|else|match|while|for|in|break|next|return|try|ensure|include|export|fn|true|false)\\b)([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*)(?=\\s*\\{)",
+      "match": "\\b(enum)\\s+(?!(?:if|else|match|while|for|in|break|next|return|try|ensure|include|export|fn|true|false|nil)\\b)([A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*)(?=\\s*\\{)",
       "captures": {
         "1": { "name": "keyword.declaration.type.mzs" },
         "2": { "name": "entity.name.type.mzs" }

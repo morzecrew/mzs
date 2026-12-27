@@ -179,3 +179,15 @@ func TestEnumIsDocumented(t *testing.T) {
 		t.Errorf("items =\n%+v\nwant\n%+v", items, want)
 	}
 }
+
+// Two variants on one line share the comment above it only in the sense that it sits above
+// the first: the second has no line of its own to be documented from.
+func TestVariantsSharingALine(t *testing.T) {
+	items, err := Parse("t.mzs", "enum Shape {\n  ## Round.\n  Circle(r), Rect(w)\n}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 3 || items[1].Doc != "Round." || items[2].Doc != "" {
+		t.Errorf("items = %+v, want Circle documented and Rect not", items)
+	}
+}

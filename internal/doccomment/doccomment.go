@@ -201,13 +201,16 @@ func Extract(prog *ast.Program, src string, comments []lexer.Comment) []Item {
 			add(Item{Name: x.Name, Kind: KindRecord, Sig: "record " + x.Name + "(" + params(x.Fields, runes) + ")", Doc: doc, Line: line})
 		case *ast.EnumDecl:
 			add(Item{Name: x.Name, Kind: KindEnum, Sig: EnumSig(x, runes), Doc: doc, Line: line})
+			prev := line
 			for _, v := range x.Variants {
-				// A variant on the enum's own line has no line above it of its own:
-				// the comment there documents the enum.
+				// A variant on the enum's own line, or on the line of the variant before
+				// it, has no line above it of its own: the comment there documents the
+				// enum, or that first variant.
 				vl, vdoc := v.Pos().Line, ""
-				if vl != line {
+				if vl != prev {
 					vdoc = docs.Above(vl)
 				}
+				prev = vl
 				add(Item{Name: v.Name, Kind: KindVariant, Sig: VariantSig(v, runes), Doc: vdoc, Line: vl})
 			}
 		case *ast.ConstDecl:

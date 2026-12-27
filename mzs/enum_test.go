@@ -290,6 +290,28 @@ func TestEnumAcrossModules(t *testing.T) {
 	}
 }
 
+// The last declaration of a name is what a module exports under it: a record or a fn
+// that replaces an enum is no enum to an importer, and an enum that replaces a record has
+// no fields.
+func TestReadExportsFollowsTheLastDeclaration(t *testing.T) {
+	for _, tc := range []struct{ src, enums, recs string }{
+		{"enum E { A }\nrecord E(x)\nexport E\n", "", "x"},
+		{"enum E { A }\nfn E() { 1 }\nexport E\n", "", ""},
+		{"record E(x)\nenum E { A }\nexport E\n", "E", ""},
+	} {
+		recs, enums, err := readExports(func(from, path string) (string, string, error) { return path, tc.src, nil }, "", "m")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(enums, ","); got != tc.enums {
+			t.Errorf("%q: enums = %q, want %q", tc.src, got, tc.enums)
+		}
+		if got := strings.Join(recs["E"], ","); got != tc.recs {
+			t.Errorf("%q: fields of E = %q, want %q", tc.src, got, tc.recs)
+		}
+	}
+}
+
 // A second enum of one name replaces the first, warned about as any declaration is that
 // writes a declared name again (RFC 0004).
 func TestEnumRedeclarationIsWarned(t *testing.T) {

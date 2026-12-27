@@ -1138,24 +1138,36 @@ func readExports(load ModuleLoader, from, path string) (map[string][]string, []s
 	}
 	decls := map[string]*ast.RecordDecl{}
 	enumDecls := map[string]bool{}
+	// The last declaration of a name is what the module binds it to, so a record or a fn
+	// that replaces an enum takes the enum mark away, and an enum that replaces a record
+	// takes its fields.
 	enum := func(d *ast.EnumDecl) {
 		enumDecls[d.Name] = true
+		delete(decls, d.Name)
 		for _, v := range d.Variants {
 			decls[v.Name] = v
 		}
 	}
+	record := func(d *ast.RecordDecl) {
+		decls[d.Name] = d
+		delete(enumDecls, d.Name)
+	}
 	for _, s := range file.Stmts {
 		switch d := s.(type) {
 		case *ast.RecordDecl:
-			decls[d.Name] = d
+			record(d)
 		case *ast.EnumDecl:
 			enum(d)
+		case *ast.FnDecl:
+			delete(enumDecls, d.Name)
 		case *ast.ExportDecl:
 			switch r := d.Decl.(type) {
 			case *ast.RecordDecl:
-				decls[r.Name] = r
+				record(r)
 			case *ast.EnumDecl:
 				enum(r)
+			case *ast.FnDecl:
+				delete(enumDecls, r.Name)
 			}
 		}
 	}
