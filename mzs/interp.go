@@ -574,14 +574,18 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 	// An async one's body runs later, as a task, unless the call is awaited on the spot:
 	// the task method `.await` waits for it before the next default binds.
 	awaitedAnywhere := c.builtinAwait(awaitFields)
-	deferred := func(x ast.Node, add func(ast.Node)) {
-		awaited := awaitedAnywhere
-		for _, sp := range awaitSpans {
-			if off := x.Pos().Offset; sp.from <= off && off <= sp.to {
-				awaited = false
-				break
-			}
+	awaitSpans = mergeSpans(awaitSpans)
+	// awaited reports whether `.await` at off is the task method: no field named await
+	// is in scope there. It is asked at each awaited call, since a record built on the
+	// spot brings its own fields into scope partway through a default.
+	awaited := func(off int) bool {
+		if !awaitedAnywhere {
+			return false
 		}
+		i := sort.Search(len(awaitSpans), func(i int) bool { return awaitSpans[i].to >= off })
+		return i == len(awaitSpans) || awaitSpans[i].from > off
+	}
+	deferred := func(x ast.Node, add func(ast.Node)) {
 		var visit func(ast.Node) bool
 		// call walks what calling t runs at once and adds what it leaves for later. It
 		// reports false when t's callee is not a literal called on the spot.
@@ -615,15 +619,15 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 				return false
 			case *ast.CallExpr:
 				// `await(task)` is `task.await` by UFCS (§12).
-				if id, ok := t.Fn.(*ast.Ident); ok && awaited && id.Name == "await" && len(t.Args) == 1 && len(t.Named) == 0 {
-					if inner, ok := t.Args[0].(*ast.CallExpr); ok && call(inner, true) {
+				if id, ok := t.Fn.(*ast.Ident); ok && id.Name == "await" && len(t.Args) == 1 && len(t.Named) == 0 {
+					if inner, ok := t.Args[0].(*ast.CallExpr); ok && awaited(t.Pos().Offset) && call(inner, true) {
 						return false
 					}
 				}
 				return !call(t, false)
 			case *ast.MethodCall:
-				if awaited && t.Name == "await" && !t.Safe && len(t.Args) == 0 && len(t.Named) == 0 {
-					if inner, ok := t.Recv.(*ast.CallExpr); ok && call(inner, true) {
+				if t.Name == "await" && !t.Safe && len(t.Args) == 0 && len(t.Named) == 0 {
+					if inner, ok := t.Recv.(*ast.CallExpr); ok && awaited(t.NamePos.Offset) && call(inner, true) {
 						return false
 					}
 				}
@@ -829,18 +833,23 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 			c.definedScopes = append(c.definedScopes, reach[in]...)
 		}
 	}
-	// Only whether some extent holds an offset is asked, so their union is kept: sorted,
-	// disjoint, searched in log time however many bindings and calls a unit has.
-	slices.SortFunc(c.definedScopes, func(a, b span) int { return cmp.Compare(a.from, b.from) })
-	merged := c.definedScopes[:0]
-	for _, sp := range c.definedScopes {
+	c.definedScopes = mergeSpans(c.definedScopes)
+}
+
+// mergeSpans returns the union of spans, sorted and disjoint, reusing their storage.
+// Only whether some extent holds an offset is ever asked, so the union is kept and
+// searched in log time however many bindings and calls a unit has.
+func mergeSpans(spans []span) []span {
+	slices.SortFunc(spans, func(a, b span) int { return cmp.Compare(a.from, b.from) })
+	merged := spans[:0]
+	for _, sp := range spans {
 		if n := len(merged); n > 0 && sp.from <= merged[n-1].to {
 			merged[n-1].to = max(merged[n-1].to, sp.to)
 			continue
 		}
 		merged = append(merged, sp)
 	}
-	c.definedScopes = merged
+	return merged
 }
 
 // recordShape reports whether a value arm is `Name {…}` naming a record, which the walk
