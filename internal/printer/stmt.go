@@ -88,8 +88,7 @@ func (p *printer) stmt(s ast.Stmt, ind int) {
 		p.constDecl(x, ind)
 	case *ast.RecordDecl:
 		p.w("record " + x.Name + "(" + p.params(x.Fields) + ")")
-		// A default holding a comment is written as it stands, comment and all.
-		p.skip(x.Pos().Offset, x.End().Offset)
+		p.skipDefaults(x.Fields)
 	case *ast.EnumDecl:
 		p.enumDecl(x, ind)
 	case ast.Expr:
@@ -119,8 +118,7 @@ func (p *printer) enumDecl(x *ast.EnumDecl, ind int) {
 		p.w(v.Name)
 		if len(v.Fields) > 0 {
 			p.w("(" + p.params(v.Fields) + ")")
-			// A default holding a comment is written as it stands, comment and all.
-			p.skip(v.Pos().Offset, v.End().Offset)
+			p.skipDefaults(v.Fields)
 		}
 		line := v.End().Line
 		p.trailing(line)
@@ -132,6 +130,21 @@ func (p *printer) enumDecl(x *ast.EnumDecl, ind int) {
 	p.leading(x.Stop.Offset, ind+1)
 	p.tab(ind)
 	p.w("}")
+}
+
+// skipDefaults drops the comments inside the field defaults just written that mustFlat
+// copied from the source, comment and all: the ones with no flat form. A comment in a
+// default that did flatten, between two fields or after the name was not written, and
+// stays for leading() or leftovers() to place.
+func (p *printer) skipDefaults(fields []ast.Param) {
+	for _, f := range fields {
+		if f.Default == nil {
+			continue
+		}
+		if _, ok := p.flat(f.Default); !ok {
+			p.skip(f.Default.Pos().Offset, f.Default.End().Offset)
+		}
+	}
 }
 
 func (p *printer) keywordValue(kw string, x ast.Expr, ind int) {

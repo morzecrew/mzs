@@ -217,6 +217,13 @@ func TestFormat(t *testing.T) {
 		{"an exported enum", "export enum E {A}", "export enum E { A }\n"},
 		{"a comment in a variant's default", "enum E {\n  A(xs = [1, # keep\n    2])\n  B\n}", "enum E {\n    A(xs = [1, # keep\n    2])\n    B\n}\n"},
 		{"a comment in a record's default", "record R(xs = [1, # keep\n    2])", "record R(xs = [1, # keep\n    2])\n"},
+		// Only a default copied as it stands carries its comment; any other comment in a
+		// field list is placed after it, as before.
+		{"a comment between a record's fields", "record R(a, # c\n  b)", "record R(a, b)\n# c\n"},
+		{"a comment in a record default that flattens", "record R(a = 1 + # c\n  2)", "record R(a = 1 + 2)\n# c\n"},
+		{"a comment between a variant's fields", "enum E {\n  A(a, # c\n    b)\n  B\n}", "enum E {\n    A(a, b)\n    # c\n    B\n}\n"},
+		{"a comment after a variant's paren", "enum E {\n  A( # c\n    a)\n}", "enum E {\n    A(a)\n    # c\n}\n"},
+		{"a comment in a variant default that flattens", "enum E {\n  A(a = 1 + # c\n    2)\n}", "enum E {\n    A(a = 1 + 2)\n    # c\n}\n"},
 		{"an enum in a one-line block", "fn f() { enum E { A }; A() }", "fn f() { enum E { A }; A() }\n"},
 		{"a record pattern is written as one", "record M(a)\nmatch m { M{ a } -> a; M{} -> 0 }", "record M(a)\nmatch m { M {a} -> a; M {} -> 0 }\n"},
 		{"a call that reads both ways keeps its closure spelling", "match x { choose{it} -> 1 }", "match x { choose { it } -> 1 }\n"},
