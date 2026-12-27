@@ -368,6 +368,10 @@ func TestEnumGuardBindingLeavesMatchUnchecked(t *testing.T) {
 	if got := evOK(t, evInterp(), src, nil).Inspect(); got != "nil" {
 		t.Errorf("guard binding A: %s, want nil", got)
 	}
+	src = "enum E { A, B }\nfn f(s) {\n  match s {\n    A if ([A] := [false]; false) -> 1\n    A -> 2\n    B -> 3\n  }\n}\nf(A())"
+	if got := evOK(t, evInterp(), src, nil).Inspect(); got != "nil" {
+		t.Errorf("guard destructuring into A: %s, want nil", got)
+	}
 	src = "enum E { A, B }\nfn f(s) {\n  match s {\n    A if (x := false) -> 1\n    B -> 3\n  }\n}\nf(A())"
 	if _, err := evInterp().Compile("t.mzs", src); err == nil || !strings.Contains(err.Error(), "does not cover A") {
 		t.Errorf("guard binding another name: err = %v, want the coverage error", err)

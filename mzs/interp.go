@@ -1810,8 +1810,8 @@ func (c *compiler) checkCoverage(n *ast.MatchExpr) {
 	}
 }
 
-// writesAny reports whether an assignment anywhere in x has one of names among its
-// targets. Every identifier in a target counts, an index or a field's receiver included:
+// writesAny reports whether an assignment anywhere in x, a destructuring one included,
+// has one of names among its targets. Every identifier in a target counts, an index or a field's receiver included:
 // the answer may only err towards "yes".
 func writesAny(x ast.Node, names map[string]bool) bool {
 	found := false
@@ -1819,8 +1819,15 @@ func writesAny(x ast.Node, names map[string]bool) bool {
 		if found {
 			return false
 		}
-		if a, ok := m.(*ast.AssignExpr); ok {
-			ast.Walk(a.Target, func(t ast.Node) bool {
+		var target ast.Node
+		switch a := m.(type) {
+		case *ast.AssignExpr:
+			target = a.Target
+		case *ast.DestructureAssign:
+			target = a.Pattern
+		}
+		if target != nil {
+			ast.Walk(target, func(t ast.Node) bool {
 				if id, ok := t.(*ast.Ident); ok && names[id.Name] {
 					found = true
 				}
