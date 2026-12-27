@@ -419,32 +419,20 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 	// constructor runs its field defaults when called. One called on the spot, as in
 	// `{ … }()`, runs now instead, so only what it builds in turn is looked for.
 	//
-	// An async one's body runs later, as a task, unless the call is awaited on the spot:
-	// `.await` waits for the task before the next default binds. A local binding named
-	// await would take that call over (§8.7), so the rule holds only while no `await`
-	// name appears in the unit.
-	awaitFree := true
-	ast.Walk(file, func(m ast.Node) bool {
-		if id, ok := m.(*ast.Ident); ok && id.Name == "await" {
-			awaitFree = false
-		}
-		return awaitFree
-	})
+	// An async one's body runs later, as a task, even when the call is awaited on the
+	// spot: a parameter, a local or a host function named await can take `.await` over
+	// (§8.7), so the analysis does not count on it.
 	deferred := func(x ast.Node, add func(ast.Node)) {
 		var visit func(ast.Node) bool
 		// call walks what calling t runs at once and adds what it leaves for later. It
 		// reports false when t's callee is not a literal called on the spot.
-		call := func(t *ast.CallExpr, awaited bool) bool {
+		call := func(t *ast.CallExpr) bool {
 			now, later, ok := calledNow(t.Fn)
 			if !ok {
 				return false
 			}
 			if later != nil {
-				if awaited {
-					now = append(now, later)
-				} else {
-					add(later)
-				}
+				add(later)
 			}
 			for _, a := range t.Args {
 				now = append(now, a)
@@ -463,13 +451,7 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 				add(m)
 				return false
 			case *ast.CallExpr:
-				return !call(t, false)
-			case *ast.MethodCall:
-				if t.Name == "await" && awaitFree && len(t.Args) == 0 && len(t.Named) == 0 {
-					if inner, ok := t.Recv.(*ast.CallExpr); ok && call(inner, true) {
-						return false
-					}
-				}
+				return !call(t)
 			}
 			return true
 		}
