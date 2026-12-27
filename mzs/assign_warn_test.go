@@ -329,33 +329,43 @@ func TestAwaitTakenOverByHost(t *testing.T) {
 	}
 	// One interpreter, the same name and source: a registration that changes what
 	// `.await` reaches must not hand back the program compiled before it.
-	s := New(DefaultOptions())
-	host := func() { s.Register("await", 1, func(c *Ctx, args []Value) (Value, error) { return args[0], nil }) }
-	for i, step := range []struct {
-		change func()
-		want   string // the assign-outward count, or the compile error
-	}{
-		{func() {}, "0"},
-		{host, "1"},
-		// Unregister removes the task method too, so `.await` no longer resolves.
-		{func() { s.Unregister("await") }, "w.mzs:3:53: name: undefined method 'await'"},
-		{host, "1"},
-	} {
-		step.change()
-		got := ""
-		if prog, err := s.Compile("w.mzs", src); err != nil {
-			got = err.Error()
-		} else {
-			n := 0
-			for _, w := range prog.Warnings() {
-				if w.Code == "assign-outward" {
-					n++
-				}
-			}
-			got = strconv.Itoa(n)
+	// Under StrictWarnings the warning is the compile error instead.
+	const promoted = "w.mzs:3:40: syntax: '=' assigns to 'k' declared outside this function; use ':=' for a local"
+	for _, strict := range []bool{false, true} {
+		o := DefaultOptions()
+		o.StrictWarnings = strict
+		warned := "1"
+		if strict {
+			warned = promoted
 		}
-		if got != step.want {
-			t.Errorf("step %d: got %q, want %q", i, got, step.want)
+		s := New(o)
+		host := func() { s.Register("await", 1, func(c *Ctx, args []Value) (Value, error) { return args[0], nil }) }
+		for i, step := range []struct {
+			change func()
+			want   string // the assign-outward count, or the compile error
+		}{
+			{func() {}, "0"},
+			{host, warned},
+			// Unregister removes the task method too, so `.await` no longer resolves.
+			{func() { s.Unregister("await") }, "w.mzs:3:53: name: undefined method 'await'"},
+			{host, warned},
+		} {
+			step.change()
+			got := ""
+			if prog, err := s.Compile("w.mzs", src); err != nil {
+				got = err.Error()
+			} else {
+				n := 0
+				for _, w := range prog.Warnings() {
+					if w.Code == "assign-outward" {
+						n++
+					}
+				}
+				got = strconv.Itoa(n)
+			}
+			if got != step.want {
+				t.Errorf("strict %v, step %d: got %q, want %q", strict, i, got, step.want)
+			}
 		}
 	}
 }
