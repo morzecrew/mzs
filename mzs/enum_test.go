@@ -298,6 +298,8 @@ func TestReadExportsFollowsTheLastDeclaration(t *testing.T) {
 		{"enum E { A }\nrecord E(x)\nexport E\n", "", "x"},
 		{"enum E { A }\nfn E() { 1 }\nexport E\n", "", ""},
 		{"record E(x)\nenum E { A }\nexport E\n", "E", ""},
+		{"enum X { E(x) }\nfn E(cb) { cb(7) }\nexport E\n", "", ""},
+		{"record E(x)\nexport fn E() { 1 }\n", "", ""},
 	} {
 		recs, enums, err := readExports(func(from, path string) (string, string, error) { return path, tc.src, nil }, "", "m")
 		if err != nil {

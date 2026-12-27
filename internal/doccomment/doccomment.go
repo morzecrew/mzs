@@ -147,7 +147,9 @@ func Extract(prog *ast.Program, src string, comments []lexer.Comment) []Item {
 		return nil
 	}
 	docs := Index(comments)
-	runes := []rune(src)
+	// The lexer drops a leading byte-order mark before it counts offsets, so the text they
+	// index has to drop it too.
+	runes := []rune(strings.TrimPrefix(src, "\ufeff"))
 	exported := map[string]bool{}
 	for _, s := range prog.Stmts {
 		if e, ok := s.(*ast.ExportDecl); ok {

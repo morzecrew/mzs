@@ -431,6 +431,15 @@ func TestSignatureHelpLeavesTheEnumsDocToTheEnum(t *testing.T) {
 	if h == nil || len(h.Signatures) != 1 || h.Signatures[0].Documentation == nil || h.Signatures[0].Documentation.Value != "Round." {
 		t.Errorf("a variant on its own line: signature help = %+v, want its doc", h)
 	}
+	// A second variant on that line has no line of its own above it, in the token reading
+	// of a file that does not parse as in doccomment.Parse.
+	h = sigAt(t, "enum Shape {\n  ## Round.\n  Circle(r), Rect(w) }\nRect(", 3, 5)
+	if h == nil || len(h.Signatures) != 1 || h.Signatures[0].Label != "Rect(w)" {
+		t.Fatalf("a variant sharing a line: signature help = %+v, want Rect(w)", h)
+	}
+	if d := h.Signatures[0].Documentation; d != nil && d.Value != "" {
+		t.Errorf("a variant sharing a line: documentation = %q, want none", d.Value)
+	}
 }
 
 func TestNoSignatureHelpOutsideACall(t *testing.T) {

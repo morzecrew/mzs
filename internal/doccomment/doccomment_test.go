@@ -2,6 +2,7 @@ package doccomment
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -189,5 +190,21 @@ func TestVariantsSharingALine(t *testing.T) {
 	}
 	if len(items) != 3 || items[1].Doc != "Round." || items[2].Doc != "" {
 		t.Errorf("items = %+v, want Circle documented and Rect not", items)
+	}
+}
+
+// The lexer drops a byte-order mark before it counts offsets, so the defaults a signature
+// quotes are read from the text without it.
+func TestSignaturesAfterAByteOrderMark(t *testing.T) {
+	items, err := Parse("t.mzs", "\ufeffenum E { V(x=42) }\nfn f(a = 1) { a }\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, it := range items {
+		got = append(got, it.Sig)
+	}
+	if want := "enum E { V(x = 42) }|V(x = 42)|fn f(a = 1)"; strings.Join(got, "|") != want {
+		t.Errorf("signatures = %q, want %q", strings.Join(got, "|"), want)
 	}
 }

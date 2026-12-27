@@ -1310,6 +1310,26 @@ func TestConstInHoverAndOutline(t *testing.T) {
 	}
 }
 
+// The lexer drops a byte-order mark before it counts offsets, so the outline's details
+// read the defaults they quote from the text without it.
+func TestEnumOutlineAfterAByteOrderMark(t *testing.T) {
+	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(uri, "\ufeffenum E { V(x=42) }\n"),
+		msg("textDocument/documentSymbol", 2, map[string]any{"textDocument": map[string]any{"uri": uri}}),
+		msg("exit", nil, nil),
+	)
+	var syms []documentSymbol
+	into(t, s.reply(2)["result"], &syms)
+	var got []string
+	for _, sym := range syms {
+		got = append(got, sym.Detail)
+	}
+	if want := "enum E { V(x = 42) },E.V(x = 42)"; strings.Join(got, ",") != want {
+		t.Errorf("details = %v, want %s", got, want)
+	}
+}
+
 // An enum is in the outline with each of its variants after it, under the editor's enum
 // and enum-member kinds, and completion offers them the same way (RFC 0005).
 func TestEnumIsInTheOutline(t *testing.T) {

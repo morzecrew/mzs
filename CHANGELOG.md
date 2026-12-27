@@ -67,6 +67,11 @@ variants that the compiler checks.
   variants, and refuses to rename a function to `variants` where an enum would answer
   `.variants` instead.
 
+**Fixed.**
+
+- `mzs doc`, hover, signature help and the outline no longer misquote parameter defaults in a
+  file that starts with a byte-order mark (`fn f(a = 1)` read as `fn f(a =  )`).
+
 The RFC's open questions were settled as proposed or on the conservative side: a guarded
 arm does not count toward coverage, a fieldless variant is a constructor rather than a
 value, and `Shape.parse` is left out.

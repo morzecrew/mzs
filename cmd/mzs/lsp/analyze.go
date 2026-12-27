@@ -319,7 +319,7 @@ func (d *document) declare(stmt ast.Stmt, add func(decl)) {
 	case *ast.EnumDecl:
 		// The enum, then each variant: a variant binds its constructor in this scope as
 		// a `record` does, so it is declared here as much as the enum's name is.
-		rs := []rune(d.text)
+		rs := []rune(strings.TrimPrefix(d.text, "\ufeff"))
 		add(decl{
 			name:      x.Name,
 			detail:    doccomment.EnumSig(x, rs),
