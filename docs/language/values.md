@@ -306,8 +306,8 @@ enum stands, as a `record` would. A top-level enum hoists with all of its varian
 a constructor, so `Shape(1)` is `type: Shape is an enum, not a constructor: build one of its
 variants (Circle, Rect, Empty)`.
 
-**The checked match.** A `match` whose arms all name variants of one enum, and which has no
-`else`, must name every variant:
+**The checked match.** A `match` with a subject whose arms all name variants of one enum, and
+which has no `else`, must name every variant:
 
 ```
 fn area(s) {
@@ -322,8 +322,9 @@ fn area(s) {
 Only a **bare, unguarded** variant arm covers its variant, because only it matches every
 value of that variant: a `Circle {r}` arm falls through on a circle whose `r` was deleted,
 and `Circle if s.r > 0` falls through when the guard is false. Write the pattern arm first
-and a bare `Circle ->` after it. An arm naming the enum itself (`Shape -> …`) covers every
-variant. With an `else`, a literal arm, or variants of two enums, the match is an ordinary
+and a bare `Circle ->` after it. An unguarded arm naming the enum itself (`Shape -> …`) covers
+every variant. Without a subject, with an `else`, a literal arm, or variants of two enums, the
+match is an ordinary
 one and is not checked — and so it is where a local or another declaration has taken over a
 variant's or the enum's name.
 
