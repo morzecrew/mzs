@@ -1648,8 +1648,10 @@ declared name (§8.17).
 It is a function value only so that no tenth kind is needed (§7.1): `type(Shape)` is
 `"function"`, it prints as `#<enum Shape>`, and calling it is `type: Shape is an enum, not a
 constructor: build one of its variants (Circle, Rect, Empty)`. A module may `export enum …`,
-which exports the enum and every variant; `shapes.Shape` written without parentheses reads
-the member rather than calling it, since an enum cannot be called.
+which exports the enum and every variant. `shapes.Shape` reads the member rather than
+calling it, since an enum cannot be called; `shapes.Shape()` is the same expression, as
+`x.f` and `x.f()` always are (§8.7), so it reads the member too. Given arguments, it is a
+call, and refused as above.
 
 **The checked `match`.** A `match` *with a subject* and *without `else`*, whose every arm
 pattern is a variant of one enum — bare (`Circle`) or a record shape (`Circle {r}`, §8.15),

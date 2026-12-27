@@ -215,6 +215,8 @@ func TestFormat(t *testing.T) {
 		{"an enum across lines is one variant a line", "enum Shape {\n Circle(r), Rect(w,h)\n  Empty }", "enum Shape {\n    Circle(r)\n    Rect(w, h)\n    Empty\n}\n"},
 		{"an enum keeps its comments", "enum Shape { # kinds\n  Circle(r) # round\n  # none\n  Empty\n}", "enum Shape {\n    # kinds\n    Circle(r)  # round\n    # none\n    Empty\n}\n"},
 		{"an exported enum", "export enum E {A}", "export enum E { A }\n"},
+		{"a comment in a variant's default", "enum E {\n  A(xs = [1, # keep\n    2])\n  B\n}", "enum E {\n    A(xs = [1, # keep\n    2])\n    B\n}\n"},
+		{"a comment in a record's default", "record R(xs = [1, # keep\n    2])", "record R(xs = [1, # keep\n    2])\n"},
 		{"an enum in a one-line block", "fn f() { enum E { A }; A() }", "fn f() { enum E { A }; A() }\n"},
 		{"a record pattern is written as one", "record M(a)\nmatch m { M{ a } -> a; M{} -> 0 }", "record M(a)\nmatch m { M {a} -> a; M {} -> 0 }\n"},
 		{"a call that reads both ways keeps its closure spelling", "match x { choose{it} -> 1 }", "match x { choose { it } -> 1 }\n"},

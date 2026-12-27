@@ -130,6 +130,10 @@ type Result struct {
 	// Errors is how many errors the compile reported; a tool may refuse to act on a
 	// file the compiler could not make sense of.
 	Errors int
+	// Checked says, for each `match` with a subject in the order the compile pass met
+	// them, whether it is checked over an enum (RFC 0005) — and over which: the enum's
+	// declaration site, or the zero Pos. A rename must leave every entry as it was.
+	Checked []token.Pos
 }
 
 // Recorder collects a Result while the compile pass runs.

@@ -55,9 +55,9 @@ variants that the compiler checks.
   `type: match over Shape got string` (or `got Color.Red` for another enum's variant)
   instead of yielding `nil`. A match is left unchecked, as an ordinary match, where a
   variant or the enum is reached through a name the compiler cannot pin down: a local that
-  shadows it, or a second enum, `record` or `fn` of that name in its scope.
+  shadows it, or another enum, `record` or `fn` of that name anywhere in the file.
 - **Across modules.** `export enum …` exports the enum and every variant. `shapes.Shape`
-  written without parentheses reads the enum rather than calling it, and under
+  (and `shapes.Shape()`, the same expression) reads the enum rather than calling it, and under
   `Options.CompileIncludes` the variants' fields and `.variants` resolve in the importer.
 - **Tooling.** `mzs fmt` keeps an enum written on one line on one line and otherwise writes
   one variant to a line with its comments. `mzs doc`, hover and completion show the enum

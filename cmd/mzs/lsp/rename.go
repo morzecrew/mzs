@@ -1293,6 +1293,12 @@ func (n *names) check(b *resolve.Binding, newName string, edits []textEdit) *ren
 			return refuse("the '%s' on line %d may run before the binding exists, and the builtin '%s' would answer it until then", u.Name, u.Pos.Line, newName)
 		}
 	}
+	// A name can shadow a variant, or stop shadowing one, without changing what any name
+	// refers to; it still turns a checked match into an ordinary one or back (RFC 0005).
+	// Which enum is checked is compared by its place among the bindings.
+	if !sameChecked(n.res, res) {
+		return refuse("renaming '%s' to '%s' would change whether a match is checked over its enum", b.Name, newName)
+	}
 	m := &names{d: n.d, res: res, uses: after}
 	m.link()
 	bind, group := bijection{}, bijection{}
@@ -1313,6 +1319,32 @@ func (n *names) check(b *resolve.Binding, newName string, edits []textEdit) *ren
 		}
 	}
 	return nil
+}
+
+// sameChecked reports whether two compiles of one file, before and after a rename, check
+// the same matches over the same enums. The enum is told by its declaration's index
+// among the bindings, which a rename does not reorder, since its position moves.
+func sameChecked(before, after *resolve.Result) bool {
+	if len(before.Checked) != len(after.Checked) {
+		return false
+	}
+	index := func(r *resolve.Result, at token.Pos) int {
+		if !at.IsValid() {
+			return -1
+		}
+		for i, b := range r.Bindings {
+			if b.Pos == at {
+				return i
+			}
+		}
+		return -2
+	}
+	for i := range before.Checked {
+		if index(before, before.Checked[i]) != index(after, after.Checked[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // bijection pairs bindings of the text before a rename with bindings after it, and

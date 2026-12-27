@@ -88,6 +88,8 @@ func (p *printer) stmt(s ast.Stmt, ind int) {
 		p.constDecl(x, ind)
 	case *ast.RecordDecl:
 		p.w("record " + x.Name + "(" + p.params(x.Fields) + ")")
+		// A default holding a comment is written as it stands, comment and all.
+		p.skip(x.Pos().Offset, x.End().Offset)
 	case *ast.EnumDecl:
 		p.enumDecl(x, ind)
 	case ast.Expr:
@@ -117,6 +119,8 @@ func (p *printer) enumDecl(x *ast.EnumDecl, ind int) {
 		p.w(v.Name)
 		if len(v.Fields) > 0 {
 			p.w("(" + p.params(v.Fields) + ")")
+			// A default holding a comment is written as it stands, comment and all.
+			p.skip(v.Pos().Offset, v.End().Offset)
 		}
 		line := v.End().Line
 		p.trailing(line)

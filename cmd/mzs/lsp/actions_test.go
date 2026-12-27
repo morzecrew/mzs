@@ -282,6 +282,10 @@ func TestSignatureHelp(t *testing.T) {
 		{"declared below the call", "f(1, \nfn f(a, b) { a }\n", 0, 5,
 			"fn f(a, b)", []string{"a", "b"}, 1, ""},
 		{"record", "record P(x, y)\np = P(1, ", 1, 9, "record P(x, y)", []string{"x", "y"}, 1, ""},
+		// A half-written call does not parse; a variant is still read off the tokens.
+		{"variant in a call being typed", "## Kinds.\nenum Shape {\n  ## Round.\n  Circle(r, s = f(1))\n  Empty\n}\nCircle(1, ", 6, 10,
+			"Circle(r, s = f(1))", []string{"r", "s = f(1)"}, 1, "Round."},
+		{"variant in a file that parses", "enum Shape { Circle(r), Empty }\nx = Circle(", 1, 11, "Circle(r)", []string{"r"}, 0, ""},
 		{"builtin", "range(0, ", 0, 9, "range(a: int, b: int = nil, step: int = 1) -> array",
 			[]string{"a: int", "b: int = nil", "step: int = 1"}, 1, ""},
 		{"rest parameter", "println(1, 2, 3, ", 0, 17, "println(*args) -> nil", []string{"*args"}, 0, ""},
@@ -452,6 +456,35 @@ func TestSignatureHelpForAnIncludedModule(t *testing.T) {
 	}
 	if doc := h.Signatures[0].Documentation; doc == nil || doc.Value != "Total of a cart." {
 		t.Errorf("documentation = %+v, want the summary line", doc)
+	}
+}
+
+// An included enum's variants have signature help; the enum, which cannot be called, has
+// none (RFC 0005).
+func TestSignatureHelpForAnIncludedEnum(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "shapes.mzs"), []byte("export enum Shape { Circle(r), Empty }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	main := pathToURI(filepath.Join(dir, "main.mzs"))
+	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(main, "include shapes from \"./shapes.mzs\"\na = shapes.Circle(\nb = shapes.Shape(\n"),
+		at("textDocument/signatureHelp", main, 2, 1, 18),
+		at("textDocument/signatureHelp", main, 3, 2, 17),
+		msg("exit", nil, nil),
+	)
+	var h signatureHelp
+	into(t, s.reply(2)["result"], &h)
+	if len(h.Signatures) != 1 || h.Signatures[0].Label != "Circle(r)" {
+		t.Errorf("signature help for a variant = %+v, want Circle(r)", h)
+	}
+	if r := s.reply(3)["result"]; r != nil {
+		var e signatureHelp
+		into(t, r, &e)
+		if len(e.Signatures) != 0 {
+			t.Errorf("signature help for the enum = %+v, want none", e)
+		}
 	}
 }
 

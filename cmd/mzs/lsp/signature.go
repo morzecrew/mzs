@@ -175,7 +175,8 @@ func signatureFor(d *document, c call, at int) (signature, bool) {
 	if c.recv != "" {
 		if items, _, ok := includedItems(d, c.recv); ok {
 			for _, it := range items {
-				if it.Name == c.name && it.Sig != "" {
+				// An enum is no candidate here either: calling one is refused (RFC 0005).
+				if it.Name == c.name && it.Sig != "" && it.Kind != doccomment.KindEnum {
 					return signature{info: scriptSignature(it.Sig, it.Doc)}, true
 				}
 			}
@@ -647,8 +648,9 @@ func paramName(label string) string {
 // its doc comment. A file that parses is read through internal/doccomment, as `mzs doc`
 // reads it. A file being typed — and a file with a call half written in it is one —
 // does not parse, so then the declarations are read off the tokens instead: every
-// `fn name(` and `record Name(` outside any braces, signature as written, with the `##`
-// comment directly above it.
+// `fn name(` and `record Name(` outside any braces, and every `Variant(` directly inside
+// a top-level `enum Name {` (RFC 0005), signature as written, with the `##` comment
+// directly above it.
 func fileSignatures(d *document) []doccomment.Item {
 	if items, err := doccomment.Parse(d.name(), d.text); err == nil {
 		return items
@@ -657,7 +659,7 @@ func fileSignatures(d *document) []doccomment.Item {
 	docs := doccomment.Index(comments)
 	rs := []rune(d.text)
 	var out []doccomment.Item
-	depth := 0
+	depth, inEnum := 0, false
 	for i := 0; i+2 < len(toks); i++ {
 		t := toks[i]
 		switch t.Kind {
@@ -666,6 +668,29 @@ func fileSignatures(d *document) []doccomment.Item {
 			continue
 		case token.RBRACE:
 			depth--
+			if depth == 0 {
+				inEnum = false
+			}
+			continue
+		}
+		if depth == 0 && t.Kind == token.IDENT && t.Value == "enum" && toks[i+1].Kind == token.IDENT && toks[i+2].Kind == token.LBRACE {
+			inEnum = true
+			continue
+		}
+		if depth == 1 && inEnum && t.Kind == token.IDENT && toks[i+1].Kind == token.LPAREN {
+			end := closingParen(toks, i+1)
+			if end < 0 {
+				continue
+			}
+			if from, to := toks[i+1].Pos.Offset, toks[end].End.Offset; from >= 0 && to <= len(rs) && from <= to {
+				out = append(out, doccomment.Item{
+					Name: t.Value,
+					Kind: doccomment.KindVariant,
+					Sig:  t.Value + string(rs[from:to]),
+					Doc:  docs.Above(t.Pos.Line),
+				})
+			}
+			i = end
 			continue
 		}
 		if depth != 0 || toks[i+1].Kind != token.IDENT || toks[i+2].Kind != token.LPAREN {

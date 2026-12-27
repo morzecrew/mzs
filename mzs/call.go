@@ -772,6 +772,11 @@ func (e ev) shadowingFunc(n *ast.MethodCall, recv Value, args []Value, named nam
 	if rt := recv.recordType(); rt.Has(n.Name) {
 		return Nil(), false, nil
 	}
+	// An enum answers `.variants` itself, ahead of any function of that name, as a record
+	// answers its fields (RFC 0005).
+	if n.Name == "variants" && recv.enumOf() != nil {
+		return Nil(), false, nil
+	}
 	fv, ok := Nil(), false
 	if n.Local {
 		// A binding that does not hold a function is not a candidate: `count = 0` must
@@ -841,6 +846,9 @@ func (e ev) dispatch(recv Value, name string, args []Value, named namedArgs, pos
 		}
 		if len(args) > 0 {
 			return Nil(), argErrorf("'variants' of %s takes no arguments, got %d", et.Name, len(args))
+		}
+		if err := e.rs.allocCollection(len(et.Variants), len(et.Variants)); err != nil {
+			return Nil(), err
 		}
 		names := et.names()
 		out := make([]Value, len(names))

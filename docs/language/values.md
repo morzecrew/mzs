@@ -328,7 +328,7 @@ one and is not checked — and so it is where a local or another declaration has
 variant's or the enum's name.
 
 Because its arms claim to be every variant, a checked match that no arm takes raises rather
-than giving `nil`:
+than giving `nil`. With `area` complete — an `Empty -> 0` arm added, and still no `else`:
 
 ```
 area("circle")          # type: match over Shape got string

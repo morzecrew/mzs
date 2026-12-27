@@ -360,6 +360,9 @@ type compiler struct {
 	// loop or `try` variable. It is what lets a method call compiled before the binding
 	// still try it at run time (§8.7), the way a prefix call reaches it by name.
 	bound map[string]bool
+	// decls counts the `fn`, `record` and `enum` declarations of each name in the unit, at
+	// any depth: a checked match needs its enum and variants declared once (RFC 0005).
+	decls map[string]int
 
 	// rec, when set, is told which binding every name reaches (internal/resolve), for
 	// the language server's references and rename. A normal compile leaves it nil.
@@ -409,8 +412,10 @@ func (c *compiler) collectFields(file *ast.Program) {
 // a method call needs answered: `fn g(x) { x.upper }; upper = { … }; g("a")` reaches the
 // closure as `upper(x)` would. The set over-approximates on purpose — a name bound
 // anywhere is looked up at run time, and only a value that is a function there wins.
+//
+// It also counts, in c.decls, the declarations of each name anywhere in the unit.
 func (c *compiler) collectBound(file *ast.Program) {
-	c.bound = map[string]bool{}
+	c.bound, c.decls = map[string]bool{}, map[string]int{}
 	params := func(ps []ast.Param) {
 		for _, p := range ps {
 			c.bound[p.Name] = true
@@ -422,7 +427,17 @@ func (c *compiler) collectBound(file *ast.Program) {
 			c.bound[d.Name] = true
 		case *ast.FnDecl:
 			c.bound[d.Name] = true
+			c.decls[d.Name]++
 			params(d.Params)
+		case *ast.RecordDecl:
+			// A record is a function value too, `export record` included, which does not
+			// hoist: `x.len` must reach `record len(n)` as `len(x)` does. An enum's
+			// variants are records, and the walk reaches them here.
+			c.bound[d.Name] = true
+			c.decls[d.Name]++
+		case *ast.EnumDecl:
+			c.bound[d.Name] = true
+			c.decls[d.Name]++
 		case *ast.FuncLit:
 			params(d.Params)
 		case *ast.ForExpr:
@@ -1742,9 +1757,15 @@ func (c *compiler) checkCoverage(n *ast.MatchExpr) {
 		}
 	}
 	// A variant whose name here reaches something else — a local, or a declaration that
-	// replaced it — cannot be named in an arm, so the match cannot be held to it.
+	// replaced it — cannot be named in an arm, so the match cannot be held to it. Nor can
+	// one that any other declaration in the unit shares a name with: a body that runs
+	// before the match may replace it, and which bodies run first is not the compile
+	// pass's to know. The enum's own name is held to the same rule.
+	if c.decls[enum.Name] > 1 {
+		return
+	}
 	for _, v := range enum.Variants {
-		if c.recordDecl(v.Name) != v {
+		if c.recordDecl(v.Name) != v || c.decls[v.Name] > 1 {
 			return
 		}
 	}
@@ -2438,6 +2459,13 @@ func (c *compiler) expr(x ast.Expr) ast.Expr {
 	case *ast.MatchExpr:
 		n.Subject = c.expr(n.Subject)
 		c.checkCoverage(n)
+		if c.rec != nil && n.Subject != nil {
+			var at token.Pos
+			if n.Enum != nil {
+				at = n.Enum.NamePos
+			}
+			c.rec.Checked = append(c.rec.Checked, at)
+		}
 		for i := range n.Arms {
 			arm := &n.Arms[i]
 			c.recordArm(arm, n.Subject != nil)

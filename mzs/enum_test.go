@@ -110,6 +110,7 @@ func TestEnumCoverage(t *testing.T) {
 		{"an enum replacing a record of its name makes it unchecked", "fn f(s) { match s { Two -> 1 } }\nrecord Two(x)\nenum Two { X }", ""},
 		{"a fn replacing a variant makes it unchecked", "fn f(s) { match s { Circle -> 1; Rect -> 2 } }\nfn Circle() { 1 }", ""},
 		{"a fn replacing the enum makes it unchecked", "fn Shape() { 1 }\nfn f(s) { match s { Shape -> 1 } }", ""},
+		{"a later body's declaration of a variant makes it unchecked", "fn f(s) { match s { Circle -> 1 } }\nfn h() { fn Rect() { 0 } }", ""},
 		{"a nested fn replacing a variant makes it unchecked", "fn f(s) {\n  enum In { A, B }\n  fn A() { 1 }\n  match s { B -> 1 }\n}", ""},
 		{"an enum replacing a variant makes it unchecked", "enum Circle { Round }\nfn f(s) { match s { Rect -> 1; Empty -> 2 } }\nfn g(s) { match s { Circle -> 1 } }", ""},
 		{"a nested enum is checked in its scope", "fn f(s) {\n  enum In { A, B }\n  match s { A -> 1 }\n}", "9:3: syntax: match over In does not cover B"},
@@ -148,16 +149,21 @@ func TestEnumCheckedMatchRaises(t *testing.T) {
 			t.Errorf("f(%s) raised at %d:%d, want the match at 7:11", tt.arg, e.Line, e.Col)
 		}
 	}
-	// A record of the variant's name from somewhere else is not that variant.
+	// A record of a variant's name declared anywhere else in the file is not that
+	// variant, and it makes the match an ordinary one: no arm takes it, and it is nil.
 	src := shapeDecl + "fn f(s) { match s { Circle -> 1; Rect -> 2; Empty -> 3 } }\nfn g() { Circle := 0; record Circle(r); Circle(1) }\nf(g())"
-	if e := evErr(t, evInterp(), src, nil); e.Msg != "match over Shape got Circle" {
-		t.Errorf("a look-alike record raised %q, want %q", e.Msg, "match over Shape got Circle")
+	if got := evOK(t, evInterp(), src, nil); !got.IsNil() {
+		t.Errorf("a look-alike record = %s, want nil", got.Inspect())
 	}
 	// A name another declaration replaced is an ordinary match's arm again, at the top
 	// level and in a block, in either order, whatever replaced it.
 	for _, src := range []string{
 		"enum Shape { A, B }\nrecord Shape(x)\nmatch A() { Shape -> 1 }",
 		"fn g() {\n  enum In { A }\n  record In(x)\n  match A() { In -> 1 }\n}\ng()",
+		// A body that runs before the match replaces a variant, though compiled after it.
+		"enum E { A, B }\nfn f(s) { match s { A -> 1; B -> 2 } }\nfn replace() { fn A() { 0 } }\nreplace()\nf(\"x\")",
+		"enum E { A, B }\nfn f(s) { match s { A -> 1; B -> 2 } }\nfn replace() { record B(y) }\nreplace()\nf(\"x\")",
+		"enum E { A, B }\nfn f(s) { match s { E -> 1 } }\nfn replace() { fn E() { 0 } }\nreplace()\nf(\"x\")",
 		"fn g() {\n  record In(x)\n  enum In { A }\n  match 5 { In -> 1 }\n}\ng()",
 		"fn g() {\n  fn In() { 1 }\n  enum In { A }\n  match 5 { In -> 1 }\n}\ng()",
 	} {
@@ -293,5 +299,35 @@ func TestEnumRedeclarationIsWarned(t *testing.T) {
 	ws := prog.Warnings()
 	if len(ws) != 1 || ws[0].Msg != "'E' is an enum declared at 1:6; this enum replaces it" {
 		t.Errorf("warnings = %+v, want the one assign-to-declaration warning", ws)
+	}
+}
+
+// `.variants` is the enum's own answer: a function the program declares under that name
+// does not take it, while `variants(E)` still calls that function. The array it builds is
+// held to Options.MaxCollection like any other.
+func TestEnumVariantsPrecedenceAndLimit(t *testing.T) {
+	src := "enum E { A, B }\nfn variants(x) { 123 }\n[E.variants, variants(E)]"
+	if got := evOK(t, evInterp(), src, nil).Inspect(); got != `[["A","B"],123]` {
+		t.Errorf("E.variants beside fn variants = %s, want [[\"A\",\"B\"],123]", got)
+	}
+	_, err := New(Options{MaxCollection: 2}).Eval(context.Background(), "enum E { A, B, C }\nE.variants", nil)
+	if err == nil || !strings.Contains(err.Error(), "limit") {
+		t.Errorf("three variants under MaxCollection 2: err = %v, want a limit error", err)
+	}
+	if _, err := New(Options{MaxCollection: 3}).Eval(context.Background(), "enum E { A, B, C }\nE.variants", nil); err != nil {
+		t.Errorf("three variants under MaxCollection 3: %v", err)
+	}
+}
+
+// A method call compiled before an `export enum` or `export record` reaches its
+// constructor at run time, as the prefix call does (§8.7): neither hoists.
+func TestExportedConstructorsAnswerMethodCalls(t *testing.T) {
+	for _, src := range []string{
+		"fn f(x) { x.len }\nexport enum E { len(n) }\nf([1, 2]).n",
+		"fn f(x) { x.len }\nexport record len(n)\nf([1, 2]).n",
+	} {
+		if got := evOK(t, evInterp(), src, nil).Inspect(); got != "[1,2]" {
+			t.Errorf("%q = %s, want [1,2]: x.len reaches the constructor as len(x) does", src, got)
+		}
 	}
 }
