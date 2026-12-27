@@ -1,0 +1,79 @@
+# 55 — slices: open-ended range indexes on text and lists.
+#
+#   mzs examples/55_slices.mzs
+#
+# "Everything after the first" and "the first n" are the commonest slices. As the whole
+# index of `x[…]`, a range may leave a bound out (RFC 0006): `x[a..]` runs to the last
+# element, and `x[..b]` and `x[..<b]` start at the first. Each bound is resolved against the
+# length first, so a negative one counts from the end, and a bound past either end clamps:
+# a slice is never nil and never an error.
+#
+#   for i in 1.. { … }
+#   # syntax: an endless range is not a value; for a counter write seq { (i) -> i + 1 }
+
+fn show(label, v) { println("${label.ljust(40)}→ ${v.inspect}") }
+
+println("=== a log, cut into pieces ===")
+println("")
+
+log = <<~LOG
+  2026-12-27 09:14:02 INFO  boot finished
+  2026-12-27 09:14:07 WARN  disk 91% full
+  2026-12-27 09:15:30 ERROR upload failed: timeout
+  2026-12-27 09:15:31 INFO  retry scheduled
+  2026-12-27 09:16:00 INFO  upload done
+LOG
+
+lines = log.lines
+show("lines.len", lines.len)
+show("lines[-2..]: the last two", lines[-2..].map { it[20..] })
+
+entry = lines[2]
+show("entry[..9]: the date", entry[..9])
+show("entry[11..<19]: the time", entry[11..<19])
+show("entry[26..]: the message", entry[26..])
+
+println("")
+println("=== a header row and the rows after it ===")
+println("")
+
+rows = ["sku,qty", "A1,3", "B2,12", "C3,1"]
+header = rows[0]
+body = rows[1..]
+show("header", header)
+show("body", body)
+show("body[..<-1]: all but the last", body[..<-1])
+
+println("")
+println("=== names and extensions ===")
+println("")
+
+fn stem(name) {
+    parts = name.split(".")
+    parts.len == 1 ? name : parts[..<-1].join(".")
+}
+fn ext(name) {
+    parts = name.split(".")
+    parts.len == 1 ? "" : parts[-1]
+}
+for f in ["report.final.pdf", "notes.txt", "Makefile"] {
+    show("stem/ext of ${f.inspect}", [stem(f), ext(f)])
+}
+
+println("")
+println("=== pages of a list ===")
+println("")
+
+items = (1..11).array
+size = 4
+for p in 0..<(items.len + size - 1) / size {
+    show("page ${p + 1}", items[p * size..][..<size])
+}
+
+println("")
+println("=== bounds clamp ===")
+println("")
+
+show("\"abc\"[5..]", "abc"[5..])
+show("[1, 2, 3][..-9]", [1, 2, 3][..-9])
+show("[1, 2, 3][0..-1]: the whole array", [1, 2, 3][0..-1])

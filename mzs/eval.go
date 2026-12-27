@@ -1,6 +1,7 @@
 package mzs
 
 import (
+	"math"
 	"slices"
 	"strings"
 
@@ -552,6 +553,11 @@ func (e ev) spreadDict(d *OrderedDict, s *ast.Splat) error {
 // evalRange builds the lazy range of §8.6. String endpoints are not supported and a
 // descending range is empty rather than an error.
 func (e ev) evalRange(n *ast.RangeExpr) (Value, error) {
+	if n.Lo == nil || n.Hi == nil {
+		// Only a read's index may leave a bound out; as an assignment's target the open
+		// range would be a value, and there is no endless range (RFC 0006).
+		return Nil(), e.at(typeErrorf("an open range is only the index of a read: x[a..] and x[..b] select a slice and cannot be assigned"), n.OpPos)
+	}
 	lo, err := e.evalOpt(n.Lo)
 	if err != nil {
 		return Nil(), err
@@ -1855,6 +1861,10 @@ func (e ev) evalIndex(n *ast.IndexExpr) (Value, error) {
 	if err != nil {
 		return Nil(), err
 	}
+	if r, ok := n.Index.(*ast.RangeExpr); ok && n.Index2 == nil && (r.Lo == nil || r.Hi == nil) {
+		v, err := e.openRangeIndex(recv, r)
+		return v, e.at(err, n.Lbrack)
+	}
 	i, err := e.eval(n.Index)
 	if err != nil {
 		return Nil(), err
@@ -1887,12 +1897,7 @@ func (e ev) index(recv, i, i2 Value, has2 bool) (Value, error) {
 		}
 		if i.Kind() == KRange {
 			r := i.rng()
-			start := int(r.Lo)
-			n := r.Len()
-			if start < 0 {
-				start += recv.Len()
-			}
-			return e.slice(recv, start, n)
+			return e.rangeSlice(recv, r.Lo, r.Hi, r.Excl, false, false)
 		}
 		if !i.IsNum() {
 			// A match array answers to its named groups too (§8.4); every other array
@@ -1909,6 +1914,69 @@ func (e ev) index(recv, i, i2 Value, has2 bool) (Value, error) {
 		return recv.Index(int(i.Int())), nil
 	}
 	return Nil(), typeErrorf("cannot index %s", recv.Kind())
+}
+
+// openRangeIndex is `x[a..]`, `x[..b]` and `x[..<b]` (RFC 0006): a range index with one
+// bound left out, which runs to the end or from the start. It never builds a range value,
+// because there is no endless range: the bound is resolved against the receiver.
+func (e ev) openRangeIndex(recv Value, r *ast.RangeExpr) (Value, error) {
+	switch recv.Kind() {
+	case KString, KArray, KRange:
+	case KNil:
+		return Nil(), typeErrorf("cannot index nil")
+	default:
+		return Nil(), typeErrorf("an open range indexes a string, an array or a range, not %s", recv.Kind())
+	}
+	bound := r.Lo
+	if bound == nil {
+		bound = r.Hi
+	}
+	m := e.rs.rootMark()
+	e.rs.hold(recv)
+	b, err := e.eval(bound)
+	e.rs.rootReset(m)
+	if err != nil {
+		return Nil(), err
+	}
+	if !b.IsNum() {
+		return Nil(), e.at(typeErrorf("a range needs an integer bound, got %s", b.Kind()), r.OpPos)
+	}
+	if r.Lo == nil {
+		return e.rangeSlice(recv, 0, b.Int(), r.Exclusive, true, false)
+	}
+	return e.rangeSlice(recv, b.Int(), 0, false, false, true)
+}
+
+// rangeSlice is `x[a..b]`, `x[a..<b]` and the open forms (§8.8, RFC 0006). Each bound is
+// resolved against the length first, a negative one counting from the end as a negative
+// scalar index does, and only then is the slice taken; a bound past either end clamps,
+// so a selection that is empty is "" or [] and never an error or nil. loOpen starts at
+// the first element and hiOpen runs through the last.
+func (e ev) rangeSlice(recv Value, lo, hi int64, excl, loOpen, hiOpen bool) (Value, error) {
+	n := int64(recv.Len())
+	if loOpen {
+		lo = 0
+	} else if lo < 0 {
+		lo += n
+	}
+	if hiOpen {
+		hi = n - 1
+	} else {
+		if hi < 0 {
+			hi += n
+		}
+		if excl {
+			if hi == math.MinInt64 {
+				return e.slice(recv, 0, 0)
+			}
+			hi--
+		}
+	}
+	lo = max(lo, 0)
+	lo = min(lo, n)
+	hi = max(hi, -1)
+	hi = min(hi, n-1)
+	return e.slice(recv, int(lo), int(max(hi-lo+1, 0)))
 }
 
 // slice is `x[i, n]`: n runes of a String or n elements of an Array. A negative count

@@ -508,6 +508,7 @@ type TernaryExpr struct {
 }
 
 // RangeExpr is `a..b` and `a..<b` (Exclusive). The operator is non-associative (§5.1).
+// As the whole index of `x[…]`, one bound may be nil: `x[a..]` and `x[..b]` (RFC 0006).
 type RangeExpr struct {
 	Lo        Expr
 	Hi        Expr
@@ -890,7 +891,12 @@ func (n *RangeExpr) End() token.Pos {
 	if n.Hi != nil {
 		return nodeEnd(n.Hi)
 	}
-	return n.OpPos
+	// `x[a..]` (RFC 0006) ends with its operator.
+	w := 2
+	if n.Exclusive {
+		w = 3
+	}
+	return token.Pos{Offset: n.OpPos.Offset + w, Line: n.OpPos.Line, Col: n.OpPos.Col + w}
 }
 
 func (n *AssignExpr) Pos() token.Pos { return nodePos(n.Target) }

@@ -180,6 +180,7 @@ func TestFormat(t *testing.T) {
 		{"two minus signs keep one", "x = - -y", "x = - -y\n"},
 		{"a range has no spaces", "x = 1 .. 10", "x = 1..10\n"},
 		{"an exclusive range keeps its <", "x = 1..<10", "x = 1..<10\n"},
+		{"an open range index", "x = xs[ 1 .. ] + s[ ..<n ] + s[..-2]", "x = xs[1..] + s[..<n] + s[..-2]\n"},
 		{"a method with no arguments drops its parens", "x = s.upper()", "x = s.upper\n"},
 		{"a method with named arguments keeps them", "x = s.f(a = 1)", "x = s.f(a = 1)\n"},
 		{"a trailing closure stays outside", "x = xs.map { it }", "x = xs.map { it }\n"},

@@ -190,21 +190,25 @@ func TestPosString(t *testing.T) {
 }
 
 // A node whose optional child is missing still has to answer Pos and End, because a
-// diagnostic asks before it knows how the node was built. The parser cannot make these
-// shapes today — `..5` and `1..` are syntax errors — but the accessors are written to
-// survive them, and an unguarded one would be a nil dereference inside the error path,
-// the worst possible place for a panic (A7).
+// diagnostic asks before it knows how the node was built. A range index may leave out one
+// bound (`x[a..]`, `x[..b]`, RFC 0006); a range with neither is a shape only a rewrite
+// could make. The accessors are written to survive all of them, and an unguarded one would
+// be a nil dereference inside the error path, the worst possible place for a panic (A7).
 func TestPositionsWithMissingChildren(t *testing.T) {
-	op := token.Pos{Line: 3, Col: 7}
+	op := token.Pos{Offset: 6, Line: 3, Col: 7}
+	afterDots := token.Pos{Offset: 8, Line: 3, Col: 9}
+	afterDotsLt := token.Pos{Offset: 9, Line: 3, Col: 10}
 
 	bare := &ast.RangeExpr{OpPos: op}
 	if got := bare.Pos(); got != op {
 		t.Errorf("RangeExpr with no bounds: Pos() = %s; want the operator at %s",
 			ast.PosString(got), ast.PosString(op))
 	}
-	if got := bare.End(); got != op {
-		t.Errorf("RangeExpr with no bounds: End() = %s; want the operator at %s",
-			ast.PosString(got), ast.PosString(op))
+	if got := bare.End(); got != afterDots {
+		t.Errorf("RangeExpr with no bounds: End() = %+v; want just past '..' at %+v", got, afterDots)
+	}
+	if got := (&ast.RangeExpr{OpPos: op, Exclusive: true}).End(); got != afterDotsLt {
+		t.Errorf("exclusive RangeExpr with no bounds: End() = %+v; want just past '..<' at %+v", got, afterDotsLt)
 	}
 
 	// A method call always has a receiver in a parsed tree; when a rewrite drops one,

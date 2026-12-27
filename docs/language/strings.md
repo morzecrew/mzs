@@ -146,6 +146,9 @@ Length, indexing, slicing, `chars` and `reverse` all work on runes.
 "привет"[0]                   # п
 "привет"[-1]                  # т
 "привет"[1, 3]                # рив     — start, count
+"привет"[1..3]                # рив     — first and last index
+"привет"[2..]                 # ивет    — to the end
+"привет"[..<-1]               # приве   — all but the last rune
 "привет".slice(1, 3)          # рив
 "привет"[10]                  # nil     — out of range, not an error
 "abc".chars                   # ["a","b","c"]

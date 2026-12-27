@@ -1,6 +1,6 @@
 # RFC 0006 — Open-ended ranges and slices
 
-**Status:** Draft · **Area:** language · **Depends on:** — · **Audit:** L12
+**Status:** Landed (#N) · **Area:** language · **Depends on:** — · **Audit:** L12
 
 ## Summary
 
@@ -92,3 +92,26 @@ closed form changes `xs[0..-1]` from `[]` to the whole array (§21.4, changelog 
 `internal/parser` (index trailer only), an `OpenRange` AST node, the range-index path in
 `mzs/eval.go` (resolve bounds against the length instead of materialising the range),
 `internal/printer`, SPEC §8.8 (a `x[a..b]` column).
+
+## As landed
+
+**#N, 0.10.0** implements the design above in full: the index trailer in `internal/parser`
+reads `x[..b]`, `x[..<b]` and (where the `]` follows) `x[a..]`; a `RangeExpr` with a nil
+bound stands for the open form; `mzs/eval.go` resolves both forms of a range index against
+the length in one place (`rangeSlice`) instead of materialising the range; the printer
+needed no change. Decisions:
+
+* **The open question** (assigning through an open slice) stays out of scope, as proposed:
+  `xs[1..] = v` is a type error (`an open range is only the index of a read`), not a
+  syntax error, because the parser reads the target before it knows an `=` follows.
+* **An empty selection is `[]` or `""`, never `nil`.** The closed form used to give `nil`
+  for a start past the end (`[1,2,3][5..6]`); "out-of-range bounds clamp" makes that `[]`
+  too, and the CHANGELOG lists it with the B7 change under §21.4. The two-argument form
+  `x[i, n]` keeps its `nil`.
+* **A bound before the start clamps** (`[1,2,3][-5..1]` is `[1,2]`). The old path wrapped
+  a negative start twice and answered `[2,3]`.
+* **An open range in a two-argument index** (`xs[1.., 2]`) is refused with its own
+  message, since the RFC makes the open forms legal only as the whole index.
+* **An open range on a dict** is a type error rather than `nil`: a closed range on a dict
+  is a key lookup that finds nothing, but the open form has no value to look up.
+

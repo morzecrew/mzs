@@ -215,6 +215,8 @@ needs hashable elements, because a dict key does:
 [1,2,3,1].take_while { it < 3 }   # [1,2]
 [1,2,3,1].drop_while { it < 3 }   # [3,1]
 [1,2,3,4][1..2]                   # [2,3] — a range index also slices
+[1,2,3,4][1..]                    # [2,3,4] — to the end
+[1,2,3,4][..<-1]                  # [1,2,3] — all but the last
 ```
 
 ## Zipping

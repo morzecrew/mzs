@@ -103,6 +103,11 @@ type parser struct {
 	// closure.
 	header int
 
+	// openEnd says the expression being read is the whole of a one-argument index, at
+	// its own bracket depth, where a range may leave out its upper bound because the
+	// `]` ends it (RFC 0006). Every other bracket resets it.
+	openEnd bool
+
 	// arm counts the `match` arm patterns we are inside at bracket depth zero (§5.3).
 	// While it is non-zero a `->` closes the pattern, so `(1) -> { … }` is an arm and
 	// not the arrow function of §4.1 — the same kind of rule as header's, over the
@@ -123,17 +128,22 @@ type parser struct {
 
 // state is what push saves: both counters answer "what does this token close", and
 // both are off inside a bracket, an argument list, an interpolation or a body.
-type state struct{ header, arm int }
+type state struct {
+	header, arm int
+	openEnd     bool
+}
 
 // push saves the positional counters and re-opens ordinary expression position; every
 // descent into a bracket, an argument list, an interpolation or a body does it.
 func (p *parser) push() state {
-	saved := state{header: p.header, arm: p.arm}
-	p.header, p.arm = 0, 0
+	saved := state{header: p.header, arm: p.arm, openEnd: p.openEnd}
+	p.header, p.arm, p.openEnd = 0, 0, false
 	return saved
 }
 
-func (p *parser) pop(saved state) { p.header, p.arm = saved.header, saved.arm }
+func (p *parser) pop(saved state) {
+	p.header, p.arm, p.openEnd = saved.header, saved.arm, saved.openEnd
+}
 
 // Parse lexes and parses src into a program. name is the file name used in
 // diagnostics. On failure it returns a nil program and an error that is either a
@@ -1390,6 +1400,24 @@ func (p *parser) parseRangeTail(lo ast.Expr) ast.Expr {
 		p.advance()
 		exclusive = true
 	}
+	if p.openEnd && p.kind() == token.RBRACKET {
+		// `x[a..]`: from a to the last element (RFC 0006). There is no bound left to
+		// exclude, so `x[a..<]` is refused rather than read as `x[a..]`.
+		if exclusive {
+			p.errorAt(op.Pos, "an open range ends at the last element; write x[a..]")
+		}
+		return &ast.RangeExpr{Lo: lo, Exclusive: exclusive, OpPos: op.Pos}
+	}
+	if p.openEnd && p.kind() == token.COMMA {
+		p.errorAt(op.Pos, "an open range is the whole index: write x[a..] or x[..b], not x[a.., n]")
+		return &ast.RangeExpr{Lo: lo, Exclusive: exclusive, OpPos: op.Pos}
+	}
+	if p.endsOperand() {
+		// Outside an index a range needs both bounds: the lazy, endless counter is seq
+		// (§12.14), and a second spelling for it would be an alias (RFC 0006).
+		p.errorAt(op.Pos, "an endless range is not a value; for a counter write seq { (i) -> i + 1 }")
+		return &ast.RangeExpr{Lo: lo, Exclusive: exclusive, OpPos: op.Pos}
+	}
 	hi := p.parseBinary(token.PrecRange + 1)
 	rng := &ast.RangeExpr{Lo: lo, Hi: hi, Exclusive: exclusive, OpPos: op.Pos}
 	p.checkRangeTrailer(rng)
@@ -1536,10 +1564,29 @@ func (p *parser) parseIndexTail(x ast.Expr) ast.Expr {
 	lb := p.advance().Pos
 	saved := p.push()
 	p.skipNewlines()
-	idx := p.parseExpr()
+	var idx ast.Expr
+	if k := p.kind(); k == token.DOTDOT || k == token.DOTLT {
+		// `x[..b]` and `x[..<b]`: a range from the start (RFC 0006). It is legal only
+		// here, as the whole index; the bound is an operand of the range level.
+		op := p.advance()
+		hi := p.parseBinary(token.PrecRange + 1)
+		idx = &ast.RangeExpr{Hi: hi, Exclusive: op.Kind == token.DOTLT, OpPos: op.Pos}
+		if token.IsNonAssoc(p.kind()) {
+			p.errorAt(p.cur().Pos, "range operator is non-associative")
+			p.advance()
+			p.parseBinary(token.PrecRange + 1)
+		}
+	} else {
+		p.openEnd = true
+		idx = p.parseExpr()
+		p.openEnd = false
+	}
 	var idx2 ast.Expr
 	p.skipNewlines()
 	if p.accept(token.COMMA) {
+		if r, ok := idx.(*ast.RangeExpr); ok && (r.Lo == nil || r.Hi == nil) {
+			p.errorAt(r.OpPos, "an open range is the whole index: write x[a..] or x[..b], not x[a.., n]")
+		}
 		p.skipNewlines()
 		idx2 = p.parseExpr()
 		p.skipNewlines()
@@ -1779,6 +1826,12 @@ func (p *parser) parsePrimary() ast.Expr {
 	case token.POW:
 		p.errorAt(t.Pos, "unexpected '**': a spread of a dict stands only in a call or a dict literal")
 		p.advance()
+		return &ast.NilLit{Start: t.Pos, Stop: t.End}
+	case token.DOTDOT, token.DOTLT:
+		// `..5` outside an index: only `x[..b]` may leave the lower bound out (RFC 0006).
+		p.errorAt(t.Pos, "a range needs both bounds outside an index; x[..b] slices from the start")
+		p.advance()
+		p.parseBinary(token.PrecRange + 1)
 		return &ast.NilLit{Start: t.Pos, Stop: t.End}
 	}
 	p.errorAt(t.Pos, "unexpected %s", describe(t))
@@ -2891,6 +2944,19 @@ func isRegexLit(e ast.Expr) bool { _, ok := e.(*ast.RegexLit); return ok }
 // checkRangeTrailer is §4.5 rule 2: `0..5.map { … }` formally means `0..(5.map { … })`,
 // so a numeric literal carrying a trailer on the right of a range is rejected. The
 // restriction is deliberately narrow — `0..xs.len` and `0..n.abs` mean what they say.
+// endsOperand says the current token cannot begin the right operand of a binary
+// operator: a closing bracket, a separator, the end of the line or file, or the `{` that
+// closes a control-flow header (§3.11).
+func (p *parser) endsOperand() bool {
+	switch p.kind() {
+	case token.RBRACKET, token.RPAREN, token.RBRACE, token.COMMA, token.NEWLINE, token.EOF:
+		return true
+	case token.LBRACE:
+		return p.header > 0
+	}
+	return false
+}
+
 func (p *parser) checkRangeTrailer(rng *ast.RangeExpr) {
 	x, trailers := rng.Hi, 0
 	for {

@@ -1558,6 +1558,15 @@ func TestParseErrors(t *testing.T) {
 			"an arrow function's body is braced: (x) -> { x * 2 }, or write the closure { (x) -> x * 2 }", 1, 9},
 		{"async has one spelling", "f = async (x) -> { x }", "an async function is written `async fn(a, b) { … }`", 1, 5},
 		{"a literal dict key takes an arrow", "{1: 2}", "a dict key that is not a string takes '->', not ':'", 1, 3},
+		{"an open range has no bound to exclude", "xs[1..<]", "an open range ends at the last element; write x[a..]", 1, 5},
+		{"an endless range is not a value", "for i in 1.. { }", "an endless range is not a value; for a counter write seq { (i) -> i + 1 }", 1, 11},
+		{"an endless range in parentheses", "x = (1..)", "an endless range is not a value; for a counter write seq { (i) -> i + 1 }", 1, 7},
+		{"an open range inside an index's array", "xs[[1..]]", "an endless range is not a value; for a counter write seq { (i) -> i + 1 }", 1, 6},
+		{"a range from the start outside an index", "x = ..5", "a range needs both bounds outside an index; x[..b] slices from the start", 1, 5},
+		{"an open range with a count", "xs[1.., 2]", "an open range is the whole index: write x[a..] or x[..b], not x[a.., n]", 1, 5},
+		{"a range from the start with a count", "xs[..1, 2]", "an open range is the whole index: write x[a..] or x[..b], not x[a.., n]", 1, 4},
+		{"an open range in a call's argument", "f(1..)", "an endless range is not a value; for a counter write seq { (i) -> i + 1 }", 1, 4},
+		{"a range from the start is non-associative", "xs[..1..2]", "range operator is non-associative", 1, 7},
 		{"a computed dict key takes a colon", "{a: 1, (k) -> 2}", "a computed dict key takes ':', not '->': write (k): v", 1, 12},
 		{"a dict entry needs a separator", "{a: 1, \"b\" 2}", "expected ':' or '->' in dict entry, found 2", 1, 12},
 		{"a body may not take parameters", "if c { (x) -> x }", "the body of if body cannot declare parameters", 1, 9},
@@ -1920,5 +1929,44 @@ func TestDictFollowsWithAndWithoutEOF(t *testing.T) {
 		if got := DictFollows(toks[:len(toks)-1]); got != want {
 			t.Errorf("%q without EOF = %v, want %v", src, got, want)
 		}
+	}
+}
+
+// TestOpenRangeIndex is RFC 0006: as the whole index, a range may leave out one bound,
+// and the node's span still covers the operator.
+func TestOpenRangeIndex(t *testing.T) {
+	tests := []struct {
+		src       string
+		lo, hi    bool
+		exclusive bool
+		end       int
+	}{
+		{"xs[1..]", true, false, false, 6},
+		{"xs[a + 1..]", true, false, false, 10},
+		{"xs[..2]", false, true, false, 6},
+		{"xs[..<-1]", false, true, true, 8},
+		{"xs[\n  1..\n]", true, false, false, 9},
+	}
+	for _, tt := range tests {
+		t.Run(tt.src, func(t *testing.T) {
+			prog, err := Parse("t.mzs", tt.src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ix, ok := prog.Stmts[0].(*ast.ExprStmt).X.(*ast.IndexExpr)
+			if !ok {
+				t.Fatalf("%q is %T, want an index", tt.src, prog.Stmts[0].(*ast.ExprStmt).X)
+			}
+			r, ok := ix.Index.(*ast.RangeExpr)
+			if !ok {
+				t.Fatalf("%q's index is %T, want a range", tt.src, ix.Index)
+			}
+			if (r.Lo != nil) != tt.lo || (r.Hi != nil) != tt.hi || r.Exclusive != tt.exclusive {
+				t.Errorf("%q = lo %v hi %v exclusive %v", tt.src, r.Lo != nil, r.Hi != nil, r.Exclusive)
+			}
+			if got := r.End().Offset; got != tt.end {
+				t.Errorf("%q's range ends at %d, want %d", tt.src, got, tt.end)
+			}
+		})
 	}
 }

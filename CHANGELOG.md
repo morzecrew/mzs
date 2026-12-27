@@ -28,6 +28,30 @@ everything since.
 
 Nothing yet.
 
+## 0.10.0 — 2026-12-27
+
+RFC 0006: a range index may leave out one bound, and SPEC §8.8 now specifies the range
+index it never listed.
+
+**Added.**
+
+- **`x[a..]`, `x[..b]` and `x[..<b]`.** As the whole index of a String, an Array or a Range,
+  a range may leave a bound out: `"hello"[1..]` is `"ello"`, `xs[..<-1]` all but the last
+  element, `lines[-2..]` the last two. There is no endless range value: `for i in 1.. { }`,
+  `(1..)` and `x = ..5` are syntax errors that point at `seq` and `x[..b]`, `xs[a..<]` says
+  to write `xs[a..]`, and `xs[a.., n]` says an open range is the whole index. An open range
+  is only read: `xs[1..] = v` is a type error, as is an open range on a dict.
+
+**Breaking (SPEC §21.4).** A range index resolves each bound against the length first, and
+only then takes the slice (audit B7). Until now the range was built first and the bounds
+resolved after, which no program can have wanted:
+
+- `xs[0..-1]` is the whole array, not `[]`; `"hello"[1..-1]` is `"ello"`, not `""`.
+- A range past the end selects `[]` or `""`, not `nil`: `[1, 2, 3][5..6]` is `[]`. The
+  two-argument form keeps its answer, so `[1, 2, 3][5, 2]` is still `nil`.
+- A bound before the start clamps: `[1, 2, 3][-5..1]` is `[1, 2]`, not `[2, 3]` (the old
+  path wrapped a negative start twice).
+
 ## 0.9.0 — 2026-12-27
 
 RFC 0005: `enum`, a closed set of record shapes under one name, and a `match` over its

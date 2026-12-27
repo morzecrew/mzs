@@ -17,7 +17,7 @@ points back to, plus the defects that need a fix rather than a design.
 | [0003](0003-record-field-assignment.md) | Record fields: `m.amount = 5`, and `.field` across modules — **landed** (#26, #27) | language | S | P1 |
 | [0004](0004-const-bindings.md) | `const` — a binding that cannot be reassigned — **landed** (#46, #47, #49): the `const` statement, the `fn`/`record` and outward-`=` warnings, and from 0.8.0 the `fn`/`record` write error | language | S | P2 |
 | [0005](0005-enum.md) | `enum` — a closed set of record shapes, and a `match` that is checked — **landed** (#50) | language | M | P2 |
-| [0006](0006-open-ended-ranges.md) | Open-ended ranges and slices: `xs[1..]`, `xs[..3]` | language | S | P2 |
+| [0006](0006-open-ended-ranges.md) | Open-ended ranges and slices: `xs[1..]`, `xs[..3]` — **landed** (#N) | language | S | P2 |
 | [0007](0007-labelled-loops.md) | Labelled `break` and `next` | language | S | P3 |
 | [0008](0008-strict-number-parsing.md) | `parse_int` / `parse_float` — a conversion that can say no — **landed** (#22) | stdlib | S | P1 |
 | [0009](0009-error-traces.md) | Error traces: the call stack a script and a person can read — **landed** (#20) | language, CLI | S | P1 |
@@ -84,5 +84,5 @@ Statuses: **Draft** (written, not agreed) → **Accepted** (agreed, not built) �
 **Draft** except 0011, which has landed (#19) with one piece left; 0019, which has
 partly landed (#37–#40, #43, #44); and 0009 (#20), 0012 (#21), 0008 (#22), 0001 (#23),
 0002 (#24, #25), 0003 (#26, #27), 0013 (#28), 0014 (#29), 0015 (#30), 0017 (#31), 0016
-(#32–#36), 0004 (#46, #47, #49) and 0005 (#50), which have landed; their *As landed* sections record
+(#32–#36), 0004 (#46, #47, #49), 0005 (#50) and 0006 (#N), which have landed; their *As landed* sections record
 what the implementation decided.
