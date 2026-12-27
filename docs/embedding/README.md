@@ -70,8 +70,11 @@ v, err := in.Eval(ctx, `$price.int + 1200`, map[string]mzs.Value{"$price": mzs.S
 
 `Eval` compiles under the fixed name `eval` and runs. `Compile` itself is cached too, keyed
 on `(name, src)`, so calling it twice with the same pair returns the identical `*Program`
-pointer. Set `ProgramCache: -1` to turn the cache off; `0` means "use the default", not
-"disabled".
+pointer, as long as no `Register`, `RegisterModule` or `Unregister` came in between: those
+empty the cache, since the host's names change what a script compiles to. A `*Program`
+kept from before such a call still runs, compiled against the names it saw; compile again
+to check a script against the final setup. Set `ProgramCache: -1` to turn the cache off;
+`0` means "use the default", not "disabled".
 
 ## Concurrency
 
