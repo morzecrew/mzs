@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"mzs/internal/ast"
 	"mzs/internal/rx"
@@ -1861,6 +1862,11 @@ func (e ev) evalIndex(n *ast.IndexExpr) (Value, error) {
 	if err != nil {
 		return Nil(), err
 	}
+	// The receiver stays rooted until the result is built: a slice copies out of it, so
+	// a memory walk while the copy is charged must count both (§14.2).
+	m := e.rs.rootMark()
+	e.rs.hold(recv)
+	defer e.rs.rootReset(m)
 	if r, ok := n.Index.(*ast.RangeExpr); ok && n.Index2 == nil && (r.Lo == nil || r.Hi == nil) {
 		v, err := e.openRangeIndex(recv, r)
 		return v, e.at(err, n.Lbrack)
@@ -1924,10 +1930,7 @@ func (e ev) openRangeIndex(recv Value, r *ast.RangeExpr) (Value, error) {
 	if bound == nil {
 		bound = r.Hi
 	}
-	m := e.rs.rootMark()
-	e.rs.hold(recv)
 	b, err := e.eval(bound)
-	e.rs.rootReset(m)
 	if err != nil {
 		return Nil(), err
 	}
@@ -1981,6 +1984,31 @@ func (e ev) rangeSlice(recv Value, lo, hi int64, excl, loOpen, hiOpen bool) (Val
 	return e.slice(recv, int(lo), int(max(hi-lo+1, 0)))
 }
 
+// runeSlice is s[start:end] counted in runes, with 0 <= start <= end <= the rune count.
+// It finds the byte offsets by walking s, so no rune buffer as wide as s is built; a
+// string that is not valid UTF-8 keeps the decoding path, which turns each bad byte into
+// U+FFFD as it always has.
+func runeSlice(s string, start, end int) string {
+	if start == end {
+		return ""
+	}
+	if !utf8.ValidString(s) {
+		return string([]rune(s)[start:end])
+	}
+	lo, hi, i := len(s), len(s), 0
+	for off := range s {
+		if i == start {
+			lo = off
+		}
+		if i == end {
+			hi = off
+			break
+		}
+		i++
+	}
+	return s[lo:hi]
+}
+
 // slice is `x[i, n]`: n runes of a String or n elements of an Array. A negative count
 // is nil, and the range is clamped to the receiver.
 func (e ev) slice(recv Value, start, count int) (Value, error) {
@@ -1991,13 +2019,11 @@ func (e ev) slice(recv Value, start, count int) (Value, error) {
 	if start < 0 || start > n || count < 0 {
 		return Nil(), nil
 	}
+	// The count is clamped before it is added, so a huge one cannot wrap the end.
+	count = min(count, n-start)
 	end := start + count
-	if end > n {
-		end = n
-	}
 	if recv.Kind() == KString {
-		rs := []rune(recv.Str())
-		return Str(string(rs[start:end])), nil
+		return Str(runeSlice(recv.Str(), start, end)), nil
 	}
 	if err := e.rs.allocCollection(end-start, end-start); err != nil {
 		return Nil(), err

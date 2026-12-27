@@ -52,9 +52,18 @@ resolved after, which no program can have wanted:
 - A bound before the start clamps: `[1, 2, 3][-5..1]` is `[1, 2]`, not `[2, 3]` (the old
   path wrapped a negative start twice).
 
-**Fixed.** Slicing a Range builds only the selected elements. It used to build the whole
-range first, outside `Options.MaxCollection` and the memory budget, so
-`(1..2000000000)[5..7]` allocated two billion elements to return three.
+**Fixed.**
+
+- Slicing a Range builds only the selected elements. It used to build the whole range
+  first, outside `Options.MaxCollection` and the memory budget, so `(1..2000000000)[5..7]`
+  allocated two billion elements to return three.
+- Slicing a String no longer decodes the whole receiver into a rune buffer: an empty
+  selection allocates nothing, and a non-empty one finds its byte offsets by walking the
+  string.
+- A slice's receiver stays counted by the memory budget while the copy is charged, so a
+  temporary array and its full copy cannot together exceed `Options.MaxMemory`.
+- A huge two-argument count clamps instead of wrapping: `"ab"[1, 9223372036854775807]` is
+  `"b"`, not an internal error.
 
 ## 0.9.0 — 2026-12-27
 

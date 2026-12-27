@@ -132,6 +132,9 @@ s = keep.seq; keep = nil
 more = []; for i in 0..40 { more.push("z" * 50000 + i.str) }`},
 		{"a task's own frames", `async fn work() { keep = []; for i in 0..40 { keep.push("x" * 50000 + i.str) }; keep.len }
 work().await`},
+		{"an open slice's receiver", `(1..12000).array[0..].len`},
+		{"a closed slice's receiver", `(1..12000).array[0..-1].len`},
+		{"a two-argument slice's receiver", `(1..12000).array[0, 12000].len`},
 		{"a task's result", `async fn work() { "x" * 2000000 }
 t = work(); t.await
 more = []; for i in 0..10 { more.push("z" * 50000 + i.str) }`},
@@ -453,4 +456,16 @@ try t.timeout(0.001) else (e) -> __open()
 		t.Fatal("the wait did not time out")
 	}
 	wantMemoryError(t, err)
+}
+
+// A slice is charged with its receiver still counted, and a small slice of a receiver
+// that fits still fits: the rooting is for the copy, not a second charge of the source.
+func TestMemoryBudgetAllowsASmallSlice(t *testing.T) {
+	res, err := memRun(t, memInterp(1<<20), `(1..12000).array[11000..].len`, nil)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := res.Value.Int(); got != 1000 {
+		t.Errorf("len = %d, want 1000", got)
+	}
 }

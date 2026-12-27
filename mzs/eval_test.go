@@ -734,6 +734,8 @@ func TestIndexing(t *testing.T) {
 		{"an empty dict is a range bound in a loop header", `n = 0; for i in 1..{}.len { n += 1 }; for i in 0..[{}].len { n += 10 }; n`, "20"},
 		{"a slice of a huge range builds only its elements",
 			`(1..2000000000)[5..7].json + (1..2000000000)[3000000000..].json + (1..2000000000)[..<-1999999998].json`, "[6,7,8][][1,2]"},
+		{"a huge count clamps instead of wrapping",
+			`"ab"[1, 9223372036854775807] + [1, 2][1, 9223372036854775807].json + (1..5)[2, 9223372036854775807].json`, "b[2][3,4,5]"},
 		{"a closed range resolves each bound first", `[1, 2, 3][0..-1].json`, "[1,2,3]"},
 		{"a closed range on a string resolves each bound", `"hello"[1..-1]`, "ello"},
 		{"both bounds negative", `[1, 2, 3][-2..-1].json`, "[2,3]"},
@@ -1887,4 +1889,30 @@ func TestProgramCacheContract(t *testing.T) {
 			t.Errorf("ProgramCache 7 normalized to %d; want 7", got)
 		}
 	})
+}
+
+// TestRuneSlice is the rune-counted substring behind a string slice: it walks the string
+// for byte offsets instead of building a rune buffer as wide as the receiver, and a string
+// that is not valid UTF-8 still turns each bad byte into U+FFFD.
+func TestRuneSlice(t *testing.T) {
+	tests := []struct {
+		s          string
+		start, end int
+		want       string
+	}{
+		{"привет", 1, 4, "рив"},
+		{"привет", 2, 6, "ивет"},
+		{"привет", 0, 0, ""},
+		{"привет", 6, 6, ""},
+		{"a\xffb", 1, 3, "\ufffdb"},
+	}
+	for _, tt := range tests {
+		if got := runeSlice(tt.s, tt.start, tt.end); got != tt.want {
+			t.Errorf("runeSlice(%q, %d, %d) = %q, want %q", tt.s, tt.start, tt.end, got, tt.want)
+		}
+	}
+	big := strings.Repeat("ж", 1_000_000)
+	if n := testing.AllocsPerRun(10, func() { _ = runeSlice(big, 999_990, 1_000_000) }); n != 0 {
+		t.Errorf("runeSlice of a valid string allocated %v times, want 0", n)
+	}
 }
