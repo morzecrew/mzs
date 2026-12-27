@@ -62,6 +62,30 @@ type call struct {
 // A `{` ends the search: the cursor is in a block or a closure body, and a call around
 // the block is not what is being typed. A `{` whose first entry is `key:` is a dict
 // literal, and the search goes on past it.
+// inEnumBody reports whether the name at toks[at] stands directly in the braces of an
+// `enum Name {`, where `Name(` declares a variant instead of calling anything. A name
+// inside an open `(` or `[` — a call in a field's default — is not.
+func inEnumBody(toks []token.Token, at int) bool {
+	depth := 0
+	for j := at - 1; j >= 0; j-- {
+		switch toks[j].Kind {
+		case token.RPAREN, token.RBRACKET, token.RBRACE:
+			depth++
+		case token.LPAREN, token.LBRACKET:
+			if depth == 0 {
+				return false
+			}
+			depth--
+		case token.LBRACE:
+			if depth == 0 {
+				return j >= 2 && toks[j-1].Kind == token.IDENT && toks[j-2].Kind == token.IDENT && toks[j-2].Value == "enum"
+			}
+			depth--
+		}
+	}
+	return false
+}
+
 func enclosingCall(src string) (call, bool) {
 	// The lexer's EOF stays at the end: the scan below ignores it, and every suffix
 	// handed to dictLiteral already carries the sentinel the parser's lookahead stops
@@ -82,6 +106,9 @@ func enclosingCall(src string) (call, bool) {
 			if toks[i].Kind == token.LPAREN && i > 0 && toks[i-1].Kind == token.IDENT {
 				if i > 1 && (toks[i-2].Kind == token.KW_FN || toks[i-2].Kind == token.IDENT && toks[i-2].Value == "record") {
 					return call{}, false // a parameter list being written, not a call
+				}
+				if inEnumBody(toks, i-1) {
+					return call{}, false // a variant's field list being written (RFC 0005)
 				}
 				start := i + 1
 				if lastComma >= 0 {

@@ -455,6 +455,8 @@ func TestNoSignatureHelpOutsideACall(t *testing.T) {
 		// The call reaches the enum, which is refused (RFC 0005), not the builtin range.
 		{"an enum named like a builtin", "enum range { A }\nx = range(0, 1)\n", 1, 10},
 		{"an enum named like a builtin in a call being typed", "enum range { A }\nrange(", 1, 6},
+		{"a variant's field list being written", "enum Shape { Circle(r) }\nenum T {\n  Circle(", 2, 9},
+		{"a variant's field list after another variant", "enum Shape {\n  A(x),\n  Circle(", 2, 9},
 		{"an enum named like a builtin, called as a method", "enum range { A }\nn = 0\nn.range(", 2, 8},
 	} {
 		t.Run(c.name, func(t *testing.T) {
