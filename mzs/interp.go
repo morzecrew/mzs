@@ -88,7 +88,31 @@ func (in *Interp) compilePass(name, src string, file *ast.Program) ([]Warning, e
 // compileRecorded is compilePass telling rec, when it is not nil, which binding each
 // name reaches (internal/resolve).
 func (in *Interp) compileRecorded(name, src string, file *ast.Program, rec *resolve.Recorder) ([]Warning, error) {
-	c := &compiler{in: in, file: name, top: file.Stmts, src: src, rec: rec}
+	warns, redo, err := in.compileOnce(name, src, file, rec, nil)
+	if redo == nil {
+		return warns, err
+	}
+	// A record arm's guard was given the wrong extent before the walk said what its name
+	// reaches (recordShape). The pass has mutated the tree, so compile a fresh parse again,
+	// told the answer this time.
+	again, perr := parser.Parse(name, src)
+	if perr != nil || again == nil {
+		return warns, err
+	}
+	again.File = file.File
+	if rec != nil {
+		*rec = resolve.Recorder{}
+	}
+	warns, _, err = in.compileOnce(name, src, again, rec, redo)
+	*file = *again
+	return warns, err
+}
+
+// compileOnce is one compile pass. armKinds, when set, says for each record-pattern arm
+// with a guard whether its name reaches a record; redo, when not nil, is that answer for
+// every such arm whose guess before the walk was wrong.
+func (in *Interp) compileOnce(name, src string, file *ast.Program, rec *resolve.Recorder, armKinds map[int]bool) ([]Warning, map[int]bool, error) {
+	c := &compiler{in: in, file: name, top: file.Stmts, src: src, rec: rec, armKinds: armKinds}
 	c.collectFields(file)
 	if in.opts.CompileIncludes {
 		c.collectImports(file)
@@ -125,12 +149,12 @@ func (in *Interp) compileRecorded(name, src string, file *ast.Program, rec *reso
 	file.FrameSize = c.scope.size
 	c.pop()
 	if len(c.errs) == 1 {
-		return nil, c.errs[0]
+		return nil, c.redo, c.errs[0]
 	}
 	if len(c.errs) > 0 {
-		return nil, errors.Join(c.errs...)
+		return nil, c.redo, errors.Join(c.errs...)
 	}
-	return c.warns, nil
+	return c.warns, c.redo, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -279,6 +303,10 @@ type compiler struct {
 	// records names every record the unit declares, wherever it does (collectFields):
 	// before the walk resolves `Name {…}`, it is what says the arm may be a record shape.
 	records map[string]bool
+	// armKinds is what an earlier pass found each guarded `Name {…}` arm to be, by the
+	// offset of its pattern; redo collects it where recordShape guessed otherwise.
+	armKinds map[int]bool
+	redo     map[int]bool
 	// named is every name the unit reads by name — an identifier, or a method call that
 	// UFCS may resolve to a function (collectRebinds). A named `fn` called on the spot
 	// whose name is in none of them cannot be called again later.
@@ -379,14 +407,16 @@ func (c *compiler) collectBound(file *ast.Program) {
 // identifier token, so the scan reads the tokens rather than one AST form at a time. Two
 // spellings are not bindings: a method name right after `.` or `?.`, and a call
 // `await(…)`, which is the same method by UFCS — unless `fn` or `record` comes before it,
-// which declares the name. With no source to scan the answer is no.
-func (c *compiler) builtinAwait() bool {
+// which declares the name. A record field named await is not one either: it binds only
+// in that record's own defaults, which collectRebinds treats apart (awaitFields). With no
+// source to scan the answer is no.
+func (c *compiler) builtinAwait(fields map[int]bool) bool {
 	if c.src == "" || c.hasFunc("await") {
 		return false
 	}
 	toks, _ := lexer.Lex(c.file, c.src)
 	for i, t := range toks {
-		if t.Kind != token.IDENT || t.Value != "await" {
+		if t.Kind != token.IDENT || t.Value != "await" || fields[t.Pos.Offset] {
 			continue
 		}
 		var prev token.Token
@@ -413,15 +443,74 @@ func (c *compiler) builtinAwait() bool {
 // of `defined`: such a binding shadows the builtin only for calls inside that scope.
 func (c *compiler) collectRebinds(file *ast.Program) {
 	c.rebound, c.named = map[string]bool{}, map[string]bool{}
-	ast.Walk(file, func(n ast.Node) bool {
+	// awaitFields is where a record declares a field named await, and awaitRecords the
+	// records that do: such a field binds in that record's defaults only.
+	awaitFields, awaitRecords := map[int]bool{}, map[*ast.RecordDecl]bool{}
+	var read func(ast.Node) bool
+	// written walks an assignment's target: a bare name there is written, not read, and
+	// what else the target holds (an index, a field's receiver) is read.
+	var written func(ast.Node)
+	written = func(x ast.Node) {
+		switch t := x.(type) {
+		case *ast.Ident:
+		case *ast.Splat:
+			written(t.X)
+		case *ast.ArrayPattern:
+			for _, el := range t.Elems {
+				written(el)
+			}
+		case *ast.DictPattern:
+			for _, en := range t.Entries {
+				switch {
+				case en.Value == nil:
+				case en.In:
+					ast.Walk(en.Value, read)
+				default:
+					written(en.Value)
+				}
+			}
+		default:
+			ast.Walk(x, read)
+		}
+	}
+	read = func(n ast.Node) bool {
 		switch t := n.(type) {
 		case *ast.Ident:
 			c.named[t.Name] = true
 		case *ast.MethodCall:
 			c.named[t.Name] = true
+		case *ast.ExportDecl:
+			// An exported name is called through the module, later and from elsewhere.
+			for _, name := range t.Names {
+				c.named[name] = true
+			}
+			switch d := t.Decl.(type) {
+			case *ast.FnDecl:
+				c.named[d.Name] = true
+			case *ast.RecordDecl:
+				c.named[d.Name] = true
+			}
+		case *ast.AssignExpr:
+			if t.Op == token.ASSIGN || t.Op == token.DECLARE {
+				written(t.Target)
+				ast.Walk(t.Value, read)
+				return false
+			}
+		case *ast.DestructureAssign:
+			written(t.Pattern)
+			ast.Walk(t.Value, read)
+			return false
+		case *ast.RecordDecl:
+			for _, f := range t.Fields {
+				if f.Name == "await" {
+					awaitFields[f.NamePos.Offset] = true
+					awaitRecords[t] = true
+				}
+			}
 		}
 		return true
-	})
+	}
+	ast.Walk(file, read)
 	var blocks []span
 	var sites []int
 	// fns notes each function's body and parameters, for the deferred defaults a binding
@@ -473,8 +562,8 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 	//
 	// An async one's body runs later, as a task, unless the call is awaited on the spot:
 	// the task method `.await` waits for it before the next default binds.
-	awaited := c.builtinAwait()
-	deferred := func(x ast.Node, add func(ast.Node)) {
+	awaitedAnywhere := c.builtinAwait(awaitFields)
+	deferred := func(x ast.Node, awaited bool, add func(ast.Node)) {
 		var visit func(ast.Node) bool
 		// call walks what calling t runs at once and adds what it leaves for later. It
 		// reports false when t's callee is not a literal called on the spot.
@@ -529,7 +618,7 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 	// (§8.7), so a default sees only those before it: a name reaches the defaults after
 	// its own, any function a default up to and including its own builds (which runs
 	// once every name is bound), and the body, nil for a record.
-	params := func(ps []ast.Param, body *ast.BlockStmt, fields bool) {
+	params := func(ps []ast.Param, body *ast.BlockStmt, fields bool, awaited bool) {
 		seen := false
 		for i, p := range ps {
 			if p.Name != definedName {
@@ -557,7 +646,7 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 				case j > i:
 					in = append(in, q.Default)
 				default:
-					deferred(q.Default, func(m ast.Node) { in = append(in, m) })
+					deferred(q.Default, awaited, func(m ast.Node) { in = append(in, m) })
 				}
 			}
 			within(p.Name, in...)
@@ -620,18 +709,18 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 				fns = append(fns, fnScope{span{d.Body.Pos().Offset, d.Body.End().Offset}, d.Params})
 			}
 			at(d.Name, d.Pos().Offset)
-			params(d.Params, d.Body, false)
+			params(d.Params, d.Body, false, awaitedAnywhere)
 		case *ast.FuncLit:
 			blocks = append(blocks, span{d.Pos().Offset + 1, d.End().Offset})
 			if d.Body != nil {
 				fns = append(fns, fnScope{span{d.Body.Pos().Offset, d.Body.End().Offset}, d.Params})
 			}
-			params(d.Params, d.Body, false)
+			params(d.Params, d.Body, false, awaitedAnywhere)
 		case *ast.RecordDecl:
 			// The same for a constructor's field defaults.
 			blocks = append(blocks, span{d.Pos().Offset + 1, d.End().Offset})
 			at(d.Name, d.Pos().Offset)
-			params(d.Fields, nil, true)
+			params(d.Fields, nil, true, awaitedAnywhere && !awaitRecords[d])
 		case *ast.ForExpr:
 			// A loop's names live in its body only: the iterable runs before they are bound.
 			within(d.KeyVar, d.Body)
@@ -714,7 +803,7 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 					if q.Default == nil {
 						continue
 					}
-					deferred(q.Default, func(m ast.Node) {
+					deferred(q.Default, awaitedAnywhere, func(m ast.Node) {
 						reach[in] = append(reach[in], span{m.Pos().Offset, m.End().Offset})
 					})
 				}
@@ -739,7 +828,9 @@ func (c *compiler) collectRebinds(file *ast.Program) {
 // recordShape reports whether a value arm is `Name {…}` naming a record, which the walk
 // turns into a record shape (recordArm) after collectRebinds has run. Before the walk no
 // scope says what Name reaches there, so a record the unit declares anywhere, or one a
-// module it includes once exports, is taken to be the one meant.
+// module it includes once exports, is taken to be the one meant. Where the walk finds
+// otherwise for an arm with a guard, it compiles the unit again with the answer
+// (armKinds), so a local that shadows the record is honoured too.
 func (c *compiler) recordShape(arm *ast.MatchArm) bool {
 	if arm.Kind != ast.ArmValue || len(arm.Pats) != 1 {
 		return false
@@ -747,6 +838,9 @@ func (c *compiler) recordShape(arm *ast.MatchArm) bool {
 	dp, ok := arm.Pats[0].(*ast.DictPattern)
 	if !ok || dp.Record == nil {
 		return false
+	}
+	if known, ok := c.armKinds[dp.Pos().Offset]; ok {
+		return known
 	}
 	if dp.Module != nil {
 		_, ok := c.imports[dp.Module.Name][dp.Record.Name]
@@ -2422,10 +2516,19 @@ func (c *compiler) recordArm(arm *ast.MatchArm, hasSubject bool) {
 	if arm.Kind != ast.ArmValue {
 		return
 	}
+	guessed := arm.Guard != nil && c.recordShape(arm)
 	for j, pat := range arm.Pats {
 		dp, ok := pat.(*ast.DictPattern)
 		if !ok || dp.Record == nil {
 			continue
+		}
+		// collectRebinds guessed what a guarded arm is before any scope existed; when the
+		// name reaches something else here, the pass must run again with the answer.
+		if found := c.patternRecord(dp) != nil; arm.Guard != nil && len(arm.Pats) == 1 && found != guessed {
+			if c.redo == nil {
+				c.redo = map[int]bool{}
+			}
+			c.redo[dp.Pos().Offset] = found
 		}
 		if c.patternRecord(dp) == nil {
 			arm.Pats[j] = c.notARecord(dp)

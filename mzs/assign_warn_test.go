@@ -99,7 +99,12 @@ func TestAssignWarnings(t *testing.T) {
 		{"a later defined parameter does not reach the defaults of an async fn called at once", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(t = (async fn(x = defined(j).k()((k = 0))) { x })(), defined = fn(v) { true }) {\n  t.await\n}\nf()", nil},
 		{"a later defined parameter does not reach an async fn awaited at once", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = (async fn() { defined(j).k()((k = 0)) })().await, defined = fn(v) { true }) {\n  a\n}\nf()", nil},
 		{"a later defined parameter reaches an async fn awaited with ?.", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = (async fn() { defined(j).k()((k = 0)) })()?.await, defined = fn(v) { true }) {\n  a\n}\nf()", []string{"3:assign-outward"}},
-		{"a later defined parameter reaches an async fn awaited while a field is named await", "k = fn(b) { fn(v) { v } }\nj = 0\nrecord R(await = 1)\nfn f(a = (async fn() { defined(j).k()((k = 0)) })().await, defined = fn(v) { true }) {\n  a\n}\nf()", []string{"4:assign-outward"}},
+		{"a later defined parameter does not reach an async fn awaited while another record's field is named await", "k = fn(b) { fn(v) { v } }\nj = 0\nrecord R(await = 1)\nfn f(a = (async fn() { defined(j).k()((k = 0)) })().await, defined = fn(v) { true }) {\n  a\n}\nf()", nil},
+		{"a later defined field reaches an async fn awaited while its own record has a field named await", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f() {\n  record R(await = fn(t) { t }, a = (async fn() { defined(j).k()((k = 0)) })().await, defined = fn(v) { true })\n  R().a\n}\nf()", []string{"4:assign-outward"}},
+		{"a later defined parameter does not reach a named fn called once while an unrelated name is only written", "k = fn(b) { fn(v) { v } }\nj = 0\nfn other() { g := 1 }\nfn f(a = (fn g() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) {\n  a\n}\nf()", nil},
+		{"a later defined parameter does not reach a named fn called once while a pattern only writes its name", "k = fn(b) { fn(v) { v } }\nj = 0\nfn other() { g, h := [1, 2] }\nfn f(a = (fn g() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) {\n  a\n}\nf()", nil},
+		{"a later defined parameter reaches a named fn called once and read by a compound write", "k = fn(b) { fn(v) { v } }\nj = 0\nfn other() { g := 1\n  g += 1 }\nfn f(a = (fn g() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) {\n  a\n}\nf()", []string{"5:assign-outward"}},
+		{"a later defined parameter reaches a named fn called once whose name is exported", "k = fn(b) { fn(v) { v } }\nj = 0\ng = 1\nexport g\nfn f(a = (fn g() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) {\n  a\n}\nf()", []string{"5:assign-outward", "5:assign-outward"}},
 		{"a later defined parameter reaches an async fn awaited while a pattern binds await", "k = fn(b) { fn(v) { v } }\nj = 0\nmatch [1] { [await] -> 0 }\nfn f(a = (async fn() { defined(j).k()((k = 0)) })().await, defined = fn(v) { true }) {\n  a\n}\nf()", []string{"4:assign-outward"}},
 		{"a later defined parameter does not reach an async fn awaited at once by UFCS", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = await((async fn() { defined(j).k()((k = 0)) })()), defined = fn(v) { true }) {\n  a\n}\nf()", nil},
 		{"a later defined parameter reaches an async fn awaited by UFCS while a fn is named await", "k = fn(b) { fn(v) { v } }\nj = 0\nfn await(t) { t }\nfn f(a = await((async fn() { defined(j).k()((k = 0)) })()), defined = fn(v) { true }) {\n  a\n}\nf()", []string{"4:assign-outward"}},
@@ -113,6 +118,7 @@ func TestAssignWarnings(t *testing.T) {
 		{"a later defined parameter does not reach a named fn called once at once", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = (fn g() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) {\n  a\n}\nf()", nil},
 		{"a later defined parameter reaches a named fn called at once and again by name", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = (fn g() { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) {\n  g()\n}\nf()", []string{"3:assign-outward"}},
 		{"a later defined parameter reaches a named fn called at once and again by UFCS", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = (fn g(x = 0) { defined(j).k()((k = 0)) })(), defined = fn(v) { true }) {\n  1.g\n}\nf()", []string{"3:assign-outward"}},
+		{"a defined bound in a guard of an arm whose name a parameter shadows reaches the enclosing scope", "k = fn(b) { fn(v) { v } }\nj = 0\nrecord R(a)\nfn h(R) {\n  g := fn() { defined(j).k()((k = 0)) }\n  match 1 { R {it} if (defined := fn(v) { true }) != nil -> 0 }\n  g()\n}\nh(fn(c) { 1 })", []string{"5:assign-outward"}},
 		{"a later defined parameter reaches a closure returned by one called at once", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(g = (fn() { fn() { defined(j).k()((k = 0)) } })(), defined = fn(v) { true }) {\n  g()\n}\nf()", []string{"3:assign-outward"}},
 		{"a defined bound in the body shadows in a function a default built", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(g = fn() { defined(j).k()((k = 0)) }) {\n  fn defined(v) { true }\n  g()\n}\nf()", []string{"3:assign-outward"}},
 		{"a defined bound in the body does not reach an immediate default", "k = fn(b) { fn(v) { v } }\nj = 0\nfn f(a = defined(j).k()((k = 0))) {\n  fn defined(v) { true }\n  a\n}\nf()", nil},
@@ -391,5 +397,25 @@ func TestImportedRecordArmGuardStaysInArm(t *testing.T) {
 	code := "include lib from \"lib\"\nk = fn(b) { fn(v) { v } }\nmatch lib.R(1) { lib.R {a} if (defined := 1) > 0 -> 0 }\nfn f() { defined(missing).k()((k = 0)) }\nf()"
 	if _, err := New(o).Compile("w.mzs", code); err != nil {
 		t.Fatalf("compile: %v", err)
+	}
+}
+
+// When the walk finds a guarded `Name {…}` arm to be other than collectRebinds guessed,
+// the unit is compiled again from a fresh parse. The language server's recorder starts
+// over with it, so a name is not recorded twice.
+func TestRecordArmRecompileRecordsOnce(t *testing.T) {
+	src := "record R(a)\nfn h(R) {\n  g := fn() { defined(1) }\n  match 1 { R {it} if (defined := fn(v) { true }) != nil -> 0 }\n  g()\n}\nh(fn(c) { 1 })"
+	res := resolveFor(t, src)
+	if res == nil {
+		t.Fatal("no result")
+	}
+	n := 0
+	for _, b := range res.Bindings {
+		if b.Name == "g" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("bindings of g = %d, want 1", n)
 	}
 }
