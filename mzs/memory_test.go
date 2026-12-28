@@ -376,7 +376,8 @@ func TestMemoryBudgetCutsCopy(t *testing.T) {
 		`$s.split("\n").first`, `$s.split("\n", 2).first`, `$s.lines.first`, `$s.lines.last`,
 		`$s.trim`, `$s.trim_start`, `$s.trim_end`, `$s.chomp`, `$s.chomp("\n")`, `$s.chomp("")`,
 		`$s.chop`, `$s.captures(/(a+)/)[0]`, `$s.captures(/(a+)/)[1]`, `$s.matches(/a+/).first`,
-		`$s.matches(/(a)(a)/).first.first`,
+		`$s.matches(/(a)(a)/).first.first`, `$s[1..10]`, `$s[1..]`, `$s[..10]`, `$s[..<-1]`,
+		`$s[1, 10]`,
 	} {
 		v, err := in.Eval(context.Background(), cut, map[string]Value{"s": Str(src)})
 		if err != nil {

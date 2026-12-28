@@ -2024,7 +2024,8 @@ func (e ev) slice(recv Value, start, count int) (Value, error) {
 	count = min(count, n-start)
 	end := start + count
 	if recv.Kind() == KString {
-		return Str(runeSlice(recv.Str(), start, end)), nil
+		// A proper slice owns its bytes, so the walk charges what it holds (RFC 0011).
+		return Str(ownStr(runeSlice(recv.Str(), start, end), recv.Str())), nil
 	}
 	if err := e.rs.allocCollection(end-start, end-start); err != nil {
 		return Nil(), err

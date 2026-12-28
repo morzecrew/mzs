@@ -59,7 +59,8 @@ resolved after, which no program can have wanted:
   allocated two billion elements to return three.
 - Slicing a String no longer decodes the whole receiver into a rune buffer: an empty
   selection allocates nothing, and a non-empty one finds its byte offsets by walking the
-  string.
+  string. A proper slice copies its bytes, as every other cut does (RFC 0011), so it never
+  keeps a larger receiver alive behind the memory budget's back.
 - A slice's receiver stays counted by the memory budget while the copy is charged, so a
   temporary array and its full copy cannot together exceed `Options.MaxMemory`.
 - A huge two-argument count clamps instead of wrapping: `"ab"[1, 9223372036854775807]` is

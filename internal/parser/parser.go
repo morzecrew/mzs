@@ -2973,7 +2973,7 @@ func (p *parser) endsOperand() bool {
 		}
 		if p.kindAt(i) == token.RBRACE {
 			switch p.kindAt(i + 1) {
-			case token.NEWLINE, token.EOF, token.SEMI, token.RBRACE, token.RPAREN, token.RBRACKET, token.COMMA, token.KW_ELSE:
+			case token.NEWLINE, token.EOF, token.SEMI, token.COLON, token.RBRACE, token.RPAREN, token.RBRACKET, token.COMMA, token.KW_ELSE:
 			default:
 				return false
 			}

@@ -1571,6 +1571,7 @@ func TestParseErrors(t *testing.T) {
 		{"an endless range before an empty body and a semicolon", "for i in 1.. {}; x = 1", "an endless range is not a value; for a counter write seq { (i) -> i + 1 }", 1, 11},
 		{"an endless range before a semicolon", "x = 1..; y = 2", "an endless range is not a value; for a counter write seq { (i) -> i + 1 }", 1, 6},
 		{"an endless range before a ternary's colon", "x = c ? 1.. : 2", "an endless range is not a value; for a counter write seq { (i) -> i + 1 }", 1, 10},
+		{"an endless range before an empty body and a ternary's colon", "x = c ? for i in 1.. {} : 2", "an endless range is not a value; for a counter write seq { (i) -> i + 1 }", 1, 19},
 		{"an endless range before an empty body in a call", "f(for i in 1.. {})", "an endless range is not a value; for a counter write seq { (i) -> i + 1 }", 1, 13},
 		{"an open range inside ??", "xs[0 ?? 1..]", "an open range is the whole index: write x[a..] or x[..b], not an operand of another operator", 1, 10},
 		{"an open range inside a ternary", "xs[c ? 0 : 1..]", "an open range is the whole index: write x[a..] or x[..b], not an operand of another operator", 1, 13},
