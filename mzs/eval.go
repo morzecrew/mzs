@@ -1497,6 +1497,12 @@ func (e ev) assignIndex(n *ast.AssignExpr, t *ast.IndexExpr) (Value, error) {
 	if err != nil {
 		return Nil(), err
 	}
+	// The receiver and the value read from it stay rooted to the end, as a read's are in
+	// evalIndex: a compound form's read can be a slice copied out of a temporary receiver,
+	// and the right side then allocates while both are live (§14.2).
+	m := e.rs.rootMark()
+	e.rs.hold(recv)
+	defer e.rs.rootReset(m)
 	idx, err := e.eval(t.Index)
 	if err != nil {
 		return Nil(), err
@@ -1507,6 +1513,7 @@ func (e ev) assignIndex(n *ast.AssignExpr, t *ast.IndexExpr) (Value, error) {
 		if err != nil {
 			return Nil(), e.at(err, t.Lbrack)
 		}
+		e.rs.hold(cur)
 	}
 	v, write, err := e.combine(n.Op, cur, n.Value, n.OpPos)
 	if err != nil {

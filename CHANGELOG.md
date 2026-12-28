@@ -62,7 +62,9 @@ resolved after, which no program can have wanted:
   string. A proper slice copies its bytes, as every other cut does (RFC 0011), so it never
   keeps a larger receiver alive behind the memory budget's back.
 - A slice's receiver stays counted by the memory budget while the copy is charged, so a
-  temporary array and its full copy cannot together exceed `Options.MaxMemory`.
+  temporary array and its full copy cannot together exceed `Options.MaxMemory`. A
+  compound assignment such as `xs[0..-1] ??= v` keeps its receiver and the value it read
+  counted the same way while its right side runs.
 - A huge two-argument count clamps instead of wrapping: `"ab"[1, 9223372036854775807]` is
   `"b"`, not an internal error.
 

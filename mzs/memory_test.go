@@ -135,6 +135,11 @@ work().await`},
 		{"an open slice's receiver", `(1..12000).array[0..].len`},
 		{"a closed slice's receiver", `(1..12000).array[0..-1].len`},
 		{"a two-argument slice's receiver", `(1..12000).array[0, 12000].len`},
+		{"a compound assignment's slice receiver", `(1..12000).array[0..-1] ??= 1`},
+		{"a compound assignment's read beside its right side", `keep = (1..9000).array
+keep[0..-1] ||= 1
+fn big() { "x" * 300000 }
+keep[0..-1] += [big()]`},
 		{"a task's result", `async fn work() { "x" * 2000000 }
 t = work(); t.await
 more = []; for i in 0..10 { more.push("z" * 50000 + i.str) }`},
