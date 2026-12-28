@@ -1920,7 +1920,7 @@ func TestRuneSlice(t *testing.T) {
 		t.Errorf("runeSlice of a valid string allocated %v times, want 0", n)
 	}
 	// An invalid receiver decodes only the selection: its bytes, not a rune per
-	// receiver byte, so a 10-rune slice of a large invalid string stays small.
+	// receiver byte, so an 11-rune slice of a large invalid string stays small.
 	bad := big + "\xff"
 	for _, tt := range [][2]int{{999_990, 1_000_001}, {0, 10}} {
 		want := string([]rune(bad)[tt[0]:tt[1]])
