@@ -137,14 +137,15 @@ contract with the same table `is` now reads (`runState.kindIs`), and `bindParams
 help and the outline print contracts. Decisions:
 
 * **The error's position** is the argument's: the call expression hands itself to the call
-  it is about to make (`ev.site`), and `invoke` takes it and clears it before anything else
-  runs, so no nested call can read another call's site. Positions are read off the node
-  only when a contract fails, so a successful call builds nothing. A written `name = value`
-  carries its value's position on the evaluated argument. A default, a `**` spread entry, a
-  value from a `*` splat or any positional argument after one (the source does not show
-  how many values a splat expands to), a call a library function makes (a closure under
-  `map`) and a call through a module (`m.f(x)`, written `name = value` arguments included)
-  are reported at the call.
+  it is about to make (`ev.site`), and `invoke` takes it and clears it before anything
+  else runs, so no nested call can read another call's site. A positional argument's
+  position is read off the call node only when a contract fails, so a successful call
+  builds no position list. A written `name = value` copies its value's position onto the
+  evaluated argument on every call, one field beside the name and value it already
+  carries. A default, a `**` spread entry, a value from a `*` splat or any positional
+  argument after one (the source does not show how many values a splat expands to), a call
+  a library function makes (a closure under `map`) and a call through a module (`m.f(x)`,
+  written `name = value` arguments included) are reported at the call.
 * **What the message shows.** A string, int, float or bool in its `inspect` form, cut to 24
   runes as other diagnostics are; a collection, a function or a record by its type only, so
   a large value never lands in a one-line message.
