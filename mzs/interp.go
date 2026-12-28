@@ -2380,7 +2380,10 @@ func (c *compiler) funcScope(params []ast.Param, body *ast.BlockStmt, warnUnused
 }
 
 // contractUse records a parameter contract that names a record, variant or enum as a use
-// of that binding (RFC 0010), so references find it and a rename carries it along. A kind
+// of that binding (RFC 0010), so references find it and a rename carries it along. The run
+// resolves a contract by shape name, not by lexical scope, so a binding of the same name
+// that is not a shape — `fn take(Money) { { (m: Money) -> m } }` — does not hide the
+// record here either: the nearest *shape* of that name is the one recorded. A kind
 // name is not a use of anything: the kinds answer before any record (§7.2), so a contract
 // `int` means the kind even beside `record int(x)`. Only `number` and `task` defer to a
 // record of their name, and they reach this binding test like any other name. A rename
@@ -2393,8 +2396,14 @@ func (c *compiler) contractUse(p ast.Param) {
 	if _, kind := isKindName(Nil(), p.Contract); kind {
 		return
 	}
-	if b := c.nearest(p.Contract); b != nil && (b.Kind == resolve.Record || b.Kind == resolve.Enum) {
-		c.useAt(p.Contract, p.ContractPos, resolve.Name, false)
+	for sc := c.scope; sc != nil; sc = sc.parent {
+		if !sc.names[p.Contract] {
+			continue
+		}
+		if b := sc.binds[p.Contract]; b != nil && (b.Kind == resolve.Record || b.Kind == resolve.Enum) {
+			c.rec.Use(resolve.Use{Pos: p.ContractPos, Name: p.Contract, Kind: resolve.Name, B: b, Scope: c.scope.rs})
+			return
+		}
 	}
 }
 
