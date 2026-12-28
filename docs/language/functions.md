@@ -192,7 +192,8 @@ What is checked, and when:
 
 * Each parameter right after it is bound — by position, by name or by its default — and
   before the next parameter's default runs. A default is checked like an argument.
-* Every element a `*rest: int` collects.
+* Every element a `*rest: int` collects. When it collects none, the name is still
+  resolved, so an unknown one is reported at the call.
 * Nothing after the call starts: `m["amount"] = "x"` on a `Money` is not checked. A
   contract guards the door, not the room.
 

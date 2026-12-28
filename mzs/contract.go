@@ -53,8 +53,7 @@ func (rs *runState) checkContract(f *Func, p ast.Param, v Value) error {
 	// mistake on a call that passes nil as on one that passes 1.
 	yes, known := rs.kindIs(v, p.Contract)
 	if !known {
-		return argErrorf("%s: '%s' expects %s, which is not a kind or a record or enum declared in this run",
-			fnName(f), p.Name, quoteString(p.Contract))
+		return unknownContract(f, p)
 	}
 	if yes || p.Nilable && v.Kind() == KNil {
 		return nil
@@ -64,6 +63,23 @@ func (rs *runState) checkContract(f *Func, p ast.Param, v Value) error {
 		want += " or nil"
 	}
 	return argErrorf("%s: '%s' expects %s, got %s", fnName(f), p.Name, want, contractGot(v))
+}
+
+// contractKnown resolves a contract's name with no value to check, as an empty `*rest`
+// binds: the name is resolved whatever arrives, none included.
+func (rs *runState) contractKnown(f *Func, p ast.Param) error {
+	if p.Contract == "" {
+		return nil
+	}
+	if _, known := rs.kindIs(Nil(), p.Contract); !known {
+		return unknownContract(f, p)
+	}
+	return nil
+}
+
+func unknownContract(f *Func, p ast.Param) error {
+	return argErrorf("%s: '%s' expects %s, which is not a kind or a record or enum declared in this run",
+		fnName(f), p.Name, quoteString(p.Contract))
 }
 
 // contractGot names what arrived: its kind, and for a scalar its value, cut to the

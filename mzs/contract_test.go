@@ -110,6 +110,8 @@ func TestContractsRefuse(t *testing.T) {
 			`f: 'b' expects int, got string ("x")`},
 		{"an unknown name is reported even for nil", `fn f(x: integer?) { 42 }; f(nil)`, 1, 29,
 			`f: 'x' expects "integer", which is not a kind or a record or enum declared in this run`},
+		{"an unknown name is reported for an empty rest", `fn f(*xs: integer) { 1 }; f()`, 1, 27,
+			`f: 'xs' expects "integer", which is not a kind or a record or enum declared in this run`},
 		{"a call inside the callee is positioned by its own arguments",
 			`fn g(n: int) { n }; fn f(s) { g(s) }; f("q")`, 1, 33, `g: 'n' expects int, got string ("q")`},
 	}

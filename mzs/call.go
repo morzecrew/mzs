@@ -287,7 +287,13 @@ func (e ev) bindParams(f *Func, args []Value, named namedArgs, site ast.Node) (*
 				rest = append(rest, args[i:]...)
 			}
 			if p.Contract != "" {
-				// `*rest: int` holds every collected element to the contract.
+				// `*rest: int` holds every collected element to the contract, and an
+				// empty rest still resolves the name, reported at the call.
+				if len(rest) == 0 {
+					if err := e.rs.contractKnown(f, p); err != nil {
+						return nil, contractAt(err, token.Pos{})
+					}
+				}
 				for k, v := range rest {
 					if err := e.rs.checkContract(f, p, v); err != nil {
 						return nil, contractAt(err, argPos(site, i+k))

@@ -1879,7 +1879,8 @@ nothing is checked after the call starts.
   its parameter receives its argument, its named argument or its default, and before the
   next parameter's default runs. So `fn f(x: int, y = x + 1)` called as `f("a")` fails on
   `x`, not inside `y`'s default. A default is checked like an argument. On `*rest: int`
-  every collected element is checked. A closure that a library function calls with fewer
+  every collected element is checked; when none is collected the name is still resolved,
+  so an unknown one is an error at the call. A closure that a library function calls with fewer
   values than it has parameters gets nil for the rest (§7.7), and that nil is checked too.
 * **No coercion.** `"5"` where an `int` is expected is an error, never a conversion (§9.1).
   A host value is always a string (D8), so `pay($amount)` is caught here, where
