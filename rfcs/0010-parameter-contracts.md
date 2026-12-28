@@ -136,15 +136,23 @@ contract with the same table `is` now reads (`runState.kindIs`), and `bindParams
 `mzs/call.go` checks each parameter as it binds it. `mzs fmt`, `mzs doc`, hover, signature
 help and the outline print contracts. Decisions:
 
-* **The error's position** is the argument's: the call expression hands its argument
-  positions to the call it is about to make (`ev.argAt`), and `invoke` takes them and clears
-  them before anything else runs, so no nested call can read another call's positions. A
-  default, a value from a `**` spread and a call a library function makes (a closure under
-  `map`) have no argument of their own and are reported at the call. A call through a module
-  (`m.f(x)`) is reported at the call too for now.
-* **What the message quotes.** A scalar (string, int, float, bool) is quoted with
-  `inspect`, cut to 24 runes as other diagnostics are; a collection, a function or a record
-  is named by its type only, so a large value never lands in a one-line message.
+* **The error's position** is the argument's: the call expression hands itself to the call
+  it is about to make (`ev.site`), and `invoke` takes it and clears it before anything else
+  runs, so no nested call can read another call's site. Positions are read off the node
+  only when a contract fails, so a successful call builds nothing. A written `name = value`
+  carries its value's position on the evaluated argument. A default, a `**` spread entry, a
+  value from a `*` splat or any argument after one (the source does not show how many
+  values a splat expands to), a call a library function makes (a closure under `map`) and a
+  call through a module (`m.f(x)`) are reported at the call.
+* **What the message shows.** A string, int, float or bool in its `inspect` form, cut to 24
+  runes as other diagnostics are; a collection, a function or a record by its type only, so
+  a large value never lands in a one-line message.
+* **An unknown name** is reported whatever the value, nil included: the name is resolved
+  before `?` lets nil through.
+* **Tooling.** A contract that names a record, variant or enum is recorded as a use of that
+  binding, so LSP references find it and rename carries it along; a rename that would turn
+  it into a kind name (`Money` → `int`) is refused, since the kind would answer instead. A
+  contract naming a kind is not a use of a record of that name, matching §7.2.
 * **Lenient closures.** A closure a library function calls with fewer values than it has
   parameters gets nil for the rest (§7.7), and that nil is checked like any bound value —
   the most conservative reading of "checked as it is bound".

@@ -27,7 +27,6 @@ func TestColors(t *testing.T) {
 		{"a keyword", `fn f(a) { a }`, "fn", Keyword},
 		{"true is a keyword too", `x = true`, "true", Keyword},
 		{"a loop label takes its keyword's colour", `break@rows 1`, "@rows", Keyword},
-		{"a loop label takes its keyword's colour", `break@rows 1`, "@rows", Keyword},
 		{"the name being called", `double(21)`, "double", Call},
 		{"every link of a chain", `s.lower.trim`, "trim", Call},
 		{"a safe-navigation link", `s?.lower`, "lower", Call},

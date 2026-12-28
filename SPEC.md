@@ -1885,9 +1885,12 @@ nothing is checked after the call starts.
   A host value is always a string (D8), so `pay($amount)` is caught here, where
   `pay($amount.int)` was meant.
 * **The error** is an `argument` error positioned at the argument that broke the contract —
-  the receiver, for a UFCS call — or at the call for a default, a `**` spread and a call
-  made by a library function. It names the function, the parameter, what was expected and
-  what arrived, quoting a scalar cut to 24 runes and naming a collection only:
+  the receiver, for a UFCS call, and the written value of a `name = value`. It is at the
+  call when the value has no argument of its own that the source shows: a default, an
+  entry of a `**` spread, a value from a `*` splat or any argument after one, a call made
+  by a library function, and a call through a module (`m.f(x)`). It names the function,
+  the parameter, what was expected and what arrived — for a string, int, float or bool its
+  `inspect` form cut to 24 runes, for anything else its type only:
 
 ```
 -e:1:37: argument: pay: 'amount' expects int, got string ("1500")
@@ -2729,7 +2732,7 @@ Conventions used in the tables:
 | `len` | `len(x) -> int` | rune length of a String, element count of Array/Dict/Range; `nil` → 0 | `s.len > 2` |
 | `empty` | `empty(x) -> bool` | `len(x) == 0` | `xs.empty` |
 | `type` | `type(x) -> string` | §7.2 names, or the record's name (§7.8) | `type(1) == "int"` |
-| `is` | `is(x, name: string) -> bool` | kind test (§7.2), including `"number"` (int or float) and `"task"`; also answers a record name declared in this run (§7.8), and an enum's name for any of its variants (§7.9). An unknown name is an argument error, never `false` | `x.is("array")` |
+| `is` | `is(x, name: string) -> bool` | kind test (§7.2), including `"number"` (int or float) and `"task"` — for these two alone, a record or enum of that name declared in this run answers instead; also answers a record name declared in this run (§7.8), and an enum's name for any of its variants (§7.9). An unknown name is an argument error, never `false` | `x.is("array")` |
 | `str` | `str(x) -> string` | §12.7 | `str(1) == "1"` |
 | `int` | `int(x) -> int` | §12.7, never raises | `"12abc".int == 12` |
 | `float` | `float(x) -> float` | §12.7 | `"1.5".float` |

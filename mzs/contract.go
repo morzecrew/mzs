@@ -46,15 +46,17 @@ func shapeIs(v Value, name string) bool {
 // (RFC 0010). There is no coercion: a string where an int is expected is an error,
 // never a conversion (§9.1).
 func (rs *runState) checkContract(f *Func, p ast.Param, v Value) error {
-	if p.Contract == "" || p.Nilable && v.Kind() == KNil {
+	if p.Contract == "" {
 		return nil
 	}
+	// The name is resolved before nil is let through, so `x: integer?` is the same
+	// mistake on a call that passes nil as on one that passes 1.
 	yes, known := rs.kindIs(v, p.Contract)
 	if !known {
 		return argErrorf("%s: '%s' expects %s, which is not a kind or a record or enum declared in this run",
 			fnName(f), p.Name, quoteString(p.Contract))
 	}
-	if yes {
+	if yes || p.Nilable && v.Kind() == KNil {
 		return nil
 	}
 	want := p.Contract
@@ -94,32 +96,44 @@ func unwrapArgFault(err error, call token.Pos) (error, token.Pos) {
 	return err, call
 }
 
-// argPositions is where each argument of a call was written: the positional ones in
-// order, then the named ones. A `**` spread makes the named half a function of the dict,
-// so then only the positional half is kept; a value with no recorded position is
-// reported at the call.
-func argPositions(recv ast.Expr, args []ast.Expr, named []ast.NamedArg) []token.Pos {
-	out := make([]token.Pos, 0, len(args)+len(named)+1)
+// argPos is where the value at index i of a call's positional list was written, read
+// off the call node only when a contract fails, so a call that succeeds builds nothing.
+// For a method call the receiver is index 0. A `*` splat expands into a number of
+// values the source does not show, so an index at or past the first splat has no
+// position of its own and is reported at the call (the zero Pos).
+func argPos(site ast.Node, i int) token.Pos {
+	var recv ast.Expr
+	var args []ast.Expr
+	switch n := site.(type) {
+	case *ast.CallExpr:
+		args = n.Args
+	case *ast.MethodCall:
+		recv, args = n.Recv, n.Args
+	default:
+		return token.Pos{}
+	}
 	if recv != nil {
-		out = append(out, recv.Pos())
-	}
-	for _, a := range args {
-		out = append(out, a.Pos())
-	}
-	for _, a := range named {
-		if a.Spread {
-			return out
+		if i == 0 {
+			return recv.Pos()
 		}
-		out = append(out, a.Value.Pos())
+		i--
 	}
-	return out
+	for k, a := range args {
+		if _, splat := a.(*ast.Splat); splat {
+			return token.Pos{}
+		}
+		if k == i {
+			return a.Pos()
+		}
+	}
+	return token.Pos{}
 }
 
-// contractAt picks the position for parameter i's failure: the argument it came from,
-// or no position (the call's) for a default or a missing value.
-func contractAt(err error, at []token.Pos, i int) error {
-	if i < 0 || i >= len(at) || at[i].Line == 0 {
+// contractAt places a contract failure: at p when the argument has a position, and
+// otherwise — a default, a spread, a library function's call — at the call.
+func contractAt(err error, p token.Pos) error {
+	if p.Line == 0 {
 		return err
 	}
-	return &argFault{err: err, pos: at[i]}
+	return &argFault{err: err, pos: p}
 }

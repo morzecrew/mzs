@@ -1773,7 +1773,7 @@
   },
   "is": {
    "sig": "`is(x, name: string) -> bool`",
-   "sem": "kind test (§7.2), including `\"number\"` (int or float) and `\"task\"`; also answers a record name declared in this run (§7.8), and an enum's name for any of its variants (§7.9). An unknown name is an argument error, never `false`",
+   "sem": "kind test (§7.2), including `\"number\"` (int or float) and `\"task\"` — for these two alone, a record or enum of that name declared in this run answers instead; also answers a record name declared in this run (§7.8), and an enum's name for any of its variants (§7.9). An unknown name is an argument error, never `false`",
    "ex": "`x.is(\"array\")`"
   },
   "json": {

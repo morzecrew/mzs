@@ -11,18 +11,18 @@ import (
 	"mzs/internal/token"
 )
 
-// ev is the evaluator: the per-Run state, the single reusable Ctx, and the current
-// lexical scope. It is a value type of three pointers so entering a scope costs a copy
-// and no allocation, and so call.go can rebuild it from a *Ctx at the evalCall seam
-// without the stdlib ever seeing it.
+// ev is the evaluator: the per-Run state, the single reusable Ctx, the current lexical
+// scope and the call about to be made. It is a value type of a few words, so entering a
+// scope costs a copy and no allocation, and call.go can rebuild it from a *Ctx at the
+// evalCall seam without the stdlib ever seeing it.
 type ev struct {
 	rs  *runState
 	cx  *Ctx
 	env *Env
-	// argAt is where the arguments of the call about to be made were written, set by
-	// the call expression for its own call and cleared by invoke as it starts: a broken
-	// parameter contract is reported at its argument (RFC 0010). nil means "at the call".
-	argAt []token.Pos
+	// site is the call expression whose call is about to be made, set by that
+	// expression and cleared by invoke as it starts, so a broken parameter contract can
+	// be reported at its argument (RFC 0010). nil means "at the call".
+	site ast.Node
 }
 
 // in returns the evaluator with its scope replaced. Every `{ … }` is a closure and

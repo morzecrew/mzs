@@ -42,10 +42,12 @@ checks it.
   bound, by position, by name or by its default, and before the next default runs; every
   element of a contracted `*rest` is checked. There is no conversion.
 - **The error** is an `argument` error at the argument that broke the contract — the
-  receiver for a UFCS call, the call itself for a default, a `**` spread or a call a library
-  function made — and names the function, the parameter, what it expects and what arrived:
-  `pay: 'amount' expects int, got string ("1500")`. A scalar is quoted, cut to 24 runes; a
-  collection is named only.
+  receiver for a UFCS call, the value of a `name = value` — and at the call for a default,
+  a `**` spread entry, a value from a `*` splat or an argument after one, a call a library
+  function made and a call through a module. It names the function, the parameter, what it
+  expects and what arrived: `pay: 'amount' expects int, got string ("1500")`. A string,
+  int, float or bool is shown in its `inspect` form cut to 24 runes; anything else by its
+  type only.
 - **`is("number")`** (an int or a float) and **`is("task")`**, which was an argument error
   although `type(t)` was already `"task"`. A record or enum named `number` or `task`
   declared in the run answers for that name instead, so a program that declared one keeps
@@ -57,7 +59,8 @@ checks it.
 
 **Not yet (RFC 0010 part 2).** The compile pass does not yet check contract names or refuse
 a literal of the wrong kind before the program runs; an unknown name is reported at the
-first call that reaches it. The warning for a record named like a kind is not in yet either.
+first call that reaches it, nil or not. LSP references and rename already follow a contract
+that names a record or enum, and a rename that would make it name a kind is refused. The warning for a record named like a kind is not in yet either.
 
 **Compatibility.** Additive: `fn f(x: int)` was a syntax error, and a function without
 contracts behaves as before. `is(x, "number")` and `is(t, "task")` answer where they used to

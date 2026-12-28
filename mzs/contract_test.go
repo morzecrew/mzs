@@ -93,6 +93,16 @@ func TestContractsRefuse(t *testing.T) {
 			`f: 'n' expects number, got int (3)`},
 		{"an unknown name", `fn f(x: integer) { x }; f(1)`, 1, 27,
 			`f: 'x' expects "integer", which is not a kind or a record or enum declared in this run`},
+		{"an argument before a splat keeps its position", `fn f(a: int, b: int, c: int) { a }; f("x", *[1, 2])`, 1, 39,
+			`f: 'a' expects int, got string ("x")`},
+		{"a value from a splat is reported at the call", `fn f(a: int, b: int) { a }; f(*[1, "x"])`, 1, 29,
+			`f: 'b' expects int, got string ("x")`},
+		{"an argument after a splat is reported at the call", `fn f(a: int, b: int) { a }; f(*[], "x", 3)`, 1, 29,
+			`f: 'a' expects int, got string ("x")`},
+		{"a named argument written after a spread keeps its position", `fn f(a: int, b: int) { a }; f(**{a: 1}, b = "x")`, 1, 45,
+			`f: 'b' expects int, got string ("x")`},
+		{"an unknown name is reported even for nil", `fn f(x: integer?) { 42 }; f(nil)`, 1, 29,
+			`f: 'x' expects "integer", which is not a kind or a record or enum declared in this run`},
 		{"a call inside the callee is positioned by its own arguments",
 			`fn g(n: int) { n }; fn f(s) { g(s) }; f("q")`, 1, 33, `g: 'n' expects int, got string ("q")`},
 	}
@@ -132,3 +142,13 @@ func TestIsNumberAndTask(t *testing.T) {
 		}
 	}
 }
+
+// argFault is unwrapped by both of bindParams' callers, but it is an error in its own
+// right and says what it wraps.
+func TestArgFaultIsItsError(t *testing.T) {
+	inner := argErrorf("f: 'x' expects int, got nil")
+	if got := (&argFault{err: inner}).Error(); got != inner.Error() {
+		t.Errorf("Error() = %q, want %q", got, inner.Error())
+	}
+}
+

@@ -29,6 +29,9 @@ type namedArg struct {
 	// written at the call. It is kept so the key stays a root for the whole call: until
 	// checkNamed has matched it to a parameter, it may be any string the script built.
 	Key Value
+	// Pos is where a written `name = value` put its value, so a broken contract is
+	// reported there (RFC 0010); a value a `**` spread supplied has none.
+	Pos token.Pos
 }
 
 // namedArgs is the named half of one call site's argument list. It is nil for every call
@@ -103,10 +106,10 @@ func (e ev) invoke(fn Value, args []Value, named namedArgs, pos token.Pos) (Valu
 	if f == nil {
 		return Nil(), e.at(typeErrorf("not a function: nil"), pos)
 	}
-	// The argument positions belong to this call alone: cleared here, nothing the callee
-	// runs — a default, the body, a call inside either — can mistake them for its own.
-	at := e.argAt
-	e.argAt = nil
+	// The call site belongs to this call alone: cleared here, nothing the callee runs —
+	// a default, the body, a call inside either — can mistake it for its own.
+	site := e.site
+	e.site = nil
 	// The arguments are roots for the whole call (§14.2): a host function holds them in
 	// Go only, and a script function's defaults run before its frame is the scope.
 	m := e.rs.rootMark()
@@ -159,7 +162,7 @@ func (e ev) invoke(fn Value, args []Value, named namedArgs, pos token.Pos) (Valu
 		// `async fn` differs from `fn` at exactly one point, and this is it: the call
 		// starts the body on a task and hands back the handle (§8.14). Everything above
 		// — the step, the frame, the depth check — is charged to the caller either way.
-		return e.spawnTask(f, args, named, pos, at)
+		return e.spawnTask(f, args, named, pos, site)
 	}
 
 	// The frame above was pushed with the caller's file; the body — its defaults
@@ -178,7 +181,7 @@ func (e ev) invoke(fn Value, args []Value, named namedArgs, pos token.Pos) (Valu
 		e.rs.file = prev
 		return Nil(), e.atCall(enumCallError(f.Enum), pos)
 	}
-	env, err := e.bindParams(f, args, named, at)
+	env, err := e.bindParams(f, args, named, site)
 	if err != nil {
 		// A default that failed is positioned already, in the callee's file. What is not
 		// — an arity or a missing argument — is the call's own failure, and the call is
@@ -246,7 +249,7 @@ func (e ev) enterCall(name string, pos token.Pos, args []Value) func() {
 // arity error. A closure literal is exempt from that check because library functions
 // decide how many values to pass it: extra arguments are dropped and missing ones become
 // nil (§7.7).
-func (e ev) bindParams(f *Func, args []Value, named namedArgs, at []token.Pos) (*Env, error) {
+func (e ev) bindParams(f *Func, args []Value, named namedArgs, site ast.Node) (*Env, error) {
 	size := f.Frame
 	if size < len(f.Params) {
 		size = len(f.Params)
@@ -258,10 +261,18 @@ func (e ev) bindParams(f *Func, args []Value, named namedArgs, at []token.Pos) (
 	}
 	// bind defines one parameter and checks its contract (RFC 0010) before the next
 	// parameter's default can run, so `fn f(x: int, y = x + 1)` called with a string
-	// fails on x, not inside y's default. src is the argument's index in at, or -1.
-	bind := func(p ast.Param, v Value, src int) error {
+	// fails on x, not inside y's default. The value came from positional argument pos
+	// or named argument nam (-1 when not); the position is looked up only on failure.
+	bind := func(p ast.Param, v Value, pos, nam int) error {
 		if err := e.rs.checkContract(f, p, v); err != nil {
-			return contractAt(err, at, src)
+			var at token.Pos
+			switch {
+			case pos >= 0:
+				at = argPos(site, pos)
+			case nam >= 0:
+				at = named[nam].Pos
+			}
+			return contractAt(err, at)
 		}
 		env.Define(p.Name, v)
 		return nil
@@ -276,7 +287,7 @@ func (e ev) bindParams(f *Func, args []Value, named namedArgs, at []token.Pos) (
 				// `*rest: int` holds every collected element to the contract.
 				for k, v := range rest {
 					if err := e.rs.checkContract(f, p, v); err != nil {
-						return nil, contractAt(err, at, i+k)
+						return nil, contractAt(err, argPos(site, i+k))
 					}
 				}
 			}
@@ -286,9 +297,9 @@ func (e ev) bindParams(f *Func, args []Value, named namedArgs, at []token.Pos) (
 		var err error
 		switch j := named.index(p.Name); {
 		case i < len(args):
-			err = bind(p, args[i], i)
+			err = bind(p, args[i], i, -1)
 		case j >= 0:
-			err = bind(p, named[j].Val, len(args)+j)
+			err = bind(p, named[j].Val, -1, j)
 		case p.Default != nil:
 			// Defaults see the parameters bound before them — including one another and
 			// any parameter a name filled, since binding runs in declaration order.
@@ -296,9 +307,9 @@ func (e ev) bindParams(f *Func, args []Value, named namedArgs, at []token.Pos) (
 			if derr != nil {
 				return nil, derr
 			}
-			err = bind(p, dv, -1)
+			err = bind(p, dv, -1, -1)
 		case f.LenientArity():
-			err = bind(p, Nil(), -1)
+			err = bind(p, Nil(), -1, -1)
 		default:
 			return nil, missingArgError(f, args, named, p.Name)
 		}
@@ -444,7 +455,7 @@ func (e ev) evalCallExpr(n *ast.CallExpr) (Value, error) {
 		// binding of the same name — the UFCS rewrite of `x.f(y)` reaches here that way
 		// even when `f` also names a module (§12.8).
 		ec := e
-		ec.argAt = argPositions(nil, n.Args, n.Named)
+		ec.site = n
 		v, ok, err := ec.callNamed(id.Name, args, named, id.Start, id.Ref == ast.RefFunc)
 		if !ok {
 			if gap := capabilityGap(e.rs.in, id.Name); gap != "" {
@@ -464,7 +475,7 @@ func (e ev) evalCallExpr(n *ast.CallExpr) (Value, error) {
 	if err != nil {
 		return Nil(), err
 	}
-	e.argAt = argPositions(nil, n.Args, n.Named)
+	e.site = n
 	return e.call(fn, args, named, n.Stop)
 }
 
@@ -656,7 +667,7 @@ func (e ev) evalArgs(exprs []ast.Expr, named []ast.NamedArg) ([]Value, namedArgs
 			return nil, nil, err
 		}
 		e.rs.hold(v)
-		out = append(out, namedArg{Name: a.Name, Val: v})
+		out = append(out, namedArg{Name: a.Name, Val: v, Pos: a.Value.Pos()})
 	}
 	return args, out, nil
 }
@@ -715,7 +726,7 @@ func (e ev) evalSpreadArgs(exprs []ast.Expr, named []ast.NamedArg) ([]Value, nam
 	// size — the arity error it is heading for is reached in time proportional to the
 	// dict, not to its square.
 	seen := make(map[string]struct{}, len(named))
-	add := func(name string, key, v Value, pos token.Pos) error {
+	add := func(name string, key, v Value, pos, at token.Pos) error {
 		if _, dup := seen[name]; dup {
 			return e.at(argErrorf("argument '%s' is given twice, once through '**'; a spread never overrides", name), pos)
 		}
@@ -724,7 +735,7 @@ func (e ev) evalSpreadArgs(exprs []ast.Expr, named []ast.NamedArg) ([]Value, nam
 			return err
 		}
 		seen[name] = struct{}{}
-		out = append(out, namedArg{Name: name, Val: v, Key: key})
+		out = append(out, namedArg{Name: name, Val: v, Key: key, Pos: at})
 		return nil
 	}
 	for _, a := range named {
@@ -734,7 +745,7 @@ func (e ev) evalSpreadArgs(exprs []ast.Expr, named []ast.NamedArg) ([]Value, nam
 		}
 		e.rs.hold(v)
 		if !a.Spread {
-			if err := add(a.Name, Nil(), v, a.NamePos); err != nil {
+			if err := add(a.Name, Nil(), v, a.NamePos, a.Value.Pos()); err != nil {
 				return nil, nil, err
 			}
 			continue
@@ -763,7 +774,7 @@ func (e ev) evalSpreadArgs(exprs []ast.Expr, named []ast.NamedArg) ([]Value, nam
 			// whole call, through checkNamed and any default it runs.
 			e.rs.hold(k)
 			e.rs.hold(val)
-			bad = add(k.Str(), k, val, a.NamePos)
+			bad = add(k.Str(), k, val, a.NamePos, token.Pos{})
 			return bad == nil
 		})
 		if bad != nil {
@@ -848,7 +859,7 @@ func (e ev) shadowingFunc(n *ast.MethodCall, recv Value, args []Value, named nam
 	}
 	ufcs := make([]Value, 0, len(args)+1)
 	ufcs = append(append(ufcs, recv), args...)
-	e.argAt = argPositions(n.Recv, n.Args, n.Named)
+	e.site = n
 	v, err := e.call(fv, ufcs, named, n.NamePos)
 	return v, true, err
 }
