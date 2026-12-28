@@ -71,7 +71,21 @@ func (rs *runState) checkContract(f *Func, p ast.Param, v Value) error {
 // whole of it into a one-line message.
 func contractGot(v Value) string {
 	switch v.Kind() {
-	case KString, KInt, KFloat, KBool:
+	case KString:
+		// Only the first runes can show: quote those, not the whole string, so refusing
+		// a large string costs no more than refusing a short one. Each rune quotes to at
+		// least one, and the opening quote comes first, so the cut is the same.
+		s := v.Str()
+		n := 0
+		for i := range s {
+			if n == ellipsisRunes {
+				s = s[:i]
+				break
+			}
+			n++
+		}
+		return v.TypeName() + " (" + ellipsis(Str(s).Inspect()) + ")"
+	case KInt, KFloat, KBool:
 		return v.TypeName() + " (" + ellipsis(v.Inspect()) + ")"
 	}
 	return v.TypeName()

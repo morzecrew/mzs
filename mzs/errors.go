@@ -98,12 +98,15 @@ func checkKind(kind string) *Error {
 	return nil
 }
 
+// ellipsisRunes is how many runes ellipsis keeps.
+const ellipsisRunes = 24
+
 // ellipsis shortens what a diagnostic quotes back. The text a script hands to a stdlib
 // row may be as long as a string is allowed to be (§14.2), and a diagnostic is read by a
 // person. It cuts on a rune boundary, because everything else in this language counts
 // runes (§3.1) and half a character in an error message is a second bug to read past.
 func ellipsis(s string) string {
-	const show = 24
+	const show = ellipsisRunes
 	if len(s) <= show {
 		return s
 	}

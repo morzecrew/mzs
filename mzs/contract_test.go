@@ -3,6 +3,7 @@ package mzs
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -173,5 +174,28 @@ func TestContractsInModuleCallsReportAtTheCall(t *testing.T) {
 		if e.Kind != ErrKindArgument || e.Line != 2 || e.Col != 5 {
 			t.Errorf("%q: got %d:%d %s: %s, want 2:5 argument", code, e.Line, e.Col, e.Kind, e.Msg)
 		}
+	}
+}
+
+// Refusing a string quotes only the runes the message shows, and the message is the one
+// quoting the whole string and cutting it would give, escapes included.
+func TestContractGotQuotesOnlyWhatShows(t *testing.T) {
+	for _, s := range []string{"", "short", strings.Repeat("a", 24), strings.Repeat("a", 25),
+		strings.Repeat("\n", 30), strings.Repeat("я", 40) + "\"", strings.Repeat("ab\t", 9)} {
+		want := "string (" + ellipsis(Str(s).Inspect()) + ")"
+		if got := contractGot(Str(s)); got != want {
+			t.Errorf("contractGot(%q) = %q, want %q", s, got, want)
+		}
+	}
+	big := Str(strings.Repeat("x", 8<<20))
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_ = contractGot(big)
+	runtime.ReadMemStats(&after)
+	if grew := after.TotalAlloc - before.TotalAlloc; grew > 1<<20 {
+		t.Errorf("contractGot of an 8 MB string allocated %d bytes", grew)
+	}
+	if got := contractGot(big); len(got) > 64 {
+		t.Errorf("contractGot of an 8 MB string = %d bytes", len(got))
 	}
 }
