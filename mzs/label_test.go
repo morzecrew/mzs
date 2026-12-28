@@ -37,6 +37,10 @@ func TestLabelledLoops(t *testing.T) {
 		{"a seq loop", `for@s x in (1..1_000_000_000).seq { for y in [0] { break@s x if x == 4 } }`, "4"},
 		{"a closure may reuse a label its function cannot reach",
 			`for@x i in 1..2 { r = [1].map { for@x j in 1..3 { break@x j * 7 } }; break@x r.json }`, "[7]"},
+		{"a labelled header may break across lines",
+			"v = for@x\ni in [1, 2] { break@x i * 5 }\nw = while@y\ntrue { break@y 7 }\n[v, w]", "[5,7]"},
+		{"a labelled break ends its statement at a line break",
+			"r = for@x i in [1, 2] {\n  break@x\n  i\n}\ninspect(r)", "nil"},
 		{"break inside a closure still ends the call it was passed to",
 			`for@x i in 1..3 { v = [5, 6].each { break it }; break@x v }`, "5"},
 	}

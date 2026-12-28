@@ -27,6 +27,7 @@ func TestColors(t *testing.T) {
 		{"a keyword", `fn f(a) { a }`, "fn", Keyword},
 		{"true is a keyword too", `x = true`, "true", Keyword},
 		{"a loop label takes its keyword's colour", `break@rows 1`, "@rows", Keyword},
+		{"a loop label takes its keyword's colour", `break@rows 1`, "@rows", Keyword},
 		{"the name being called", `double(21)`, "double", Call},
 		{"every link of a chain", `s.lower.trim`, "trim", Call},
 		{"a safe-navigation link", `s?.lower`, "lower", Call},
@@ -62,6 +63,23 @@ func TestColors(t *testing.T) {
 				t.Errorf("Colors(%q)[%q] = %q, want %q", tc.src, tc.sub, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestALabelIsColouredWhole checks every rune of a loop label, not just its '@': the
+// label is one word with its keyword (RFC 0007).
+func TestALabelIsColouredWhole(t *testing.T) {
+	t.Parallel()
+	for _, src := range []string{"for@rows r in g { break@rows }", "next@рядки 1"} {
+		toks := Colors([]rune(src))
+		for i, r := range []rune(src) {
+			if r == ' ' {
+				break
+			}
+			if toks[i] != Keyword {
+				t.Errorf("Colors(%q) at rune %d (%q) = %q, want %q", src, i, r, toks[i], Keyword)
+			}
+		}
 	}
 }
 

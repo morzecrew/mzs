@@ -112,8 +112,12 @@ type Lexer struct {
 	queue []token.Token
 	stack []frame
 
-	prev      token.Kind // kind of the last token handed to the caller
-	prevEnd   token.Pos  // where that token ended, so a label can tell it is glued on
+	prev    token.Kind // kind of the last token handed to the caller
+	prevEnd token.Pos  // where that token ended, so a label can tell it is glued on
+	// labelOf is the keyword the last LABEL was glued to. A line break after the label
+	// is continued or not as one after that keyword would be (§3.10): `for@rows` may
+	// break its header across lines as `for` may, and `break@rows` ends its statement.
+	labelOf   token.Kind
 	pendingNL bool
 	nlPos     token.Pos
 
@@ -170,8 +174,20 @@ func (l *Lexer) Next() token.Token {
 			return token.Token{Kind: token.NEWLINE, Pos: l.nlPos, End: l.nlPos}
 		}
 	}
+	if t.Kind == token.LABEL {
+		l.labelOf = l.prev
+	}
 	l.prev, l.prevEnd = t.Kind, t.End
 	return t
+}
+
+// continues reports whether a line break after the last token is swallowed: the
+// continuation set of §3.10, with a label standing in for its keyword.
+func (l *Lexer) continues() bool {
+	if l.prev == token.LABEL {
+		return token.SuppressesNewlineAfter(l.labelOf)
+	}
+	return token.SuppressesNewlineAfter(l.prev)
 }
 
 func (l *Lexer) produce() token.Token {
@@ -303,7 +319,7 @@ func (l *Lexer) scan() token.Token {
 			// A `${ … }` is always a continuation, whatever precedes the break, and a
 			// break before the first token of the file is not a statement terminator.
 			if len(l.stack) == 0 && l.prev != token.NEWLINE && l.prev != token.EOF &&
-				!token.SuppressesNewlineAfter(l.prev) {
+				!l.continues() {
 				l.pendingNL = true
 				l.nlPos = p
 			}

@@ -79,7 +79,7 @@ result = while@retry tries < 5 {
     tries += 1
     for step in ["connect", "send", "ack"] {
         attempts.push("${tries}:${step}")
-        # The second try fails at "send", so the rest of that try is skipped.
+        # The first try fails at "send", so the rest of that try is skipped.
         next@retry if tries == 1 && step == "send"
         break@retry "ok after ${tries}" if step == "ack"
     }

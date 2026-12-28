@@ -238,10 +238,12 @@ ident       ::= ident_start ident_part*
   (`{ (_, v) -> v }`), but the language attaches no special meaning to it.
 * `$` + `ident_part+` lexes as `GVAR`. The name **includes** the `$` (`Token.Value ==
   "$__sent"`). A `$` alone, outside a string literal, is a lex error.
-* `@` + `ident_part+` glued to a `for`, `while`, `break` or `next` lexes as `LABEL`, the name
-  without its `@` (`Token.Value == "rows"`), and labels that loop (§8.10). Glued means no
+* `@` + an identifier (`ident_start ident_part*`, not a keyword) glued to a `for`, `while`,
+  `break` or `next` lexes as `LABEL`, the name without its `@` (`Token.Value == "rows"`),
+  and labels that loop (§8.10). Glued means no
   blank, comment or line break between the keyword and the `@`: `break @rows` is a lex
-  error that says to write `break@rows`, and so is a keyword as the name (`for@in`). Anywhere
+  error that says to write `break@rows`, and so are a keyword as the name (`for@in`) and a
+  name that starts with a digit (`while@1`). Anywhere
   else `@name` is reserved and is a lex error in v0.1 (§20).
 
 ### 3.5 Keywords
@@ -484,6 +486,10 @@ DOT  SAFEDOT  DOTDOT  DOTLT
 KW_IF  KW_ELSE  KW_MATCH  KW_WHILE  KW_FOR  KW_IN  KW_RETURN  KW_TRY  KW_FN
 INTERP_BEGIN, and any token inside an interpolation
 ```
+
+A `LABEL` (§3.4) counts as the keyword it is glued to: a line break after `for@rows` or
+`while@rows` continues the header, and one after `break@rows` or `next@rows` ends the
+statement.
 
 Consecutive `NEWLINE`s collapse into one (blank lines never produce empty statements). The
 parser additionally skips a pending `NEWLINE` when the **next** significant token is

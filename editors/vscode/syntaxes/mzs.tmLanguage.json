@@ -39,8 +39,8 @@
     },
 
     "loop-label": {
-      "comment": "RFC 0007: a label is glued to for, while, break or next: for@rows, break@rows.",
-      "match": "\\b(for|while|break|next)(@[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*)",
+      "comment": "RFC 0007: a label is glued to for, while, break or next: for@rows, break@rows. A keyword is no label (for@in is a lex error).",
+      "match": "\\b(for|while|break|next)(@(?!(?:fn|if|else|match|while|for|in|break|next|return|try|ensure|true|false|nil|include|export)(?![A-Za-z0-9_\\p{L}\\p{Nd}]))[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*)",
       "captures": {
         "1": { "name": "keyword.control.mzs" },
         "2": { "name": "entity.name.label.mzs" }
