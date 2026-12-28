@@ -132,6 +132,15 @@ s = keep.seq; keep = nil
 more = []; for i in 0..40 { more.push("z" * 50000 + i.str) }`},
 		{"a task's own frames", `async fn work() { keep = []; for i in 0..40 { keep.push("x" * 50000 + i.str) }; keep.len }
 work().await`},
+		{"an open slice's receiver", `(1..12000).array[0..].len`},
+		{"a closed slice's receiver", `(1..12000).array[0..-1].len`},
+		{"a two-argument slice's receiver", `(1..12000).array[0, 12000].len`},
+		{"a compound assignment's temporary key", `d = {}; d["k" * 600000] ??= "y" * 600000`},
+		{"a compound assignment's slice receiver", `(1..12000).array[0..-1] ??= 1`},
+		{"a compound assignment's read beside its right side", `keep = (1..9000).array
+keep[0..-1] ||= 1
+fn big() { "x" * 300000 }
+keep[0..-1] += [big()]`},
 		{"a task's result", `async fn work() { "x" * 2000000 }
 t = work(); t.await
 more = []; for i in 0..10 { more.push("z" * 50000 + i.str) }`},
@@ -373,7 +382,8 @@ func TestMemoryBudgetCutsCopy(t *testing.T) {
 		`$s.split("\n").first`, `$s.split("\n", 2).first`, `$s.lines.first`, `$s.lines.last`,
 		`$s.trim`, `$s.trim_start`, `$s.trim_end`, `$s.chomp`, `$s.chomp("\n")`, `$s.chomp("")`,
 		`$s.chop`, `$s.captures(/(a+)/)[0]`, `$s.captures(/(a+)/)[1]`, `$s.matches(/a+/).first`,
-		`$s.matches(/(a)(a)/).first.first`,
+		`$s.matches(/(a)(a)/).first.first`, `$s[1..10]`, `$s[1..]`, `$s[..10]`, `$s[..<-1]`,
+		`$s[1, 10]`,
 	} {
 		v, err := in.Eval(context.Background(), cut, map[string]Value{"s": Str(src)})
 		if err != nil {
@@ -453,4 +463,16 @@ try t.timeout(0.001) else (e) -> __open()
 		t.Fatal("the wait did not time out")
 	}
 	wantMemoryError(t, err)
+}
+
+// A slice is charged with its receiver still counted, and a small slice of a receiver
+// that fits still fits: the rooting is for the copy, not a second charge of the source.
+func TestMemoryBudgetAllowsASmallSlice(t *testing.T) {
+	res, err := memRun(t, memInterp(1<<20), `(1..12000).array[11000..].len`, nil)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := res.Value.Int(); got != 1000 {
+		t.Errorf("len = %d, want 1000", got)
+	}
 }

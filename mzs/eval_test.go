@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -714,6 +715,35 @@ func TestIndexing(t *testing.T) {
 		{"dict assignment appends at the end", `d = {a: 1}; d["b"] = 2; d.json`, `{"a":1,"b":2}`},
 		{"compound assignment evaluates the target once",
 			`$n = 0; fn k() { $n = $n + 1; 0 }; x = [1]; x[k()] += 10; x.json + "/" + $n.str`, "[11]/1"},
+		{"an open range runs to the end", `[1, 2, 3, 4][1..].json`, "[2,3,4]"},
+		{"a range from the start", `[1, 2, 3, 4][..1].json`, "[1,2]"},
+		{"an exclusive range from the start", `[1, 2, 3, 4][..<1].json`, "[1]"},
+		{"a negative open bound counts from the end", `"привет"[-3..]`, "вет"},
+		{"an exclusive negative bound drops the last", `"hello"[..<-1]`, "hell"},
+		{"a string runs to the end", `"hello"[1..]`, "ello"},
+		{"a range receiver runs to the end", `(1..10)[7..].json`, "[8,9,10]"},
+		{"an open range past the end is empty", `[1, 2, 3][3..].json + "/" + "abc"[9..] + "/"`, "[]//"},
+		{"a bound before the start clamps", `[1, 2, 3][..-9].json`, "[]"},
+		{"an empty receiver", `""[0..] + "/" + [][..0].json`, "/[]"},
+		{"a bound is any expression", `n = 1; [1, 2, 3][n + 1..].json`, "[3]"},
+		{"the receiver runs before the bound",
+			`$o = ""; fn r() { $o = $o + "r"; [1, 2] }; fn b() { $o = $o + "b"; 1 }; r()[b()..].json + $o`, "[2]rb"},
+		{"an open range's bound runs before a dict refuses it",
+			`$o = ""; fn b() { $o = "b ran"; 1 }; d = {a: 1}; try d[b()..] else $o`, "b ran"},
+		{"an open range in an index of an index", `xs = [1, 2, 3]; xs[xs[1..].len..].json`, "[3]"},
+		{"a dict is a range bound in a loop header", `n = 0; for i in 1..{a: 2}.len { n += i }; n`, "1"},
+		{"an empty dict is a range bound in a loop header", `n = 0; for i in 1..{}.len { n += 1 }; for i in 0..[{}].len { n += 10 }; n`, "20"},
+		{"a slice of a huge range builds only its elements",
+			`(1..2000000000)[5..7].json + (1..2000000000)[3000000000..].json + (1..2000000000)[..<-1999999998].json`, "[6,7,8][][1,2]"},
+		{"a huge count clamps instead of wrapping",
+			`"ab"[1, 9223372036854775807] + [1, 2][1, 9223372036854775807].json + (1..5)[2, 9223372036854775807].json`, "b[2][3,4,5]"},
+		{"a closed range resolves each bound first", `[1, 2, 3][0..-1].json`, "[1,2,3]"},
+		{"a closed range on a string resolves each bound", `"hello"[1..-1]`, "ello"},
+		{"both bounds negative", `[1, 2, 3][-2..-1].json`, "[2,3]"},
+		{"a closed range past the end is empty", `[1, 2, 3][5..6].json`, "[]"},
+		{"a closed range before the start clamps", `[1, 2, 3][-5..1].json`, "[1,2]"},
+		{"a descending range selects nothing", `[1, 2, 3][2..1].json`, "[]"},
+		{"an exclusive closed range", `[1, 2, 3][0..<-1].json`, "[1,2]"},
 		{"dig walks a nil-safe path", "include json\n" + `json.parse("{\"a\":{\"b\":1}}").dig("a", "b")`, "1"},
 		{"dig off the end is nil", "include json\n" + `json.parse("[]").dig(0, "b")`, ""},
 	}
@@ -740,6 +770,11 @@ func TestIndexingErrors(t *testing.T) {
 		{"indexing a regex", `/re/[0]`, "cannot index regex"},
 		{"indexing a function", `fn f() { 1 }; f[0]`, "cannot index function"},
 		{"a dict has no two-argument form", `{a: 1}["a", 2]`, "dict"},
+		{"an open range indexes a sequence", `{a: 1}[1..]`, "an open range indexes a string, an array or a range, not dict"},
+		{"an open range of nil", `x = nil; x[1..]`, "cannot index nil"},
+		{"an open range needs an integer bound", `[1][.."a"]`, "a range needs an integer bound, got string"},
+		{"an open range is not assigned", `xs = [1, 2]; xs[1..] = 3`, "an open range is only the index of a read"},
+		{"an open range is not a compound target", `xs = [1, 2]; xs[..0] += 3`, "an open range is only the index of a read"},
 	}
 
 	in := evInterp()
@@ -1855,4 +1890,85 @@ func TestProgramCacheContract(t *testing.T) {
 			t.Errorf("ProgramCache 7 normalized to %d; want 7", got)
 		}
 	})
+}
+
+// TestRuneSlice is the rune-counted substring behind a string slice: runeSpan walks the
+// string for byte offsets instead of building a rune buffer as wide as the receiver, and
+// lossy turns each byte that is not valid UTF-8 into U+FFFD, as a rune decode does.
+func TestRuneSlice(t *testing.T) {
+	cut := func(s string, start, end int) string {
+		lo, hi := runeSpan(s, start, end)
+		return lossy(s[lo:hi])
+	}
+	tests := []struct {
+		s          string
+		start, end int
+		want       string
+	}{
+		{"привет", 1, 4, "рив"},
+		{"привет", 2, 6, "ивет"},
+		{"привет", 0, 0, ""},
+		{"привет", 6, 6, ""},
+		{"a\xffb", 1, 3, "\ufffdb"},
+		{"\xe2\x82xé\xff", 0, 2, "\ufffd\ufffd"},
+		{"\xe2\x82xé\xff", 3, 5, "é\ufffd"},
+		{"\xe2\x82xé\xff", 1, 4, "\ufffdxé"},
+	}
+	for _, tt := range tests {
+		if got := cut(tt.s, tt.start, tt.end); got != tt.want {
+			t.Errorf("cut(%q, %d, %d) = %q, want %q", tt.s, tt.start, tt.end, got, tt.want)
+		}
+		if got, want := lossyLen(tt.s), len(lossy(tt.s)); got != want {
+			t.Errorf("lossyLen(%q) = %d, want %d", tt.s, got, want)
+		}
+	}
+	big := strings.Repeat("ж", 1_000_000)
+	if n := testing.AllocsPerRun(10, func() { _, _ = runeSpan(big, 999_990, 1_000_000) }); n != 0 {
+		t.Errorf("runeSpan allocated %v times, want 0", n)
+	}
+	// An invalid receiver decodes only the selection, so an 11-rune slice of a large
+	// invalid string stays small.
+	bad := big + "\xff"
+	for _, tt := range [][2]int{{999_990, 1_000_001}, {0, 10}} {
+		want := string([]rune(bad)[tt[0]:tt[1]])
+		if got := cut(bad, tt[0], tt[1]); got != want {
+			t.Errorf("cut(bad, %d, %d) = %q, want %q", tt[0], tt[1], got, want)
+		}
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_ = cut(bad, 999_990, 1_000_001)
+	runtime.ReadMemStats(&after)
+	if grew := after.TotalAlloc - before.TotalAlloc; grew > 4096 {
+		t.Errorf("a cut of an invalid string allocated %d bytes, want only the selection", grew)
+	}
+}
+
+// A proper string slice is a new string, so MaxStringBytes refuses one too long before
+// it is made, counting each invalid byte at the three bytes of its U+FFFD; an empty or
+// whole selection makes nothing and is never refused.
+func TestStringSliceIsCheckedBeforeItIsMade(t *testing.T) {
+	o := DefaultOptions()
+	o.MaxStringBytes = 10
+	in := New(o)
+	run := func(src string, s string) (Value, error) {
+		return in.Eval(context.Background(), src, map[string]Value{"s": Str(s)})
+	}
+	for _, src := range []string{`$s[1..]`, `$s[..-2]`, `$s[0..10]`, `$s[1, 11]`} {
+		if _, err := run(src, strings.Repeat("a", 20)); err == nil || !strings.Contains(err.Error(), "string too large") {
+			t.Errorf("%s of 20 bytes: err = %v, want the string limit", src, err)
+		}
+	}
+	for _, src := range []string{`$s[0..]`, `$s[..-1]`, `$s[25..]`, `$s[0..9].len`} {
+		if _, err := run(src, strings.Repeat("a", 20)); err != nil {
+			t.Errorf("%s: %v, want no refusal", src, err)
+		}
+	}
+	// Four invalid bytes are four bytes in the receiver but twelve once decoded.
+	if _, err := run(`$s[0..3]`, "\xff\xff\xff\xff"); err == nil || !strings.Contains(err.Error(), "string too large") {
+		t.Errorf("a decoded invalid cut: err = %v, want the string limit", err)
+	}
+	if v, err := run(`$s[0..2]`, "\xff\xff\xff\xff"); err != nil || v.Str() != "\ufffd\ufffd\ufffd" {
+		t.Errorf("three decoded invalid bytes = %v, %v, want three U+FFFD", v, err)
+	}
 }

@@ -1,8 +1,10 @@
 package mzs
 
 import (
+	"math"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"mzs/internal/ast"
 	"mzs/internal/rx"
@@ -552,6 +554,11 @@ func (e ev) spreadDict(d *OrderedDict, s *ast.Splat) error {
 // evalRange builds the lazy range of §8.6. String endpoints are not supported and a
 // descending range is empty rather than an error.
 func (e ev) evalRange(n *ast.RangeExpr) (Value, error) {
+	if n.Lo == nil || n.Hi == nil {
+		// Only a read's index may leave a bound out; as an assignment's target the open
+		// range would be a value, and there is no endless range (RFC 0006).
+		return Nil(), e.at(typeErrorf("an open range is only the index of a read: x[a..] and x[..b] select a slice and cannot be assigned"), n.OpPos)
+	}
 	lo, err := e.evalOpt(n.Lo)
 	if err != nil {
 		return Nil(), err
@@ -1490,16 +1497,25 @@ func (e ev) assignIndex(n *ast.AssignExpr, t *ast.IndexExpr) (Value, error) {
 	if err != nil {
 		return Nil(), err
 	}
+	// The receiver, the subscript and the value read stay rooted to the end, as a read's
+	// receiver is in evalIndex: a compound form's read can be a slice copied out of a
+	// temporary receiver, a subscript can be a temporary key, and the right side then
+	// allocates while all of them are live (§14.2).
+	m := e.rs.rootMark()
+	e.rs.hold(recv)
+	defer e.rs.rootReset(m)
 	idx, err := e.eval(t.Index)
 	if err != nil {
 		return Nil(), err
 	}
+	e.rs.hold(idx)
 	cur := Nil()
 	if n.Op != token.ASSIGN && n.Op != token.DECLARE {
 		cur, err = e.index(recv, idx, Nil(), false)
 		if err != nil {
 			return Nil(), e.at(err, t.Lbrack)
 		}
+		e.rs.hold(cur)
 	}
 	v, write, err := e.combine(n.Op, cur, n.Value, n.OpPos)
 	if err != nil {
@@ -1855,6 +1871,15 @@ func (e ev) evalIndex(n *ast.IndexExpr) (Value, error) {
 	if err != nil {
 		return Nil(), err
 	}
+	// The receiver stays rooted until the result is built: a slice copies out of it, so
+	// a memory walk while the copy is charged must count both (§14.2).
+	m := e.rs.rootMark()
+	e.rs.hold(recv)
+	defer e.rs.rootReset(m)
+	if r, ok := n.Index.(*ast.RangeExpr); ok && n.Index2 == nil && (r.Lo == nil || r.Hi == nil) {
+		v, err := e.openRangeIndex(recv, r)
+		return v, e.at(err, n.Lbrack)
+	}
 	i, err := e.eval(n.Index)
 	if err != nil {
 		return Nil(), err
@@ -1887,12 +1912,7 @@ func (e ev) index(recv, i, i2 Value, has2 bool) (Value, error) {
 		}
 		if i.Kind() == KRange {
 			r := i.rng()
-			start := int(r.Lo)
-			n := r.Len()
-			if start < 0 {
-				start += recv.Len()
-			}
-			return e.slice(recv, start, n)
+			return e.rangeSlice(recv, r.Lo, r.Hi, r.Excl, false, false)
 		}
 		if !i.IsNum() {
 			// A match array answers to its named groups too (§8.4); every other array
@@ -1911,6 +1931,134 @@ func (e ev) index(recv, i, i2 Value, has2 bool) (Value, error) {
 	return Nil(), typeErrorf("cannot index %s", recv.Kind())
 }
 
+// openRangeIndex is `x[a..]`, `x[..b]` and `x[..<b]` (RFC 0006): a range index with one
+// bound left out, which runs to the end or from the start. It never builds a range value,
+// because there is no endless range: the bound is resolved against the receiver.
+func (e ev) openRangeIndex(recv Value, r *ast.RangeExpr) (Value, error) {
+	bound := r.Lo
+	if bound == nil {
+		bound = r.Hi
+	}
+	b, err := e.eval(bound)
+	if err != nil {
+		return Nil(), err
+	}
+	// The bound runs before the receiver's kind is checked, as a closed index's subscript
+	// does, so `d[b()..]` calls b even though a dict refuses the slice.
+	switch recv.Kind() {
+	case KString, KArray, KRange:
+	case KNil:
+		return Nil(), typeErrorf("cannot index nil")
+	default:
+		return Nil(), typeErrorf("an open range indexes a string, an array or a range, not %s", recv.Kind())
+	}
+	if !b.IsNum() {
+		return Nil(), e.at(typeErrorf("a range needs an integer bound, got %s", b.Kind()), r.OpPos)
+	}
+	if r.Lo == nil {
+		return e.rangeSlice(recv, 0, b.Int(), r.Exclusive, true, false)
+	}
+	return e.rangeSlice(recv, b.Int(), 0, false, false, true)
+}
+
+// rangeSlice is `x[a..b]`, `x[a..<b]` and the open forms (§8.8, RFC 0006). Each bound is
+// resolved against the length first, a negative one counting from the end as a negative
+// scalar index does, and only then is the slice taken; a bound past either end clamps,
+// so a selection that is empty is "" or [] and never an error or nil. loOpen starts at
+// the first element and hiOpen runs through the last.
+func (e ev) rangeSlice(recv Value, lo, hi int64, excl, loOpen, hiOpen bool) (Value, error) {
+	n := int64(recv.Len())
+	if loOpen {
+		lo = 0
+	} else if lo < 0 {
+		lo += n
+	}
+	if hiOpen {
+		hi = n - 1
+	} else {
+		if hi < 0 {
+			hi += n
+		}
+		if excl {
+			if hi == math.MinInt64 {
+				return e.slice(recv, 0, 0)
+			}
+			hi--
+		}
+	}
+	lo = max(lo, 0)
+	lo = min(lo, n)
+	hi = max(hi, -1)
+	hi = min(hi, n-1)
+	return e.slice(recv, int(lo), int(max(hi-lo+1, 0)))
+}
+
+// runeSpan is the byte range of runes [start, end) of s, with 0 <= start <= end <= the
+// rune count. It walks s for the two offsets, so no rune buffer as wide as s is built.
+func runeSpan(s string, start, end int) (lo, hi int) {
+	if start == end {
+		return 0, 0
+	}
+	lo, hi = len(s), len(s)
+	i := 0
+	for off := range s {
+		if i == start {
+			lo = off
+		}
+		if i == end {
+			hi = off
+			break
+		}
+		i++
+	}
+	return lo, hi
+}
+
+// lossyLen is the length of b once each byte that is not valid UTF-8 becomes U+FFFD, as
+// decoding it to runes does: what a cut of b will hold.
+func lossyLen(b string) int {
+	n := 0
+	for _, r := range b {
+		n += utf8.RuneLen(r)
+	}
+	return n
+}
+
+// lossy is b with each byte that is not valid UTF-8 turned into U+FFFD, built at its
+// final size without a rune buffer.
+func lossy(b string) string {
+	var sb strings.Builder
+	sb.Grow(lossyLen(b))
+	for _, r := range b {
+		sb.WriteRune(r)
+	}
+	return sb.String()
+}
+
+// sliceStr is runes [start, end) of s as a value that owns its bytes (RFC 0011). A proper
+// cut is a new string, so it is checked and charged as one before it is made: an empty or
+// whole selection is shared and costs nothing, and a cut of invalid UTF-8 is charged at
+// its decoded size, since each bad byte becomes a three-byte U+FFFD.
+func (e ev) sliceStr(s string, start, end int) (Value, error) {
+	lo, hi := runeSpan(s, start, end)
+	sub := s[lo:hi]
+	valid := utf8.ValidString(sub)
+	if valid && (len(sub) == 0 || len(sub) == len(s)) {
+		return Str(sub), nil
+	}
+	n := len(sub)
+	if !valid {
+		n = lossyLen(sub)
+	}
+	if err := e.rs.allocString(n); err != nil {
+		return Nil(), err
+	}
+	if valid {
+		return Str(strings.Clone(sub)), nil
+	}
+	return Str(lossy(sub)), nil
+}
+
 // slice is `x[i, n]`: n runes of a String or n elements of an Array. A negative count
 // is nil, and the range is clamped to the receiver.
 func (e ev) slice(recv Value, start, count int) (Value, error) {
@@ -1921,19 +2069,24 @@ func (e ev) slice(recv Value, start, count int) (Value, error) {
 	if start < 0 || start > n || count < 0 {
 		return Nil(), nil
 	}
+	// The count is clamped before it is added, so a huge one cannot wrap the end.
+	count = min(count, n-start)
 	end := start + count
-	if end > n {
-		end = n
-	}
 	if recv.Kind() == KString {
-		rs := []rune(recv.Str())
-		return Str(string(rs[start:end])), nil
+		return e.sliceStr(recv.Str(), start, end)
 	}
 	if err := e.rs.allocCollection(end-start, end-start); err != nil {
 		return Nil(), err
 	}
-	xs := recv.Elems()
 	out := make([]Value, end-start)
-	copy(out, xs[start:end])
+	if r := recv.rng(); r != nil {
+		// Only the selected elements are built and charged; a Range is never
+		// materialised to be sliced.
+		for i := range out {
+			out[i] = Int(r.At(start + i))
+		}
+		return arrayOf(out), nil
+	}
+	copy(out, recv.Elems()[start:end])
 	return arrayOf(out), nil
 }

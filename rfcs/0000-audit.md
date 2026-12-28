@@ -42,7 +42,7 @@ four places:
 | L9 | **Partly landed (#46):** `const`; the `fn` / `record` rule to come. Constants | `const X = 1` → `syntax: unexpected 'X' after statement`. `=` writes through to any enclosing scope, and `fn f() { 1 }; f = 2` rebinds a function silently | [0004](0004-const-bindings.md) |
 | L10 | Closed sets of variants | `enum …` → syntax error; `match` over record shapes is unchecked | [0005](0005-enum.md) |
 | L11 | Non-exhaustive `match` is silent | `match 50 { 1 -> "a" }` → `nil` | [0005](0005-enum.md) (for enums) |
-| L12 | Open-ended ranges / slices | `xs[1..]` → `syntax: unexpected ']'` | [0006](0006-open-ended-ranges.md) |
+| L12 | **Landed (#51).** Open-ended ranges / slices | `xs[1..]` → `syntax: unexpected ']'` | [0006](0006-open-ended-ranges.md) |
 | L13 | Leaving a nested loop | `outer: for …` → syntax error; no labelled `break` | [0007](0007-labelled-loops.md) |
 | L14 | **Landed (#22).** Strict numeric parsing | `"abc".int` → `0`, `"x".float` → `0.0`, `"0x1f".int` → `0`; no way to parse hex, no way to learn the string was not a number | [0008](0008-strict-number-parsing.md) |
 | L15 | **Landed (#20).** Error traces | SPEC §8.11: "errors carry … a short call stack". `*Error.Stack` is filled, but the CLI prints one position and `else (e)` gets `{message, kind, line}` — no file, column or stack | [0009](0009-error-traces.md) |
@@ -140,7 +140,7 @@ These need a fix, not an RFC.
 | B4 | **Fixed (#45).** "Reserved" words are not reserved | SPEC §20 lists `class`, `module`, `yield`, `defer` as reserved syntax; `class = 1; yield = 2; defer = 3; module = 4; class + yield + defer + module` → `10`, and `defer { 1 }` → `undefined function 'defer'`. Either reserve them in the lexer or drop them from §20 — as written, adding any of them later breaks programs §21.1 promises to keep |
 | B5 | **Fixed (#20).** The specified call stack is not shown | see L15; §8.11 promises it, nothing prints it |
 | B6 | An unknown `strftime` directive is echoed | `mzs --time -e 'include time; time.parse("2026-01-01").strftime("%s %f %G")'` → `%s %f %G`. By D16 it should be an `argument` error naming the directive |
-| B7 | Range indexing is unspecified, and a negative end is inconsistent | SPEC §8.8 lists `x[i]` and `x[i, n]` only; `x[a..b]` works but is not in the table. `[1,2,3][-2..-1]` → `[2,3]`, yet `[1,2,3][0..-1]` → `[]` and `"hello"[1..-1]` → `""` — the range is materialised before the bounds are resolved. RFC 0006 specifies the rule |
+| B7 | **Fixed (#51).** Range indexing is unspecified, and a negative end is inconsistent | SPEC §8.8 lists `x[i]` and `x[i, n]` only; `x[a..b]` works but is not in the table. `[1,2,3][-2..-1]` → `[2,3]`, yet `[1,2,3][0..-1]` → `[]` and `"hello"[1..-1]` → `""` — the range is materialised before the bounds are resolved. RFC 0006 specifies the rule |
 | B8 | A script cannot receive a flag without `--` | `mzs a.mzs --x 1` → `mzs: unknown flag --x`; only `mzs a.mzs -- --x 1` reaches `$ARGV`. Arguments after the script name should belong to the script (RFC 0017) |
 | B9 | **Fixed (#18).** A local function does not shadow a stdlib row in method position | `fn sum(xs) { 99 }; [1, 2].sum` → `3`, while `sum([1, 2])` → `99`: dispatch tries the stdlib table before a lexical function (§8.7). So SPEC §21.2's "a new name can only collide with a local, and locals shadow the library" is false for method calls, and every new stdlib row can change a working program. RFC 0016 proposes the fix; until it lands, every RFC that adds a row carries this break |
 

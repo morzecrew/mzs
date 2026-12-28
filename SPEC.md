@@ -753,7 +753,10 @@ PowExpr        = Postfix [ "**" PowExpr ] ;                           (* right a
 Postfix        = Primary { Trailer } ;
 Trailer        = ( "." | "?." ) MethodName [ "(" ArgList ")" ] [ Closure ]
                | "(" ArgList ")" [ Closure ]
-               | "[" Expr [ "," Expr ] "]" ;
+               | "[" IndexExpr [ "," Expr ] "]" ;
+IndexExpr      = Expr
+               | AddExpr ".."                      (* from a to the end, §8.8 *)
+               | ( ".." | "..<" ) AddExpr ;        (* from the start to b, §8.8 *)
 MethodName     = IDENT | KEYWORD ;
 ArgList        = [ Arg { "," Arg } [ "," ] ] ;
 Arg            = Expr | IDENT "=" Expr             (* named argument -> parameter, §8.7 *)
@@ -1120,6 +1123,11 @@ cascade.
 | `-2 ** 2` | `ambiguous: write -(2 ** 2) or (-2) ** 2` |
 | `0..5.map { it }` | `ambiguous range: write (0..5).map` |
 | `1..2..3` | `range operator is non-associative` |
+| `xs[a..<]` | `an open range ends at the last element; write x[a..]` |
+| `for i in 1.. { … }`, `(1..)` | `an endless range is not a value; for a counter write seq { (i) -> i + 1 }` |
+| `x = ..5` | `a range needs both bounds outside an index; x[..b] slices from the start` |
+| `xs[a.., n]` | `an open range is the whole index: write x[a..] or x[..b], not x[a.., n]` |
+| `xs[c ?? a..]` | `an open range is the whole index: write x[a..] or x[..b], not an operand of another operator` |
 | `a in b in c` | `'in' is non-associative: write (a in b) in c if that is what you meant` |
 | `f(1, a: 2)` | `a named argument is written 'a = …'; for a dict argument write f({a: …})` |
 | `f(a = 1, 2)` | `a positional argument may not follow a named one; move it before 'a = …'` |
@@ -1794,6 +1802,9 @@ supported. A descending range (`5..1`) is empty. A Range is materialised to an A
 an array-only method is called; materialising a range longer than `Options.MaxCollection`
 (default 1e6) is an error.
 
+Both bounds are required, except as the whole index of `x[…]` (§8.8): there is no endless
+range value, and the lazy, possibly endless iterable is `seq` (§12.14).
+
 ### 8.7 Calls
 
 Argument evaluation is strictly **left to right**.
@@ -1881,13 +1892,25 @@ Calling a non-function (`5(…)`) is `not a function: int`.
 
 ### 8.8 Indexing
 
-| Receiver | `x[i]` | `x[i] = v` | `x[i, n]` |
-|---|---|---|---|
-| String | rune at `i` as a 1-rune String; negative `i` counts from the end; out of range → `nil` | error (immutable) | substring of `n` runes |
-| Array | element; negative from end; out of range → `nil` | sets, extending with `nil`s if needed | sub-array |
-| Dict | value for key, `nil` if absent | sets (inserting at the end if new) | error |
-| Regex | error | error | error |
-| nil | error `cannot index nil` | error | — |
+| Receiver | `x[i]` | `x[i] = v` | `x[i, n]` | `x[a..b]` |
+|---|---|---|---|---|
+| String | rune at `i` as a 1-rune String; negative `i` counts from the end; out of range → `nil` | error (immutable) | substring of `n` runes | substring |
+| Array | element; negative from end; out of range → `nil` | sets, extending with `nil`s if needed | sub-array | sub-array |
+| Range | element, as for an Array | error | sub-array | sub-array |
+| Dict | value for key, `nil` if absent | sets (inserting at the end if new) | error | `nil`: a range is never a key |
+| Regex | error | error | error | error |
+| nil | error `cannot index nil` | error | — | error |
+
+**A range index** `x[a..b]` or `x[a..<b]` selects a slice. Each bound is resolved against
+the length first — a negative bound counts from the end, as a negative scalar index does —
+and only then is the slice taken, so `xs[0..-1]` is the whole array and `xs[..<-1]` all
+but the last element. A bound past either end clamps; a selection that is empty is `""` or
+`[]`, never `nil` or an error. As the whole index, a range may leave one bound out
+(RFC 0006): `x[a..]` runs from `a` through the last element, and `x[..b]` and `x[..<b]`
+start at the first. An open range indexes only a String, an Array or a Range; on any other
+receiver it is an error, a dict included. `x[a..<]` is refused, since with no bound there
+is nothing to exclude, and so is an open range anywhere but the whole index of a read,
+`x[a..] = v` included.
 
 `x[i] += 1` works: the target is evaluated once. An ordinary assignment evaluates the
 receiver, then the index, then the value, so `xs[i()] = v()` calls `i` before `v`; a

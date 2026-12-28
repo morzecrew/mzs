@@ -77,6 +77,7 @@ does not have it at all.
 | 49 | `49_dict_patterns.mzs` | dict patterns — `{name, age: a} = user`, `**rest`, a webhook handler with one `match` arm per event shape, `{age: in 18..65}`, taking an error dict apart, `for {id, lines} in orders`, and record shapes — `Money {amount, currency: "EUR"} ->`, nested in `Refund {of: Money {amount}}` |
 | 53 | `53_const.mzs` | `const` — rates no function can rewrite by accident, `:=` and a parameter as the explicit way to shadow one, a const array that still grows, `const head, *rest = …`, and a variable still called `const` |
 | 54 | `54_enums.mzs` | `enum` — four kinds of booking event as one closed set, a `match` the compiler checks names every variant, why `Paid {amount}` still needs a bare `Paid ->` after it, the error a stray value raises instead of `nil`, and a tagged JSON round trip |
+| 55 | `55_slices.mzs` | open-ended range indexes — the last lines of a log, fields cut from a fixed-width line, a header and the rows after it, a file name's stem and extension, pages of a list, and bounds that clamp instead of failing |
 | 50 | `50_records_across_files.mzs` | a library's records used by their field names (`50_lib_ledger.mzs`): `e.amount`, `e.amount += 50`, `t.entry.currency = "EUR"`, and `ledger.Entry {amount} ->` nested in `ledger.Transfer {entry: …}` — the CLI's compile step reads the include to learn them |
 
 ## Text, patterns and data

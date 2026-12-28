@@ -164,6 +164,28 @@ A range indexes strings and arrays, and the result is a new string or array:
 [1,2,3,4][1..2]      # [2,3]
 ```
 
+Each bound is resolved against the length first, so a negative one counts from the end,
+and a bound past either end clamps. An empty selection is `""` or `[]`, never `nil`:
+
+```
+[1,2,3][0..-1]       # [1,2,3]
+"hello"[1..-2]       # "ell"
+[1,2,3][5..9]        # []
+```
+
+As the whole index, a range may leave one bound out: `x[a..]` runs to the last element,
+and `x[..b]` and `x[..<b]` start at the first.
+
+```
+"hello"[1..]         # "ello"
+"hello"[..<-1]       # "hell"
+[1,2,3,4][-2..]      # [3,4]
+[1,2,3,4][..1]       # [1,2]
+```
+
+There is no endless range outside an index — `for i in 1.. { }` is a syntax error — because
+the lazy, possibly endless counter is a [sequence](./sequences.md).
+
 ## See also
 
 - [Arrays](./arrays.md) — the rows a range shares with arrays
