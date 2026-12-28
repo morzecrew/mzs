@@ -1160,9 +1160,11 @@ func (n *names) includesScript() bool {
 //   - `number` and `task` mean their kinds until a shape of their name has been declared
 //     (§7.2), which a declaration in a function body may never be, so a contract of
 //     either name, before or after, means the kind on some runs and the shape on others;
+//   - a file that exports names may be included by one that declares a shape of the
+//     same spelling and passes its values to an exported function's contract;
 //   - a shape declaration that writes a binding of another kind (`Money = 0` then
 //     `record Money(x)`) is not joined to the contracts of its spelling, so a rename
-//     from it would leave them behind.
+//     from or to its spelling would leave it behind or bring it in.
 func (n *names) contractCheck(b *resolve.Binding, newName string) *renameError {
 	var contract *resolve.Use
 	for i := range n.uses {
@@ -1185,15 +1187,25 @@ func (n *names) contractCheck(b *resolve.Binding, newName string) *renameError {
 		if n.includesScript() {
 			return refuse("a contract names '%s' on line %d, and it matches any record or enum of that name the run declares: this file includes another script, which may declare one, so renaming '%s' could change what the contract accepts", contract.Name, contract.Pos.Line, b.Name)
 		}
+		if len(n.exported()) > 0 {
+			return refuse("a contract names '%s' on line %d, and it matches any record or enum of that name the run declares: this file exports names, and a file that includes it may declare one and pass its values here, so renaming '%s' could change what the contract accepts", contract.Name, contract.Pos.Line, b.Name)
+		}
 		for _, k := range [...]string{b.Name, newName} {
 			if k == "number" || k == "task" {
 				return refuse("a contract names '%s' on line %d, and '%s' means its kind until a record or enum of that name has been declared, so renaming '%s' to '%s' could change what the contract accepts", contract.Name, contract.Pos.Line, k, b.Name, newName)
 			}
 		}
-		// Every shape declaration of the spelling must move with the contract.
+		// Every shape declaration of the old spelling must move with the contract, and none
+		// of the new spelling may wait for it there.
 		for i, u := range n.uses {
-			if shapeAt[u.Pos] && u.Name == contract.Name && !n.inGroup(i, b) {
+			if !shapeAt[u.Pos] || n.inGroup(i, b) {
+				continue
+			}
+			if u.Name == contract.Name {
 				return refuse("the contract '%s' on line %d also matches the record or enum declared on line %d, which writes a binding that is not a shape, so a rename could not carry it along", contract.Name, contract.Pos.Line, u.Pos.Line)
+			}
+			if u.Name == newName {
+				return refuse("the record or enum '%s' declared on line %d writes a binding that is not a shape, and the contract on line %d would match it once renamed to '%s'", newName, u.Pos.Line, contract.Pos.Line, newName)
 			}
 		}
 		return nil
@@ -1211,6 +1223,10 @@ func (n *names) contractCheck(b *resolve.Binding, newName string) *renameError {
 	for _, u := range n.uses {
 		if u.Kind == resolve.Contract && u.Name == b.Name {
 			return refuse("the contract '%s' on line %d matches the record or enum declared here by its name, but the declaration writes a binding that is not a shape, so a rename could not carry the contract along", u.Name, u.Pos.Line)
+		}
+		// A shape binding joins the contracts of its new name, which check compares.
+		if u.Kind == resolve.Contract && u.Name == newName && b.Kind != resolve.Record && b.Kind != resolve.Enum {
+			return refuse("the contract '%s' on line %d would match the record or enum declared here once renamed, but the declaration writes a binding that is not a shape, so the rename could not join them", u.Name, u.Pos.Line)
 		}
 	}
 	return nil

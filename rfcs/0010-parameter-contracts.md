@@ -152,17 +152,21 @@ help and the outline print contracts. Decisions:
   before `?` lets nil through.
 * **Tooling.** The run matches a contract by spelling against every record, variant and
   enum it declares, not by scope, so the compile pass records a contract as a use of its
-  own kind with no binding, and the language server takes it together with every shape of
-  the file spelled the same: LSP references find it, and a rename carries all of them
-  along, whatever scope each stands in and whichever comes first. A parameter spelled like
-  the record is not one of them. A rename that would turn a contract into a kind name
-  (`Money` → `int`), or make it name a shape it did not, is refused. So is one the file
-  alone cannot show to be sound: in a file that includes another script, which may
-  declare a shape of the same spelling; from or to `number` or `task`, which mean their
-  kinds until a shape of their name has been declared (a declaration in a function body
-  may never be); and from a shape declaration that writes a binding of another kind
-  (`Money = 0` then `record Money(x)`). A contract naming a kind other than `number` or
-  `task` is not a use of a record of that name, matching §7.2.
+  own kind with no binding, and the language server takes it together with every record,
+  variant and enum binding of the file spelled the same: LSP references find it, and a
+  rename carries all of them along, whatever scope each stands in and whichever comes
+  first. A parameter spelled like the record is not one of them, and neither is a shape
+  declaration that writes a binding of another kind (`Money = 0` then `record Money(x)`):
+  references leave it out, and a rename it would affect is refused, as below. A rename
+  that would turn a contract into a kind name (`Money` → `int`), or make it name a shape
+  it did not, is refused. So is one the file alone cannot show to be sound: in a file that
+  includes another script, which may declare a shape of the same spelling; in a file that
+  exports names, which a file that declares such a shape may include and pass its values
+  to; from or to `number` or `task`, which mean their kinds until a shape of their name
+  has been declared (a declaration in a function body may never be); and from or to the
+  spelling of a shape declaration that writes a binding of another kind. A contract naming
+  a kind other than `number` or `task` is not a use of a record of that name, matching
+  §7.2.
 * **Lenient closures.** A closure a library function calls with fewer values than it has
   parameters gets nil for the rest (§7.7), and that nil is checked like any bound value —
   the most conservative reading of "checked as it is bound".
