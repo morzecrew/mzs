@@ -1,0 +1,66 @@
+# 57 — parameter contracts: a function says what kind each argument must be.
+#
+#   mzs examples/57_contracts.mzs
+#
+# A parameter may name the kind it accepts, `amount: int`, and the call checks it as the
+# parameter is bound (RFC 0010). A wrong kind is an `argument` error at the argument that
+# brought it, naming the function and the parameter — not a `type` error somewhere inside.
+# The names are the ones `is` accepts but `nil`, `number` (an int or a float) among them;
+# a trailing `?` admits nil instead. There is no conversion: "5" is not an int.
+#
+#   fn pay(amount: int) { … }; pay("1500")
+#   # argument: pay: 'amount' expects int, got string ("1500")
+
+fn show(label, v) { println("${label.ljust(34)}→ ${v}") }
+fn refused(f) { try (f(); "accepted") else (e) -> "${e["kind"]}: ${e["message"]}" }
+
+println("=== a payment rule ===")
+println("")
+
+record Money(amount: int, currency: string = "RUB")
+
+fn pay(m: Money, to: string, note: string? = nil) {
+    line = "${m.amount} ${m.currency} to ${to}"
+    note ? "${line} (${note})" : line
+}
+
+show("a payment", pay(Money(1500), "Ann"))
+show("with a note", pay(Money(20, "EUR"), "Bob", note = "lunch"))
+show("note: nil is admitted", pay(Money(5), "Cy", nil))
+
+# Everything a host passes in is a string. `$amount.int` is the conversion; forgetting it
+# is the mistake a contract catches at the boundary, where it was made.
+amount = "1500"
+show("the amount forgotten as text", refused { Money(amount) })
+show("converted first", Money(amount.int).json)
+show("a dict is not a Money", refused { pay({amount: 1, currency: "RUB"}, "Ann") })
+show("a name for a note", refused { pay(Money(1), "Ann", note = 42) })
+
+println("")
+println("=== numbers, rests and closures ===")
+println("")
+
+fn mean(*xs: number) { xs.len == 0 ? nil : xs.sum / xs.len }
+
+show("mean of ints and floats", mean(1, 2, 4.5))
+show("mean of nothing", mean().inspect)
+show("one bad element", refused { mean(1, "2", 3) })
+
+# A closure a library function calls is held to its contract too; the error is at the
+# call the library made.
+doubled = [1, 2, 3].map { (x: int) -> x * 2 }
+show("map with a contracted closure", doubled.json)
+show("map over the wrong kind", refused { ["a"].map { (x: int) -> x * 2 } })
+
+# A contract is checked as its parameter is bound, before the next default runs, so the
+# error names the parameter and not the default that would have failed.
+fn window(from: int, upto = from + 10) { [from, upto] }
+show("window(5)", window(5).json)
+show("window(\"5\")", refused { window("5") })
+
+println("")
+println("=== is() answers the same names ===")
+println("")
+
+show("[1, 2.5, \"3\"] is number", [1, 2.5, "3"].map { it.is("number") }.json)
+show("Money(1) is Money", Money(1).is("Money"))

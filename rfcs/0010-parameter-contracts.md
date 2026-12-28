@@ -1,6 +1,6 @@
 # RFC 0010 — Parameter and field contracts
 
-**Status:** Draft · **Area:** language · **Depends on:** — · **Audit:** L16
+**Status:** Draft (partially landed): part 1 (#53) · **Area:** language · **Depends on:** — · **Audit:** L16
 
 ## Summary
 
@@ -126,3 +126,63 @@ identically. `is(x, "number")` changes from an argument error to an answer.
 `internal/parser` + `internal/ast` (contract on `Param`), `mzs/call.go` (check after
 binding), `mzs/record.go`, compile pass (name resolution of contracts, literal shortcut),
 `mzs/builtins.go` (`is("number")`), printer, apidoc for the LSP.
+
+## As landed
+
+**#53, 0.12.0 — part 1, the run-time half.** `internal/parser` reads `name: Kind` and
+`name: Kind?` in every parameter list (`fn`, arrow, closure, `*rest`, record and variant
+fields) into `ast.Param.Contract` / `Nilable` / `ContractPos`; `mzs/contract.go` checks a
+contract with the same table `is` now reads (`runState.kindIs`), and `bindParams` in
+`mzs/call.go` checks each parameter as it binds it. `mzs fmt`, `mzs doc`, hover, signature
+help and the outline print contracts. Decisions:
+
+* **The error's position** is the argument's: the call expression hands itself to the call
+  it is about to make (`ev.site`), and `invoke` takes it and clears it before anything
+  else runs, so no nested call can read another call's site. A positional argument's
+  position is read off the call node only when a contract fails, so a successful call
+  builds no position list. A written `name = value` copies its value's position onto the
+  evaluated argument on every call, one field beside the name and value it already
+  carries. A default, a `**` spread entry, a value from a `*` splat or any positional
+  argument after one (the source does not show how many values a splat expands to), a call
+  a library function makes (a closure under `map`) and a call through a module (`m.f(x)`,
+  written `name = value` arguments included) are reported at the call.
+* **What the message shows.** A string, int, float or bool in its `inspect` form, cut to 24
+  runes as other diagnostics are; a collection, a function or a record by its type only, so
+  a large value never lands in a one-line message.
+* **An unknown name** is reported whatever the value, nil included: the name is resolved
+  before `?` lets nil through.
+* **Tooling.** The run matches a contract by spelling against every record, variant and
+  enum it declares, not by scope, so the compile pass records a contract as a use of its
+  own kind with no binding, and the language server takes it together with every record,
+  variant and enum binding of the file spelled the same: LSP references find it, and a
+  rename carries all of them along, whatever scope each stands in and whichever comes
+  first. A parameter spelled like the record is not one of them, and neither is a shape
+  declaration that writes a binding of another kind (`Money = 0` then `record Money(x)`):
+  references leave it out, and a rename it would affect is refused, as below. A rename
+  that would turn a contract into a kind name (`Money` → `int`), or make it name a shape
+  it did not, is refused. So is one the file alone cannot show to be sound: in a file that
+  includes another script or exports names, where a contract and a shape of the same
+  spelling may stand in different files, or reads a host `$` value, which may hold a shape
+  from an earlier run, so renaming a record or enum there is refused whether or not this
+  file has a contract; toward a spelling another contract of the file
+  already names; from or to `number` or `task`, which mean their kinds until a shape of
+  their name has been declared (a declaration in a function body may never be); and from
+  or to the spelling of a shape declaration that writes a binding of another kind. A
+  contract naming a kind other than `number` or `task` is not a use of a record of that
+  name, matching §7.2.
+* **Lenient closures.** A closure a library function calls with fewer values than it has
+  parameters gets nil for the rest (§7.7), and that nil is checked like any bound value —
+  the most conservative reading of "checked as it is bound".
+* **`number` and `task` against records** as the Design says: a record or enum of that name
+  declared in the run answers first. Every other kind name answers before any record, as it
+  did in `is`.
+* **Open questions.** `number` stays the one union (no general `|`). `mzs fmt` writes
+  `name: Kind` with one space and does not align. No lint for uncontracted exported
+  functions. Performance: a parameter without a contract costs one string comparison; a
+  contracted one, one kind test.
+
+**Part 2 (remaining).** The compile pass: resolving contract names before the program runs
+(an unknown name is today an `argument` error at the first call that reaches it), the
+literal shortcut for a statically known callee, and the warning for a record named like a
+kind. Until then the status stays *Draft (partially landed)*.
+

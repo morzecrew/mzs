@@ -67,6 +67,25 @@ type Param struct {
 	Rest    bool
 	NamePos token.Pos
 	Slot    int // filled by the compile pass; -1 until then
+	// Contract is the kind written after the name, `amount: int` (RFC 0010), and "" for
+	// a parameter without one. It is a name `is` accepts — a kind of §7.2, `number`,
+	// `task`, or a record or enum name — and is checked when the parameter is bound.
+	// Nilable is the trailing `?`, which also admits nil; ContractPos is the type name's
+	// position.
+	Contract    string
+	Nilable     bool
+	ContractPos token.Pos
+}
+
+// ContractText is the contract as written, `int` or `int?`, or "" when there is none.
+func (p Param) ContractText() string {
+	if p.Contract == "" {
+		return ""
+	}
+	if p.Nilable {
+		return p.Contract + "?"
+	}
+	return p.Contract
 }
 
 // NamedArg is one `name = value` argument at a call site (§8.7). It names a *parameter*

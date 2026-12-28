@@ -21,7 +21,7 @@ points back to, plus the defects that need a fix rather than a design.
 | [0007](0007-labelled-loops.md) | Labelled `break` and `next` — **landed** (#52) | language | S | P3 |
 | [0008](0008-strict-number-parsing.md) | `parse_int` / `parse_float` — a conversion that can say no — **landed** (#22) | stdlib | S | P1 |
 | [0009](0009-error-traces.md) | Error traces: the call stack a script and a person can read — **landed** (#20) | language, CLI | S | P1 |
-| [0010](0010-parameter-contracts.md) | Parameter and field contracts: `fn f(n: int)` | language | L | P3 |
+| [0010](0010-parameter-contracts.md) | Parameter and field contracts: `fn f(n: int)` — part 1 **landed** (#53) | language | L | P3 |
 | [0011](0011-memory-budget.md) | An aggregate memory budget — **landed** (#19), except `mzs.Opaque` | embedding | M | P1 |
 | [0012](0012-stderr.md) | `eprint` / `eprintln` — a second output stream — **landed** (#21) | stdlib | S | P1 |
 | [0013](0013-csv-module.md) | The `csv` module — **landed** (#28) | stdlib | M | P1 |
@@ -82,7 +82,7 @@ Status · Area · Depends on
 Statuses: **Draft** (written, not agreed) → **Accepted** (agreed, not built) → **Landed**
 (in `SPEC.md`; the RFC then only records the reasoning). Every RFC in this directory is a
 **Draft** except 0011, which has landed (#19) with one piece left; 0019, which has
-partly landed (#37–#40, #43, #44); and 0009 (#20), 0012 (#21), 0008 (#22), 0001 (#23),
+partly landed (#37–#40, #43, #44); 0010, whose run-time half has landed (#53); and 0009 (#20), 0012 (#21), 0008 (#22), 0001 (#23),
 0002 (#24, #25), 0003 (#26, #27), 0013 (#28), 0014 (#29), 0015 (#30), 0017 (#31), 0016
 (#32–#36), 0004 (#46, #47, #49), 0005 (#50), 0006 (#51) and 0007 (#52), which have landed; their *As landed* sections record
 what the implementation decided.

@@ -2343,6 +2343,11 @@ func (c *compiler) blockValued(b *ast.BlockStmt, valued bool) {
 func (c *compiler) funcScope(params []ast.Param, body *ast.BlockStmt, warnUnused bool, kind resolve.Kind) {
 	c.funcs++
 	defer func() { c.funcs-- }()
+	// A contract is read in the scope the function stands in, before its own parameters
+	// exist, so `fn f(Money: Money)` still names the record.
+	for _, p := range params {
+		c.contractUse(p)
+	}
 	c.push()
 	if c.scope.rs != nil {
 		c.scope.rs.Func = true
@@ -2372,6 +2377,27 @@ func (c *compiler) funcScope(params []ast.Param, body *ast.BlockStmt, warnUnused
 		}
 	}
 	c.pop()
+}
+
+// contractUse records a parameter contract that names a record, variant or enum (RFC
+// 0010), so references find it and a rename carries it along. The run matches a contract
+// by spelling against every shape it declares, wherever it was declared and whatever
+// binding of the name is in scope, so the use is a resolve.Contract with no binding: the
+// tool joins it to every shape of the unit spelled the same, which also keeps a binding of
+// that name that is not a shape — `fn take(Money) { { (m: Money) -> m } }` — out of it. A
+// kind name is not a use of anything: the kinds answer before any record (§7.2), so a
+// contract `int` means the kind even beside `record int(x)`. Only `number` and `task`
+// defer to a record of their name, and they are recorded like any other name. A rename
+// that would turn a contract into a kind name changes how many uses the file has, which
+// the rename refuses.
+func (c *compiler) contractUse(p ast.Param) {
+	if c.rec == nil || p.Contract == "" {
+		return
+	}
+	if _, kind := isKindName(Nil(), p.Contract); kind {
+		return
+	}
+	c.rec.Use(resolve.Use{Pos: p.ContractPos, Name: p.Contract, Kind: resolve.Contract, Scope: c.scope.rs})
 }
 
 // record compiles a `record` declaration (§7.8). The name becomes an ordinary binding —

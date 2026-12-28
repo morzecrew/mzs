@@ -79,6 +79,7 @@ does not have it at all.
 | 54 | `54_enums.mzs` | `enum` — four kinds of booking event as one closed set, a `match` the compiler checks names every variant, why `Paid {amount}` still needs a bare `Paid ->` after it, the error a stray value raises instead of `nil`, and a tagged JSON round trip |
 | 55 | `55_slices.mzs` | open-ended range indexes — the last lines of a log, fields cut from a fixed-width line, a header and the rows after it, a file name's stem and extension, pages of a list, and bounds that clamp instead of failing |
 | 56 | `56_labelled_loops.mzs` | labelled loops — `break@rows` out of a grid search with its value, `next@line` past a record with a bad field, a pair search, a `while@retry` that gives up from inside, and `ensure` running on the way out |
+| 57 | `57_contracts.mzs` | parameter contracts — a payment rule with `Money(amount: int, …)` that catches an amount forgotten as text, `note: string?`, `*xs: number`, a contracted closure under `map`, a contract checked before the next default, and `is("number")` |
 | 50 | `50_records_across_files.mzs` | a library's records used by their field names (`50_lib_ledger.mzs`): `e.amount`, `e.amount += 50`, `t.entry.currency = "EUR"`, and `ledger.Entry {amount} ->` nested in `ledger.Transfer {entry: …}` — the CLI's compile step reads the include to learn them |
 
 ## Text, patterns and data

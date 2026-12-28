@@ -62,20 +62,12 @@ func init() {
 			if err != nil {
 				return Nil(), err
 			}
-			yes, known := isKindName(args[0], name)
+			yes, known := c.rs.kindIs(args[0], name)
 			if !known {
-				// A shape declared in this Run is a type name too (§7.8), and it has to
-				// answer for values that are *not* it — otherwise filtering a mixed array
-				// by `it.is("Money")` would raise on the first element that is not one.
-				//
-				// It answers by **name**, which is the same question `type` answers, so
-				// the two can never disagree. Identity is a question only `match` can
-				// ask, because only there is the constructor itself in hand (§5.3).
-				if c.rs.sh.records[name] || c.rs.sh.enums[name] {
-					// An enum's name answers for every one of its variants (RFC 0005).
-					rt := args[0].recordType()
-					return Bool(rt != nil && (rt.Name == name || rt.Enum != nil && rt.Enum.Name == name)), nil
-				}
+				// A shape declared in this Run is a type name too (§7.8), and kindIs lets
+				// it answer for values that are *not* it — otherwise filtering a mixed
+				// array by `it.is("Money")` would raise on the first element that is not
+				// one. What is left is a name nothing declared.
 				return Nil(), c.ArgErrorf("is: unknown type name %s", quoteString(name))
 			}
 			return Bool(yes), nil

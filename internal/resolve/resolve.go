@@ -100,6 +100,11 @@ const (
 	// MethodFree is `.name` that no binding can answer: a method, a field, or an
 	// undefined method. B is nil.
 	MethodFree
+	// Contract is the name a parameter or field contract gives (RFC 0010). The run
+	// matches it by spelling against every record, variant and enum it declares, not by
+	// scope, so no binding is recorded: B is nil, and a tool takes the contract together
+	// with every record, variant or enum binding of the unit spelled the same.
+	Contract
 )
 
 // Use is one occurrence of a name.

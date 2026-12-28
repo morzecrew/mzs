@@ -314,6 +314,9 @@ func params(ps []ast.Param, src []rune) string {
 		if p.Rest {
 			s = "*" + s
 		}
+		if c := p.ContractText(); c != "" {
+			s += ": " + c
+		}
 		if p.Default != nil {
 			s += " = " + quote(p.Default, src)
 		}

@@ -1392,3 +1392,22 @@ func TestCompletionOfAnIncludedEnum(t *testing.T) {
 			kinds["Shape"], kinds["Circle"], kinds["Empty"], kinds["Box"], kindEnum, kindEnumMember, kindEnumMember, kindStruct)
 	}
 }
+
+// The outline shows a parameter's contract (RFC 0010), the way the signature does.
+func TestOutlineShowsContracts(t *testing.T) {
+	s := run(t,
+		msg("initialize", 1, map[string]any{}),
+		open(uri, "fn pay(amount: int, to: string? = nil) { amount }\nrecord Money(a: number)\n"),
+		msg("textDocument/documentSymbol", 2, map[string]any{"textDocument": map[string]any{"uri": uri}}),
+		msg("exit", nil, nil),
+	)
+	var syms []documentSymbol
+	into(t, s.reply(2)["result"], &syms)
+	var got []string
+	for _, sym := range syms {
+		got = append(got, sym.Detail)
+	}
+	if want := "fn pay(amount: int, to: string? = …)|record Money(a: number)"; strings.Join(got, "|") != want {
+		t.Errorf("details = %v, want %s", got, want)
+	}
+}

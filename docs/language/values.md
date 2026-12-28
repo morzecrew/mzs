@@ -195,6 +195,15 @@ Money(currency = "EUR", amount = 3)    # a field by name
 Money()                                # argument: Money expects 2 argument(s), got 0
 ```
 
+A field may name the kind it accepts, exactly as a parameter may
+([./functions.md#parameter-contracts](./functions.md#parameter-contracts)). The
+constructor checks it; later writes to the dict are not checked.
+
+```
+record Price(amount: number, currency: string = "RUB")
+Price("5")       # argument: Price: 'amount' expects number, got string ("5")
+```
+
 The name is an ordinary binding holding the constructor — pass it, store it, call it
 through a variable — and it hoists like a `fn`, so a shape may be used above the line that
 declares it.
