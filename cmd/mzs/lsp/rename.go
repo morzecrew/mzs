@@ -1162,6 +1162,9 @@ func (n *names) includesScript() bool {
 //     either name, before or after, means the kind on some runs and the shape on others;
 //   - a file that exports names may be included by one that declares a shape of the
 //     same spelling and passes its values to an exported function's contract;
+//   - a shape declared in a file that includes a script or exports names may reach a
+//     contract of the other file, contract or no contract here;
+//   - a contract elsewhere already naming the new spelling would start to match;
 //   - a shape declaration that writes a binding of another kind (`Money = 0` then
 //     `record Money(x)`) is not joined to the contracts of its spelling, so a rename
 //     from or to its spelling would leave it behind or bring it in.
@@ -1208,6 +1211,11 @@ func (n *names) contractCheck(b *resolve.Binding, newName string) *renameError {
 				return refuse("the record or enum '%s' declared on line %d writes a binding that is not a shape, and the contract on line %d would match it once renamed to '%s'", newName, u.Pos.Line, contract.Pos.Line, newName)
 			}
 		}
+		for i, u := range n.uses {
+			if u.Kind == resolve.Contract && u.Name == newName && !n.inGroup(i, b) {
+				return refuse("the contract '%s' on line %d would match '%s' once renamed, which it does not match now", u.Name, u.Pos.Line, b.Name)
+			}
+		}
 		return nil
 	}
 	declared := false
@@ -1219,6 +1227,13 @@ func (n *names) contractCheck(b *resolve.Binding, newName string) *renameError {
 	}
 	if !declared {
 		return nil
+	}
+	// A shape's values cross into other files, where a contract matches them by name.
+	if n.includesScript() {
+		return refuse("'%s' declares a record or enum, and its values may reach a contract in the script this file includes, which matches them by name: renaming it could change what that contract accepts", b.Name)
+	}
+	if len(n.exported()) > 0 {
+		return refuse("'%s' declares a record or enum, and this file exports names: its values may reach a contract in a file that includes this one, which matches them by name, so renaming it could change what that contract accepts", b.Name)
 	}
 	for _, u := range n.uses {
 		if u.Kind == resolve.Contract && u.Name == b.Name {

@@ -160,13 +160,14 @@ help and the outline print contracts. Decisions:
   references leave it out, and a rename it would affect is refused, as below. A rename
   that would turn a contract into a kind name (`Money` → `int`), or make it name a shape
   it did not, is refused. So is one the file alone cannot show to be sound: in a file that
-  includes another script, which may declare a shape of the same spelling; in a file that
-  exports names, which a file that declares such a shape may include and pass its values
-  to; from or to `number` or `task`, which mean their kinds until a shape of their name
-  has been declared (a declaration in a function body may never be); and from or to the
-  spelling of a shape declaration that writes a binding of another kind. A contract naming
-  a kind other than `number` or `task` is not a use of a record of that name, matching
-  §7.2.
+  includes another script or exports names, where a contract and a shape of the same
+  spelling may stand in different files, so renaming a record or enum there is refused
+  whether or not this file has a contract; toward a spelling another contract of the file
+  already names; from or to `number` or `task`, which mean their kinds until a shape of
+  their name has been declared (a declaration in a function body may never be); and from
+  or to the spelling of a shape declaration that writes a binding of another kind. A
+  contract naming a kind other than `number` or `task` is not a use of a record of that
+  name, matching §7.2.
 * **Lenient closures.** A closure a library function calls with fewer values than it has
   parameters gets nil for the rest (§7.7), and that nil is checked like any bound value —
   the most conservative reading of "checked as it is bound".
