@@ -482,6 +482,7 @@ func TestRenameRefusesWhatWouldChangeTheProgram(t *testing.T) {
 		{"a record to task while a contract names it", "record Money(a)\nfn take(m: Money) { m.a }\nprint(take(Money(1)))\n", "Money", 0, "task", "'task' means its kind until"},
 		{"a record a contract names, in a file that includes a script", "include lib from \"lib\"\nrecord Money(x)\nfn take(m: Money) { m.x }\nprint(take(Money(1)))\n", "Money", 0, "Cash", "includes another script"},
 		{"a record that writes another binding, which a contract names", "fn outer() {\n  Money = 0\n  record Money(x)\n  f = { (m: Money) -> m.x }\n  f(Money(1))\n}\nprint(outer())\n", "Money", 1, "Cash", "the declaration writes a binding that is not a shape"},
+		{"a contract's record while another record of its spelling writes another binding", "fn make() {\n  Money = 0\n  record Money(x)\n  Money(1)\n}\nfn checker() {\n  record Money(x)\n  { (m: Money) -> m.x }\n}\nf = checker()\nprint(f(make()))\n", "Money", 3, "Cash", "also matches the record or enum declared on line 3"},
 		{"a contract that names a kind", "record int(x)\nfn f(n: int) { n }\nprint(f(1))\n", "int", 1, "Num", "no name here that this file binds"},
 		{"a keyword", "x = 1\nprint(x)\n", "x", 0, "if", "is a keyword"},
 		{"two words", "x = 1\nprint(x)\n", "x", 0, "a b", "not a name"},

@@ -1171,17 +1171,6 @@ func (n *names) contractCheck(b *resolve.Binding, newName string) *renameError {
 			break
 		}
 	}
-	if contract != nil {
-		if n.includesScript() {
-			return refuse("a contract names '%s' on line %d, and it matches any record or enum of that name the run declares: this file includes another script, which may declare one, so renaming '%s' could change what the contract accepts", contract.Name, contract.Pos.Line, b.Name)
-		}
-		for _, k := range [...]string{b.Name, newName} {
-			if k == "number" || k == "task" {
-				return refuse("a contract names '%s' on line %d, and '%s' means its kind until a record or enum of that name has been declared, so renaming '%s' to '%s' could change what the contract accepts", contract.Name, contract.Pos.Line, k, b.Name, newName)
-			}
-		}
-		return nil
-	}
 	shapeAt := map[token.Pos]bool{}
 	ast.Walk(n.tree, func(x ast.Node) bool {
 		switch x := x.(type) {
@@ -1192,6 +1181,23 @@ func (n *names) contractCheck(b *resolve.Binding, newName string) *renameError {
 		}
 		return true
 	})
+	if contract != nil {
+		if n.includesScript() {
+			return refuse("a contract names '%s' on line %d, and it matches any record or enum of that name the run declares: this file includes another script, which may declare one, so renaming '%s' could change what the contract accepts", contract.Name, contract.Pos.Line, b.Name)
+		}
+		for _, k := range [...]string{b.Name, newName} {
+			if k == "number" || k == "task" {
+				return refuse("a contract names '%s' on line %d, and '%s' means its kind until a record or enum of that name has been declared, so renaming '%s' to '%s' could change what the contract accepts", contract.Name, contract.Pos.Line, k, b.Name, newName)
+			}
+		}
+		// Every shape declaration of the spelling must move with the contract.
+		for i, u := range n.uses {
+			if shapeAt[u.Pos] && u.Name == contract.Name && !n.inGroup(i, b) {
+				return refuse("the contract '%s' on line %d also matches the record or enum declared on line %d, which writes a binding that is not a shape, so a rename could not carry it along", contract.Name, contract.Pos.Line, u.Pos.Line)
+			}
+		}
+		return nil
+	}
 	declared := false
 	for i, u := range n.uses {
 		if shapeAt[u.Pos] && n.inGroup(i, b) {
