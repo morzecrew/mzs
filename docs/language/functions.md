@@ -175,9 +175,11 @@ pay("1500", "Ann")
 # -e:4:5: argument: pay: 'amount' expects int, got string ("1500")
 ```
 
-The names are the ones `is` accepts, except `nil`: `int`, `float`, `string`, `bool`, `array`, `dict`,
-`regex`, `function`, `range`, `seq`, `time`, `task`, `number` (an int or a float), and the
-name of a record, a variant or an enum. A trailing `?` also admits nil:
+The names are the ones `is` accepts, except `nil`: `int`, `float`, `string`, `bool`, `array`,
+`dict`, `regex`, `function`, `range`, `seq`, `time`, `task`, `number` (an int or a float),
+and the name of a record, a variant or an enum. A kind's name means the kind even beside a
+record of that name, except `number` and `task`: once a record or enum of either name has
+been declared in the run, the contract means that shape instead. A trailing `?` admits nil:
 
 ```
 fn label(text: string, width: int? = nil) { width ? text.ljust(width) : text }

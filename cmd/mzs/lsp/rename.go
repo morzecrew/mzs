@@ -1151,6 +1151,65 @@ func (n *names) includesScript() bool {
 	return found
 }
 
+// contractCheck refuses a rename whose effect on a contract (RFC 0010) the file alone
+// cannot show. The run matches a contract by spelling against every shape it declares,
+// so a rename that carries contracts along is sound only when every shape of that
+// spelling the run can see is a binding of this file that the rename also carries:
+//   - an included script may declare a shape of the same spelling, which its values
+//     carry into this file's contracts;
+//   - `number` and `task` mean their kinds until a shape of their name has been declared
+//     (§7.2), which a declaration in a function body may never be, so a contract of
+//     either name, before or after, means the kind on some runs and the shape on others;
+//   - a shape declaration that writes a binding of another kind (`Money = 0` then
+//     `record Money(x)`) is not joined to the contracts of its spelling, so a rename
+//     from it would leave them behind.
+func (n *names) contractCheck(b *resolve.Binding, newName string) *renameError {
+	var contract *resolve.Use
+	for i := range n.uses {
+		if u := n.uses[i]; u.Kind == resolve.Contract && n.inGroup(i, b) {
+			contract = &n.uses[i]
+			break
+		}
+	}
+	if contract != nil {
+		if n.includesScript() {
+			return refuse("a contract names '%s' on line %d, and it matches any record or enum of that name the run declares: this file includes another script, which may declare one, so renaming '%s' could change what the contract accepts", contract.Name, contract.Pos.Line, b.Name)
+		}
+		for _, k := range [...]string{b.Name, newName} {
+			if k == "number" || k == "task" {
+				return refuse("a contract names '%s' on line %d, and '%s' means its kind until a record or enum of that name has been declared, so renaming '%s' to '%s' could change what the contract accepts", contract.Name, contract.Pos.Line, k, b.Name, newName)
+			}
+		}
+		return nil
+	}
+	shapeAt := map[token.Pos]bool{}
+	ast.Walk(n.tree, func(x ast.Node) bool {
+		switch x := x.(type) {
+		case *ast.RecordDecl:
+			shapeAt[x.NamePos] = true
+		case *ast.EnumDecl:
+			shapeAt[x.NamePos] = true
+		}
+		return true
+	})
+	declared := false
+	for i, u := range n.uses {
+		if shapeAt[u.Pos] && n.inGroup(i, b) {
+			declared = true
+			break
+		}
+	}
+	if !declared {
+		return nil
+	}
+	for _, u := range n.uses {
+		if u.Kind == resolve.Contract && u.Name == b.Name {
+			return refuse("the contract '%s' on line %d matches the record or enum declared here by its name, but the declaration writes a binding that is not a shape, so a rename could not carry the contract along", u.Name, u.Pos.Line)
+		}
+	}
+	return nil
+}
+
 // declaresEnum reports whether the file declares an enum anywhere (RFC 0005).
 func (n *names) declaresEnum() bool {
 	found := false
@@ -1306,6 +1365,9 @@ func (n *names) check(b *resolve.Binding, newName string, edits []textEdit) *ren
 		if u.B == nil && u.Builtin && n.inGroup(i, b) {
 			return refuse("the '%s' on line %d may run before the binding exists, and the builtin '%s' answers it until then", u.Name, u.Pos.Line, u.Name)
 		}
+	}
+	if err := n.contractCheck(b, newName); err != nil {
+		return err
 	}
 	text := applyEdits(n.d, edits)
 	res := resolveText(n.d.name(), text)
