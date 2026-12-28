@@ -263,10 +263,13 @@ func (e ev) bindParams(f *Func, args []Value, named namedArgs, site ast.Node) (*
 	// parameter's default can run, so `fn f(x: int, y = x + 1)` called with a string
 	// fails on x, not inside y's default. The value came from positional argument pos
 	// or named argument nam (-1 when not); the position is looked up only on failure.
+	// With no call site — a module call, a call from a library function — every failure
+	// is reported at the call, named or not (§8.7).
 	bind := func(p ast.Param, v Value, pos, nam int) error {
 		if err := e.rs.checkContract(f, p, v); err != nil {
 			var at token.Pos
 			switch {
+			case site == nil:
 			case pos >= 0:
 				at = argPos(site, pos)
 			case nam >= 0:

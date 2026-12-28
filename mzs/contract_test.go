@@ -1,6 +1,8 @@
 package mzs
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -153,5 +155,23 @@ func TestArgFaultIsItsError(t *testing.T) {
 	inner := argErrorf("f: 'x' expects int, got nil")
 	if got := (&argFault{err: inner}).Error(); got != inner.Error() {
 		t.Errorf("Error() = %q, want %q", got, inner.Error())
+	}
+}
+
+// A module call has no call site the binding can read argument positions from, so a
+// failure is reported at the call, named argument or positional (§8.7).
+func TestContractsInModuleCallsReportAtTheCall(t *testing.T) {
+	src := &modSource{files: map[string]string{"lib": "export fn f(x: int) { x }\n"}}
+	o := DefaultOptions()
+	o.ModuleLoader = src.loader()
+	for _, code := range []string{"include lib from \"lib\"\nlib.f(\"s\")", "include lib from \"lib\"\nlib.f(x = \"s\")"} {
+		_, err := New(o).Eval(context.Background(), code, nil)
+		var e *Error
+		if !errors.As(err, &e) {
+			t.Fatalf("%q: err = %v, want an *Error", code, err)
+		}
+		if e.Kind != ErrKindArgument || e.Line != 2 || e.Col != 5 {
+			t.Errorf("%q: got %d:%d %s: %s, want 2:5 argument", code, e.Line, e.Col, e.Kind, e.Msg)
+		}
 	}
 }

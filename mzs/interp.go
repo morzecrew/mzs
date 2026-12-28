@@ -2379,14 +2379,15 @@ func (c *compiler) funcScope(params []ast.Param, body *ast.BlockStmt, warnUnused
 	c.pop()
 }
 
-// contractUse records a parameter contract that names a record, variant or enum as a use
-// of that binding (RFC 0010), so references find it and a rename carries it along. The run
-// resolves a contract by shape name, not by lexical scope, so a binding of the same name
-// that is not a shape — `fn take(Money) { { (m: Money) -> m } }` — does not hide the
-// record here either: the nearest *shape* of that name is the one recorded. A kind
-// name is not a use of anything: the kinds answer before any record (§7.2), so a contract
-// `int` means the kind even beside `record int(x)`. Only `number` and `task` defer to a
-// record of their name, and they reach this binding test like any other name. A rename
+// contractUse records a parameter contract that names a record, variant or enum (RFC
+// 0010), so references find it and a rename carries it along. The run matches a contract
+// by spelling against every shape it declares, wherever it was declared and whatever
+// binding of the name is in scope, so the use is a resolve.Contract with no binding: the
+// tool joins it to every shape of the unit spelled the same, which also keeps a binding of
+// that name that is not a shape — `fn take(Money) { { (m: Money) -> m } }` — out of it. A
+// kind name is not a use of anything: the kinds answer before any record (§7.2), so a
+// contract `int` means the kind even beside `record int(x)`. Only `number` and `task`
+// defer to a record of their name, and they are recorded like any other name. A rename
 // that would turn a contract into a kind name changes how many uses the file has, which
 // the rename refuses.
 func (c *compiler) contractUse(p ast.Param) {
@@ -2396,15 +2397,7 @@ func (c *compiler) contractUse(p ast.Param) {
 	if _, kind := isKindName(Nil(), p.Contract); kind {
 		return
 	}
-	for sc := c.scope; sc != nil; sc = sc.parent {
-		if !sc.names[p.Contract] {
-			continue
-		}
-		if b := sc.binds[p.Contract]; b != nil && (b.Kind == resolve.Record || b.Kind == resolve.Enum) {
-			c.rec.Use(resolve.Use{Pos: p.ContractPos, Name: p.Contract, Kind: resolve.Name, B: b, Scope: c.scope.rs})
-			return
-		}
-	}
+	c.rec.Use(resolve.Use{Pos: p.ContractPos, Name: p.Contract, Kind: resolve.Contract, Scope: c.scope.rs})
 }
 
 // record compiles a `record` declaration (§7.8). The name becomes an ordinary binding —

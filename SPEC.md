@@ -1887,10 +1887,11 @@ nothing is checked after the call starts.
 * **The error** is an `argument` error positioned at the argument that broke the contract —
   the receiver, for a UFCS call, and the written value of a `name = value`. It is at the
   call when the value has no argument of its own that the source shows: a default, an
-  entry of a `**` spread, a value from a `*` splat or any argument after one, a call made
-  by a library function, and a call through a module (`m.f(x)`). It names the function,
-  the parameter, what was expected and what arrived — for a string, int, float or bool its
-  `inspect` form cut to 24 runes, for anything else its type only:
+  entry of a `**` spread, a value from a `*` splat or any positional argument after one, a
+  call made by a library function, and a call through a module (`m.f(x)`), named argument
+  or not. It names the function, the parameter, what was expected and what arrived — for a
+  string, int, float or bool its `inspect` form cut to 24 runes, for anything else its type
+  only:
 
 ```
 -e:1:37: argument: pay: 'amount' expects int, got string ("1500")

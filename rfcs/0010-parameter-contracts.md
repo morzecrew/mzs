@@ -141,18 +141,23 @@ help and the outline print contracts. Decisions:
   runs, so no nested call can read another call's site. Positions are read off the node
   only when a contract fails, so a successful call builds nothing. A written `name = value`
   carries its value's position on the evaluated argument. A default, a `**` spread entry, a
-  value from a `*` splat or any argument after one (the source does not show how many
-  values a splat expands to), a call a library function makes (a closure under `map`) and a
-  call through a module (`m.f(x)`) are reported at the call.
+  value from a `*` splat or any positional argument after one (the source does not show
+  how many values a splat expands to), a call a library function makes (a closure under
+  `map`) and a call through a module (`m.f(x)`, written `name = value` arguments included)
+  are reported at the call.
 * **What the message shows.** A string, int, float or bool in its `inspect` form, cut to 24
   runes as other diagnostics are; a collection, a function or a record by its type only, so
   a large value never lands in a one-line message.
 * **An unknown name** is reported whatever the value, nil included: the name is resolved
   before `?` lets nil through.
-* **Tooling.** A contract that names a record, variant or enum is recorded as a use of that
-  binding, so LSP references find it and rename carries it along; a rename that would turn
-  it into a kind name (`Money` → `int`) is refused, since the kind would answer instead. A
-  contract naming a kind is not a use of a record of that name, matching §7.2.
+* **Tooling.** The run matches a contract by spelling against every record, variant and
+  enum it declares, not by scope, so the compile pass records a contract as a use of its
+  own kind with no binding, and the language server takes it together with every shape of
+  the file spelled the same: LSP references find it, and a rename carries all of them
+  along, whatever scope each stands in and whichever comes first. A parameter spelled like
+  the record is not one of them. A rename that would turn a contract into a kind name
+  (`Money` → `int`), or make it name a shape it did not, is refused. A contract naming a
+  kind is not a use of a record of that name, matching §7.2.
 * **Lenient closures.** A closure a library function calls with fewer values than it has
   parameters gets nil for the rest (§7.7), and that nil is checked like any bound value —
   the most conservative reading of "checked as it is bound".

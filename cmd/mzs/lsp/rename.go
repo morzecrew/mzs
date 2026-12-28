@@ -143,6 +143,7 @@ func link(bs []*resolve.Binding, uses []resolve.Use) ([]*resolve.Binding, map[*r
 		byScope[b.Scope] = append(byScope[b.Scope], b)
 	}
 	nodes := make([]*resolve.Binding, len(uses))
+	contracts := map[string]*resolve.Binding{}
 	for i, u := range uses {
 		x := u.B
 		if x == nil {
@@ -150,6 +151,22 @@ func link(bs []*resolve.Binding, uses []resolve.Use) ([]*resolve.Binding, map[*r
 			parent[x] = x
 		}
 		nodes[i] = x
+		// A contract is matched by spelling against every record, variant and enum the
+		// run declares, wherever it stands (RFC 0010): it joins each shape binding of its
+		// name, and the other contracts spelled the same, and nothing a scope walk finds.
+		if u.Kind == resolve.Contract {
+			if c, ok := contracts[u.Name]; ok {
+				union(x, c)
+			} else {
+				contracts[u.Name] = x
+				for _, o := range bs {
+					if o.Name == u.Name && (o.Kind == resolve.Record || o.Kind == resolve.Enum) {
+						union(x, o)
+					}
+				}
+			}
+			continue
+		}
 		fn := u.Scope
 		for fn != nil && !fn.Func {
 			fn = fn.Parent
@@ -448,7 +465,7 @@ func (n *names) target(p position) (*resolve.Binding, token.Pos, string, bool) {
 // that says why it cannot be renamed.
 func (n *names) freeAt(p position) (string, bool) {
 	for _, u := range n.uses {
-		if u.B == nil && n.covers(p, u.Pos, u.Name) {
+		if u.B == nil && u.Kind != resolve.Contract && n.covers(p, u.Pos, u.Name) {
 			return u.Name, true
 		}
 	}
@@ -590,6 +607,11 @@ func (n *names) renamable(p position) (*resolve.Binding, occurrence, *renameErro
 	if !ok {
 		if free, ok := n.freeAt(p); ok {
 			return nil, occurrence{}, refuse("'%s' is not a name this file binds: a builtin, a method or a field cannot be renamed here", free)
+		}
+		for _, u := range n.uses {
+			if u.Kind == resolve.Contract && n.covers(p, u.Pos, u.Name) {
+				return nil, occurrence{}, refuse("'%s' names no record, variant or enum of this file: a contract can be renamed only with the shape it names", u.Name)
+			}
 		}
 		return nil, occurrence{}, refuse("there is no name here that this file binds")
 	}
