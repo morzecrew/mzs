@@ -1883,8 +1883,8 @@ nothing is checked after the call starts.
   so an unknown one is an error at the call. A closure that a library function calls with fewer
   values than it has parameters gets nil for the rest (§7.7), and that nil is checked too.
 * **No coercion.** `"5"` where an `int` is expected is an error, never a conversion (§9.1).
-  A host value is always a string (D8), so `pay($amount)` is caught here, where
-  `pay($amount.int)` was meant.
+  A host value from the flow storage is a string (D8; an embedder may bind values of any
+  kind), so `pay($amount)` on one is caught here, where `pay($amount.int)` was meant.
 * **The error** is an `argument` error positioned at the argument that broke the contract —
   the receiver, for a UFCS call, and the written value of a `name = value`. It is at the
   call when the value has no argument of its own that the source shows: a default, an

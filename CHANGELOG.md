@@ -60,10 +60,12 @@ checks it.
 **Not yet (RFC 0010 part 2).** The compile pass does not yet check contract names or refuse
 a literal of the wrong kind before the program runs; an unknown name is reported at the
 first call that reaches it, nil or not. LSP references and rename already follow a contract
-to every record, variant or enum of the file spelled the same, as the run matches it; a
+to every record, variant or enum of the file spelled the same, as the run matches it, except
+a shape declaration that writes a binding of another kind, which references leave out; a
 rename that would make it name a kind is refused, and so is one the file alone cannot show
-to be sound (a record or enum in a file that includes a script or exports names, `number`
-or `task`, a record that writes another binding, a name another contract already gives). The warning for a record named like a
+to be sound (a record or enum in a file that includes a script, exports names or reads a
+host `$` value, `number` or `task`, a record that writes another binding, a name another
+contract already gives). The warning for a record named like a
 kind is not in yet either.
 
 **Compatibility.** Additive: `fn f(x: int)` was a syntax error, and a function without

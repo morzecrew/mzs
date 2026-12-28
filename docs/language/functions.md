@@ -197,8 +197,9 @@ What is checked, and when:
 * Nothing after the call starts: `m["amount"] = "x"` on a `Money` is not checked. A
   contract guards the door, not the room.
 
-There is no conversion. A value from the host is always a string, so `pay($amount)` fails
-where `pay($amount.int)` was meant — which is the mistake contracts exist to catch at the
+There is no conversion. A value from the bot engine's flow storage is a string (an embedder
+may bind values of any kind), so `pay($amount)` fails on such a value where
+`pay($amount.int)` was meant — which is the mistake contracts exist to catch at the
 boundary. A function without contracts behaves exactly as before.
 
 ## Splat and spread

@@ -1140,6 +1140,19 @@ func (n *names) surelyFunctionNow(b *resolve.Binding) bool {
 // includesScript reports whether the file includes another script. A record that script
 // exports may have a field of any name, which a `.name` reads in place of a function on
 // that record's values (§4.3), and the server does not read the script to know.
+// readsHost reports whether the file reads or writes a `$name` anywhere: a value the
+// host binds may come from an earlier run, carrying a shape of any spelling (§9).
+func (n *names) readsHost() bool {
+	found := false
+	ast.Walk(n.tree, func(x ast.Node) bool {
+		if _, ok := x.(*ast.GlobalVar); ok {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
 func (n *names) includesScript() bool {
 	found := false
 	ast.Walk(n.tree, func(x ast.Node) bool {
@@ -1164,6 +1177,8 @@ func (n *names) includesScript() bool {
 //     same spelling and passes its values to an exported function's contract;
 //   - a shape declared in a file that includes a script or exports names may reach a
 //     contract of the other file, contract or no contract here;
+//   - a `$name` the host binds may hold a shape from an earlier run, which a contract
+//     here matches by its spelling, so neither may be renamed in a file that has one;
 //   - a contract elsewhere already naming the new spelling would start to match;
 //   - a shape declaration that writes a binding of another kind (`Money = 0` then
 //     `record Money(x)`) is not joined to the contracts of its spelling, so a rename
@@ -1192,6 +1207,9 @@ func (n *names) contractCheck(b *resolve.Binding, newName string) *renameError {
 		}
 		if len(n.exported()) > 0 {
 			return refuse("a contract names '%s' on line %d, and it matches any record or enum of that name the run declares: this file exports names, and a file that includes it may declare one and pass its values here, so renaming '%s' could change what the contract accepts", contract.Name, contract.Pos.Line, b.Name)
+		}
+		if n.readsHost() {
+			return refuse("a contract names '%s' on line %d, and it matches a record or enum by its name: this file reads host values, which may hold one from an earlier run, so renaming '%s' could change what the contract accepts", contract.Name, contract.Pos.Line, b.Name)
 		}
 		for _, k := range [...]string{b.Name, newName} {
 			if k == "number" || k == "task" {
@@ -1234,6 +1252,9 @@ func (n *names) contractCheck(b *resolve.Binding, newName string) *renameError {
 	}
 	if len(n.exported()) > 0 {
 		return refuse("'%s' declares a record or enum, and this file exports names: its values may reach a contract in a file that includes this one, which matches them by name, so renaming it could change what that contract accepts", b.Name)
+	}
+	if n.readsHost() {
+		return refuse("'%s' declares a record or enum, and this file reads host values: a value the host keeps from an earlier run may carry it to a contract, which matches it by name, so renaming it could change what that contract accepts", b.Name)
 	}
 	for _, u := range n.uses {
 		if u.Kind == resolve.Contract && u.Name == b.Name {

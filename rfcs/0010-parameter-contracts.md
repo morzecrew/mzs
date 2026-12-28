@@ -162,8 +162,9 @@ help and the outline print contracts. Decisions:
   that would turn a contract into a kind name (`Money` → `int`), or make it name a shape
   it did not, is refused. So is one the file alone cannot show to be sound: in a file that
   includes another script or exports names, where a contract and a shape of the same
-  spelling may stand in different files, so renaming a record or enum there is refused
-  whether or not this file has a contract; toward a spelling another contract of the file
+  spelling may stand in different files, or reads a host `$` value, which may hold a shape
+  from an earlier run, so renaming a record or enum there is refused whether or not this
+  file has a contract; toward a spelling another contract of the file
   already names; from or to `number` or `task`, which mean their kinds until a shape of
   their name has been declared (a declaration in a function body may never be); and from
   or to the spelling of a shape declaration that writes a binding of another kind. A
