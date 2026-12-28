@@ -2291,6 +2291,9 @@ func (p *parser) parseParams() []ast.Param {
 		}
 		p.advance()
 		prm := ast.Param{Name: t.Value, Rest: rest, NamePos: t.Pos, Slot: -1}
+		if p.accept(token.COLON) {
+			p.parseContract(&prm)
+		}
 		if p.accept(token.ASSIGN) {
 			prm.Default = p.parseExpr()
 		}
@@ -2307,6 +2310,29 @@ func (p *parser) parseParams() []ast.Param {
 	p.pop(saved)
 	p.expect(token.RPAREN, "parameter list")
 	return params
+}
+
+// parseContract reads the kind after a parameter's `:` (RFC 0010): one name and an
+// optional `?` that admits nil. The name is any identifier here — which names are kinds,
+// records and enums is the run's to say, because a record may be declared anywhere in
+// the program or by a module. A keyword is refused by name, since `fn` (for `function`)
+// and `nil` are the two a writer will reach for.
+func (p *parser) parseContract(prm *ast.Param) {
+	t := p.cur()
+	switch {
+	case t.Kind == token.IDENT:
+		p.advance()
+		prm.Contract, prm.ContractPos = t.Value, t.Pos
+		prm.Nilable = p.accept(token.QUESTION)
+	case t.Kind == token.KW_FN:
+		p.errorAt(t.Pos, "a contract names a kind as 'type' spells it: write '%s: function'", prm.Name)
+		p.advance()
+	case t.Kind == token.KW_NIL:
+		p.errorAt(t.Pos, "'nil' is not a contract; a trailing '?' admits nil: '%s: int?'", prm.Name)
+		p.advance()
+	default:
+		p.errorAt(t.Pos, "expected a type name after '%s:', found %s", prm.Name, describe(t))
+	}
 }
 
 // arrowFollows reports whether the '(' at i is followed by its match and a `->` — the

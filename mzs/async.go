@@ -513,7 +513,7 @@ func (rs *runState) reportUnawaited() {
 // goroutine cannot run before the caller releases the lock — at an `await`, at a
 // blocking call, or by finishing — so starting a task interleaves nothing: the call
 // returns a handle and the caller carries straight on.
-func (e ev) spawnTask(f *Func, args []Value, named namedArgs, pos token.Pos) (Value, error) {
+func (e ev) spawnTask(f *Func, args []Value, named namedArgs, pos token.Pos, at []token.Pos) (Value, error) {
 	rs := e.rs
 	switch {
 	case rs.opts.MaxTasks <= 0:
@@ -534,10 +534,11 @@ func (e ev) spawnTask(f *Func, args []Value, named namedArgs, pos token.Pos) (Va
 	if f.tree != nil {
 		rs.tree = f.tree
 	}
-	env, err := e.bindParams(f, args, named)
+	env, err := e.bindParams(f, args, named, at)
 	rs.file, rs.tree = prev, prevTree
 	if err != nil {
-		return Nil(), e.atCall(err, pos)
+		err, p := unwrapArgFault(err, pos)
+		return Nil(), e.atCall(err, p)
 	}
 
 	// The task is given a context of its own, derived from the Run's. Deriving it is what

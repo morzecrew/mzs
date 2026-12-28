@@ -646,6 +646,27 @@ Program "t"
 `,
 		},
 		{
+			// RFC 0010: a contract follows the name, a `?` admits nil, and every
+			// parameter list — fn, record, closure, rest — reads them.
+			name: "parameter contracts",
+			src:  "fn f(a: int, b: string? = nil, *c: number) { a }\nrecord M(x: Money)\n{ (y: float) -> y }",
+			want: `
+Program "t"
+  FnDecl f (a:int, b:string?=…, *c:number)
+    body:
+      Block
+        ExprStmt
+          Ident a
+  RecordDecl M (x:Money)
+  ExprStmt
+    Closure (y:float)
+      body:
+        Block
+          ExprStmt
+            Ident y
+`,
+		},
+		{
 			name: "labelled loops",
 			src:  "for@rows r in g { while@w c { break@rows 1; next@w } }",
 			want: `
@@ -1574,6 +1595,9 @@ func TestParseErrors(t *testing.T) {
 		{"missing arm arrow", "match x { 1 2 }", "expected '->' in match arm, found 2", 1, 13},
 		{"empty match", "match x { }", "a match needs at least one arm", 1, 11},
 		{"missing for variable", "for in xs { }", "expected a loop variable, found 'in'", 1, 5},
+		{"a contract needs a type name", "fn f(x: 3) { x }", "expected a type name after 'x:', found 3", 1, 9},
+		{"a contract is spelled as type spells it", "fn f(x: fn) { x }", "a contract names a kind as 'type' spells it: write 'x: function'", 1, 9},
+		{"nil is not a contract", "fn f(x: nil) { x }", "'nil' is not a contract; a trailing '?' admits nil: 'x: int?'", 1, 9},
 		{"a while modifier takes no label", "x -= 1 while@w x > 0", "a label names a loop with a body: write 'while@w cond { … }'", 1, 13},
 		{"a function name is a name", "fn 1(a) { a }", "expected a function name or '(' after 'fn', found 1", 1, 4},
 		{"an exported fn needs a name", "export fn (a) { a }", "'export' needs a name: write `export fn f(…) { … }` or `export f = fn(…) { … }`", 1, 1},

@@ -193,6 +193,8 @@ func TestFormat(t *testing.T) {
 		{"a raw string gains no escapes", `x = 'a\nb'`, "x = 'a\\nb'\n"},
 		{"the if modifier stays a modifier", "println(1) if x", "println(1) if x\n"},
 		{"the while modifier stays a modifier", "x -= 1 while x", "x -= 1 while x\n"},
+		{"a contract is spaced like a default", "fn pay(amount:int,to :string?=nil,*rest:number) { amount }\nrecord M(a:int)\nf = { (x:float) -> x }",
+			"fn pay(amount: int, to: string? = nil, *rest: number) { amount }\nrecord M(a: int)\nf = { (x: float) -> x }\n"},
 		{"a loop label stays glued to its keyword", "for@rows r in g {\n while@w c { break@rows 1 }\n next@rows\n}",
 			"for@rows r in g {\n    while@w c { break@rows 1 }\n    next@rows\n}\n"},
 		{"a labelled loop on one line", "for@a x in xs { next@a if x }", "for@a x in xs { next@a if x }\n"},

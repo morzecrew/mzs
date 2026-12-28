@@ -19,6 +19,10 @@ type ev struct {
 	rs  *runState
 	cx  *Ctx
 	env *Env
+	// argAt is where the arguments of the call about to be made were written, set by
+	// the call expression for its own call and cleared by invoke as it starts: a broken
+	// parameter contract is reported at its argument (RFC 0010). nil means "at the call".
+	argAt []token.Pos
 }
 
 // in returns the evaluator with its scope replaced. Every `{ … }` is a closure and

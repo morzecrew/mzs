@@ -1773,7 +1773,7 @@
   },
   "is": {
    "sig": "`is(x, name: string) -> bool`",
-   "sem": "kind test; also answers a record name declared in this run (§7.8). An unknown name is an argument error, never `false`",
+   "sem": "kind test (§7.2), including `\"number\"` (int or float) and `\"task\"`; also answers a record name declared in this run (§7.8), and an enum's name for any of its variants (§7.9). An unknown name is an argument error, never `false`",
    "ex": "`x.is(\"array\")`"
   },
   "json": {
@@ -1848,7 +1848,7 @@
   },
   "regex": {
    "sig": "`regex(pattern: string, flags: string = \"\") -> regex`",
-   "sem": "compiles at runtime (cached)",
+   "sem": "compiles at runtime (cached); at most `MaxRegexBytes` (§11.4)",
    "ex": "`regex('\\bменю', \"i\")`"
   },
   "round": {
@@ -2121,7 +2121,7 @@
    },
    "stop": {
     "sig": "`() -> nil`",
-    "sem": "ends the `serve` of this Run after the current request; an argument error outside one",
+    "sem": "ends the `serve` of this Run after the current request, or at once if it is waiting for one; an argument error outside one",
     "ex": ""
    },
    "text": {

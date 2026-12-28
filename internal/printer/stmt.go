@@ -266,6 +266,9 @@ func (p *printer) params(ps []ast.Param) string {
 		if prm.Rest {
 			s = "*" + s
 		}
+		if c := prm.ContractText(); c != "" {
+			s += ": " + c
+		}
 		if prm.Default != nil {
 			s += " = " + p.mustFlat(prm.Default)
 		}

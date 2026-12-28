@@ -161,6 +161,43 @@ retry(times = 3, body = { … })  # every argument by name
 retry(times = 3) { … }          # syntax: a trailing closure is a positional argument, …
 ```
 
+## Parameter contracts
+
+A parameter may name the kind it accepts. The call checks it as the parameter is bound,
+and a wrong kind is an `argument` error at the argument that brought it — not a `type`
+error three calls further in:
+
+```
+fn pay(amount: int, to: string) { "${to} gets ${amount}" }
+
+pay(1500, "Ann")           # Ann gets 1500
+pay("1500", "Ann")
+# -e:4:5: argument: pay: 'amount' expects int, got string ("1500")
+```
+
+The names are the ones `is` accepts: `int`, `float`, `string`, `bool`, `array`, `dict`,
+`regex`, `function`, `range`, `seq`, `time`, `task`, `number` (an int or a float), and the
+name of a record, a variant or an enum. A trailing `?` also admits nil:
+
+```
+fn label(text: string, width: int? = nil) { width ? text.ljust(width) : text }
+fn total(*prices: number) { prices.sum }
+record Money(amount: int, currency: string = "RUB")
+[1, 2].map { (x: int) -> x * 2 }
+```
+
+What is checked, and when:
+
+* Each parameter right after it is bound — by position, by name or by its default — and
+  before the next parameter's default runs. A default is checked like an argument.
+* Every element a `*rest: int` collects.
+* Nothing after the call starts: `m["amount"] = "x"` on a `Money` is not checked. A
+  contract guards the door, not the room.
+
+There is no conversion. A value from the host is always a string, so `pay($amount)` fails
+where `pay($amount.int)` was meant — which is the mistake contracts exist to catch at the
+boundary. A function without contracts behaves exactly as before.
+
 ## Splat and spread
 
 `*` passes an array's (or a range's) elements as positional arguments, and `**` passes a

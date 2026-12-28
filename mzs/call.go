@@ -103,6 +103,10 @@ func (e ev) invoke(fn Value, args []Value, named namedArgs, pos token.Pos) (Valu
 	if f == nil {
 		return Nil(), e.at(typeErrorf("not a function: nil"), pos)
 	}
+	// The argument positions belong to this call alone: cleared here, nothing the callee
+	// runs — a default, the body, a call inside either — can mistake them for its own.
+	at := e.argAt
+	e.argAt = nil
 	// The arguments are roots for the whole call (§14.2): a host function holds them in
 	// Go only, and a script function's defaults run before its frame is the scope.
 	m := e.rs.rootMark()
@@ -155,7 +159,7 @@ func (e ev) invoke(fn Value, args []Value, named namedArgs, pos token.Pos) (Valu
 		// `async fn` differs from `fn` at exactly one point, and this is it: the call
 		// starts the body on a task and hands back the handle (§8.14). Everything above
 		// — the step, the frame, the depth check — is charged to the caller either way.
-		return e.spawnTask(f, args, named, pos)
+		return e.spawnTask(f, args, named, pos, at)
 	}
 
 	// The frame above was pushed with the caller's file; the body — its defaults
@@ -174,13 +178,15 @@ func (e ev) invoke(fn Value, args []Value, named namedArgs, pos token.Pos) (Valu
 		e.rs.file = prev
 		return Nil(), e.atCall(enumCallError(f.Enum), pos)
 	}
-	env, err := e.bindParams(f, args, named)
+	env, err := e.bindParams(f, args, named, at)
 	if err != nil {
 		// A default that failed is positioned already, in the callee's file. What is not
 		// — an arity or a missing argument — is the call's own failure, and the call is
-		// written in the caller's file.
+		// written in the caller's file; a contract an argument broke is that argument's
+		// (RFC 0010).
 		e.rs.file = prev
-		return Nil(), e.atCall(err, pos)
+		err, p := unwrapArgFault(err, pos)
+		return Nil(), e.atCall(err, p)
 	}
 	if f.Record != nil {
 		// A record's constructor has no body: the fields it has just bound *are* the
@@ -240,7 +246,7 @@ func (e ev) enterCall(name string, pos token.Pos, args []Value) func() {
 // arity error. A closure literal is exempt from that check because library functions
 // decide how many values to pass it: extra arguments are dropped and missing ones become
 // nil (§7.7).
-func (e ev) bindParams(f *Func, args []Value, named namedArgs) (*Env, error) {
+func (e ev) bindParams(f *Func, args []Value, named namedArgs, at []token.Pos) (*Env, error) {
 	size := f.Frame
 	if size < len(f.Params) {
 		size = len(f.Params)
@@ -250,38 +256,55 @@ func (e ev) bindParams(f *Func, args []Value, named namedArgs) (*Env, error) {
 	if err := checkNamed(f, args, named); err != nil {
 		return nil, err
 	}
+	// bind defines one parameter and checks its contract (RFC 0010) before the next
+	// parameter's default can run, so `fn f(x: int, y = x + 1)` called with a string
+	// fails on x, not inside y's default. src is the argument's index in at, or -1.
+	bind := func(p ast.Param, v Value, src int) error {
+		if err := e.rs.checkContract(f, p, v); err != nil {
+			return contractAt(err, at, src)
+		}
+		env.Define(p.Name, v)
+		return nil
+	}
 	for i, p := range f.Params {
 		if p.Rest {
 			rest := []Value{}
 			if i < len(args) {
 				rest = append(rest, args[i:]...)
 			}
+			if p.Contract != "" {
+				// `*rest: int` holds every collected element to the contract.
+				for k, v := range rest {
+					if err := e.rs.checkContract(f, p, v); err != nil {
+						return nil, contractAt(err, at, i+k)
+					}
+				}
+			}
 			env.Define(p.Name, arrayOf(rest))
 			return env, nil
 		}
-		if i < len(args) {
-			env.Define(p.Name, args[i])
-			continue
-		}
-		if j := named.index(p.Name); j >= 0 {
-			env.Define(p.Name, named[j].Val)
-			continue
-		}
-		if p.Default != nil {
+		var err error
+		switch j := named.index(p.Name); {
+		case i < len(args):
+			err = bind(p, args[i], i)
+		case j >= 0:
+			err = bind(p, named[j].Val, len(args)+j)
+		case p.Default != nil:
 			// Defaults see the parameters bound before them — including one another and
 			// any parameter a name filled, since binding runs in declaration order.
-			dv, err := fe.eval(p.Default)
-			if err != nil {
-				return nil, err
+			dv, derr := fe.eval(p.Default)
+			if derr != nil {
+				return nil, derr
 			}
-			env.Define(p.Name, dv)
-			continue
+			err = bind(p, dv, -1)
+		case f.LenientArity():
+			err = bind(p, Nil(), -1)
+		default:
+			return nil, missingArgError(f, args, named, p.Name)
 		}
-		if f.LenientArity() {
-			env.Define(p.Name, Nil())
-			continue
+		if err != nil {
+			return nil, err
 		}
-		return nil, missingArgError(f, args, named, p.Name)
 	}
 	if len(args) > len(f.Params) && !f.LenientArity() {
 		return nil, argErrorf("%s expects %d argument(s), got %d", fnName(f), len(f.Params), len(args))
@@ -420,7 +443,9 @@ func (e ev) evalCallExpr(n *ast.CallExpr) (Value, error) {
 		// RefFunc is the compile pass saying this name is the function rather than a
 		// binding of the same name — the UFCS rewrite of `x.f(y)` reaches here that way
 		// even when `f` also names a module (§12.8).
-		v, ok, err := e.callNamed(id.Name, args, named, id.Start, id.Ref == ast.RefFunc)
+		ec := e
+		ec.argAt = argPositions(nil, n.Args, n.Named)
+		v, ok, err := ec.callNamed(id.Name, args, named, id.Start, id.Ref == ast.RefFunc)
 		if !ok {
 			if gap := capabilityGap(e.rs.in, id.Name); gap != "" {
 				return Nil(), e.at(nameErrorf("undefined function '%s': %s", id.Name, gap), id.Start)
@@ -439,6 +464,7 @@ func (e ev) evalCallExpr(n *ast.CallExpr) (Value, error) {
 	if err != nil {
 		return Nil(), err
 	}
+	e.argAt = argPositions(nil, n.Args, n.Named)
 	return e.call(fn, args, named, n.Stop)
 }
 
@@ -822,6 +848,7 @@ func (e ev) shadowingFunc(n *ast.MethodCall, recv Value, args []Value, named nam
 	}
 	ufcs := make([]Value, 0, len(args)+1)
 	ufcs = append(append(ufcs, recv), args...)
+	e.argAt = argPositions(n.Recv, n.Args, n.Named)
 	v, err := e.call(fv, ufcs, named, n.NamePos)
 	return v, true, err
 }

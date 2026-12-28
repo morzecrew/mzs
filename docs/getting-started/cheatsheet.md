@@ -135,6 +135,7 @@ filesystem before any of these names exist.
 | `a = 7; if a in 1..20 { "hit" } else { "miss" }` | `hit` |
 | `"вет" in "привет"` | `true` |
 | `fn area(w, h = 2) { w * h }; area(3, h = 5)` | `15` |
+| `fn half(x: number) { x / 2 }; half("4")` | `argument: half: 'x' expects number, got string ("4")` |
 | `x = 5; x > 3 ? "yes" : "no"` | `yes` |
 | `n = 0; n += 1 while n < 5; n` | `5` |
 | `for@r xs in [[1, 0], [2]] { for x in xs { break@r x + 10 if x == 0 } }` | `10` |

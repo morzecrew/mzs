@@ -153,6 +153,9 @@ from it. Only the first diagnostic on a line is shown, and at most 10 per compil
 | `break@rows` with no loop labelled `@rows` around it | `no enclosing loop is labelled '@rows'` |
 | `for@x` inside another loop labelled `@x` | `label '@x' is already in use at 1:4` |
 | `break@rows` inside `xs.each { … }` or a `fn` | `'@rows' labels a loop outside this function; a closure or 'fn' cannot break it` |
+| `fn f(x: fn)` | `a contract names a kind as 'type' spells it: write 'x: function'` |
+| `fn f(x: nil)` | `'nil' is not a contract; a trailing '?' admits nil: 'x: int?'` |
+| `fn f(x: 3)` | `expected a type name after 'x:', found 3` |
 | `x.to_s`, `.to_i`, `.to_f`, `.to_a`, `.to_h`, `.to_json` | `undefined method; use 'str' / 'int' / 'float' / 'array' / 'dict' / 'json'` |
 
 `import lib` and `use lib` produce the same message with their own name in it.

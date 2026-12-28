@@ -160,6 +160,19 @@ func TestConstIsDocumented(t *testing.T) {
 	}
 }
 
+// A signature shows each parameter's contract (RFC 0010), which is what hover and `mzs
+// doc` read.
+func TestSignaturesShowContracts(t *testing.T) {
+	items, err := Parse("t.mzs", "fn pay(amount: int, to: string? = nil, *rest: number) { amount }\nrecord Money(amount: int, cur = \"USD\")\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"fn pay(amount: int, to: string? = nil, *rest: number)", `record Money(amount: int, cur = "USD")`}
+	if len(items) != 2 || items[0].Sig != want[0] || items[1].Sig != want[1] {
+		t.Errorf("items = %+v, want signatures %q", items, want)
+	}
+}
+
 // An enum is documented as itself and then as its variants (RFC 0005): each variant by the
 // comment above its own line, and none by the enum's when it shares the enum's line.
 func TestEnumIsDocumented(t *testing.T) {

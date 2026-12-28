@@ -28,6 +28,41 @@ everything since.
 
 Nothing yet.
 
+## 0.12.0 — 2026-12-28
+
+RFC 0010, part 1: a parameter or a record field may name the kind it accepts, and the call
+checks it.
+
+**Added.**
+
+- **Parameter contracts.** `fn pay(amount: int, to: string)`, `record Money(amount: int,
+  currency: string = "RUB")`, `{ (x: number) -> … }`, `*rest: int`. The names are the ones
+  `is` accepts — the kinds, `number`, `task`, a record, a variant or an enum — and a
+  trailing `?` also admits nil (SPEC §8.7). Each parameter is checked right after it is
+  bound, by position, by name or by its default, and before the next default runs; every
+  element of a contracted `*rest` is checked. There is no conversion.
+- **The error** is an `argument` error at the argument that broke the contract — the
+  receiver for a UFCS call, the call itself for a default, a `**` spread or a call a library
+  function made — and names the function, the parameter, what it expects and what arrived:
+  `pay: 'amount' expects int, got string ("1500")`. A scalar is quoted, cut to 24 runes; a
+  collection is named only.
+- **`is("number")`** (an int or a float) and **`is("task")`**, which was an argument error
+  although `type(t)` was already `"task"`. A record or enum named `number` or `task`
+  declared in the run answers for that name instead, so a program that declared one keeps
+  its meaning; every other kind name still answers before any record.
+- Three parse errors: `fn f(x: fn)` says to write `x: function`, `fn f(x: nil)` says a
+  trailing `?` admits nil, and anything else after `:` asks for a type name.
+- `mzs fmt`, `mzs doc`, LSP hover, signature help and the outline show contracts.
+- `examples/57_contracts.mzs`.
+
+**Not yet (RFC 0010 part 2).** The compile pass does not yet check contract names or refuse
+a literal of the wrong kind before the program runs; an unknown name is reported at the
+first call that reaches it. The warning for a record named like a kind is not in yet either.
+
+**Compatibility.** Additive: `fn f(x: int)` was a syntax error, and a function without
+contracts behaves as before. `is(x, "number")` and `is(t, "task")` answer where they used to
+raise. `ast.Param` has new fields (`Contract`, `Nilable`, `ContractPos`).
+
 ## 0.11.0 — 2026-12-28
 
 RFC 0007: a `while` or `for` may carry a label, and `break` and `next` may name it.

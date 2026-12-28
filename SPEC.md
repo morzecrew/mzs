@@ -687,8 +687,9 @@ FnDecl         = [ "async" ] "fn" [ IDENT ] "(" ParamList ")" Closure ;  (* §8.
                (* the named form is a declaration and hoists (§8.2); the anonymous form
                   is a value and binds nothing (§4.1) *)
 ParamList      = [ Param { "," Param } [ "," ] ] ;
-Param          = IDENT [ "=" Expr ]                (* default value *)
-               | "*" IDENT ;                       (* rest parameter, last only *)
+Param          = IDENT [ ":" Contract ] [ "=" Expr ]   (* default value *)
+               | "*" IDENT [ ":" Contract ] ;          (* rest parameter, last only *)
+Contract       = IDENT [ "?" ] ;      (* a name `is` accepts; "?" also admits nil (§8.7) *)
 
 Closure        = "{" [ ClosureParams ] StmtList "}" ;
 ClosureParams  = "(" ParamList ")" "->" ;
@@ -698,7 +699,7 @@ ClosureParams  = "(" ParamList ")" "->" ;
 RecordDecl     = "record" IDENT "(" FieldList ")" ;    (* "record" is positional, §3.5 *)
                (* a declaration, and it hoists exactly as a named FnDecl does (§8.2) *)
 FieldList      = [ Field { "," Field } [ "," ] ] ;
-Field          = IDENT [ "=" Expr ] ;                  (* a Param without "*rest" *)
+Field          = IDENT [ ":" Contract ] [ "=" Expr ] ; (* a Param without "*rest" *)
 
 (* ---------- enums (§7.9) ---------- *)
 
@@ -1252,7 +1253,8 @@ type Stmt interface { Node; stmt() }   // every Expr is also a Stmt via ExprStmt
 **Support types**
 
 ```go
-type Param struct { Name string; Default Expr; Rest bool; Pos token.Pos }
+type Param struct { Name string; Default Expr; Rest bool; Pos token.Pos
+                    Contract string; Nilable bool; ContractPos token.Pos } // RFC 0010
 type NamedArg struct { Name string; Value Expr; NamePos token.Pos; Spread bool }  // `name = v`, or `**d` with Spread (§8.7, §8.16)
 type StrPart struct { Text string; Expr Expr }   // exactly one of the two is set
 
@@ -1382,6 +1384,12 @@ A dict built by a `record` constructor reports the record's name instead — `ty
 the one place a type name is not a kind name, and the one place the set is open: a program
 declares its own. A variant of an `enum` is such a record, and `is` answers the enum's name
 for it as well (§7.9).
+
+`is` also answers two names that are not kinds of their own: `"number"`, true for an int
+or a float, and `"task"` itself. A program could declare a record named either before they
+were added, so for these two alone a record or enum of that name declared in the run
+answers first; every name above answers before any record, so `record int(x)` does not
+change what `is(1, "int")` says. A parameter contract reads the same table (§8.7).
 
 The data structure is called a **dict**, never a "map" — `map` is the higher-order function
 (§12.3), and one name may not mean two things (D17).
@@ -1519,6 +1527,10 @@ Money(1, curency = "EUR")         # argument: Money has no parameter named 'cure
 
 The dict comes out with the fields as string keys in **declaration order** (D11), and a
 default is evaluated at each call, in the scope the declaration stands in.
+
+A field may carry a contract, as a parameter may (§8.7): `record Money(amount: int,
+currency: string = "RUB")` refuses `Money("5")` with an `argument` error at the `"5"`. The
+contract is checked by the constructor only; a later `m["amount"] = "x"` is not checked.
 
 **Reading a field.** `m.amount` is the field. It is resolved where the file compiles: the
 name must be a field of some `record` declared in the same compilation unit, and a
@@ -1845,12 +1857,49 @@ The rules, and where each is caught:
 | A `*rest` parameter collects positions and cannot be named | run time |
 | A parameter no rule reached is the arity error, by name | run time |
 | A parameter given twice through `**` is an error, never last-wins | run time (§8.16) |
+| An argument must meet its parameter's contract, if it has one | run time, at the argument |
 
 A default is an ordinary expression evaluated **at each call**, never once when the
 declaration is read, so `fn f(xs = [])` hands out a fresh array every time rather than one
 array that accumulates. Binding runs in declaration order, so a default may also read a
 parameter bound before it — by position or by name alike: `fn f(a = 1, b = a * 2)` called
 as `f(a = 5)` gives `b` the value 10.
+
+**Parameter contracts (RFC 0010).** A parameter may name the kind it accepts, `fn
+pay(amount: int, to: string)`, and the call checks it as the parameter is bound. This is a
+run-time check at the door of the function, not a type system: nothing is inferred and
+nothing is checked after the call starts.
+
+* **The names** are exactly those `is` accepts (§7.2): `int`, `float`, `string`, `bool`,
+  `array`, `dict`, `regex`, `function`, `range`, `seq`, `time`, `task`, `number` (an int
+  or a float), or the name of a record, a variant or an enum declared in the run. They are
+  the `type()` spellings, so it is `function`, not `fn`. A trailing `?` also admits nil:
+  `to: string?`. `array` takes a range, as `is("array")` does.
+* **When.** Parameter by parameter, in declaration order: a contract is checked right after
+  its parameter receives its argument, its named argument or its default, and before the
+  next parameter's default runs. So `fn f(x: int, y = x + 1)` called as `f("a")` fails on
+  `x`, not inside `y`'s default. A default is checked like an argument. On `*rest: int`
+  every collected element is checked. A closure that a library function calls with fewer
+  values than it has parameters gets nil for the rest (§7.7), and that nil is checked too.
+* **No coercion.** `"5"` where an `int` is expected is an error, never a conversion (§9.1).
+  A host value is always a string (D8), so `pay($amount)` is caught here, where
+  `pay($amount.int)` was meant.
+* **The error** is an `argument` error positioned at the argument that broke the contract —
+  the receiver, for a UFCS call — or at the call for a default, a `**` spread and a call
+  made by a library function. It names the function, the parameter, what was expected and
+  what arrived, quoting a scalar cut to 24 runes and naming a collection only:
+
+```
+-e:1:37: argument: pay: 'amount' expects int, got string ("1500")
+  fn pay(amount: int) { amount }; pay("1500")
+                                      ^
+```
+
+A name that is neither a kind nor a shape declared in the run is reported the same way, at
+the call that reached it: `f: 'x' expects "integer", which is not a kind or a record or
+enum declared in this run`. Return contracts, generics, unions other than `number` and `?`,
+and structural dict types are deliberately absent: a contract that cannot be checked is a
+comment.
 
 Only a script function has parameter names. A builtin, a host function and a stdlib method
 take their arguments by position, so a name there is an error rather than a guess — which
@@ -2680,7 +2729,7 @@ Conventions used in the tables:
 | `len` | `len(x) -> int` | rune length of a String, element count of Array/Dict/Range; `nil` → 0 | `s.len > 2` |
 | `empty` | `empty(x) -> bool` | `len(x) == 0` | `xs.empty` |
 | `type` | `type(x) -> string` | §7.2 names, or the record's name (§7.8) | `type(1) == "int"` |
-| `is` | `is(x, name: string) -> bool` | kind test; also answers a record name declared in this run (§7.8), and an enum's name for any of its variants (§7.9). An unknown name is an argument error, never `false` | `x.is("array")` |
+| `is` | `is(x, name: string) -> bool` | kind test (§7.2), including `"number"` (int or float) and `"task"`; also answers a record name declared in this run (§7.8), and an enum's name for any of its variants (§7.9). An unknown name is an argument error, never `false` | `x.is("array")` |
 | `str` | `str(x) -> string` | §12.7 | `str(1) == "1"` |
 | `int` | `int(x) -> int` | §12.7, never raises | `"12abc".int == 12` |
 | `float` | `float(x) -> float` | §12.7 | `"1.5".float` |

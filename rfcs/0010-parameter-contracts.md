@@ -1,6 +1,6 @@
 # RFC 0010 — Parameter and field contracts
 
-**Status:** Draft · **Area:** language · **Depends on:** — · **Audit:** L16
+**Status:** Draft (partially landed): part 1 (#53) · **Area:** language · **Depends on:** — · **Audit:** L16
 
 ## Summary
 
@@ -126,3 +126,38 @@ identically. `is(x, "number")` changes from an argument error to an answer.
 `internal/parser` + `internal/ast` (contract on `Param`), `mzs/call.go` (check after
 binding), `mzs/record.go`, compile pass (name resolution of contracts, literal shortcut),
 `mzs/builtins.go` (`is("number")`), printer, apidoc for the LSP.
+
+## As landed
+
+**#53, 0.12.0 — part 1, the run-time half.** `internal/parser` reads `name: Kind` and
+`name: Kind?` in every parameter list (`fn`, arrow, closure, `*rest`, record and variant
+fields) into `ast.Param.Contract` / `Nilable` / `ContractPos`; `mzs/contract.go` checks a
+contract with the same table `is` now reads (`runState.kindIs`), and `bindParams` in
+`mzs/call.go` checks each parameter as it binds it. `mzs fmt`, `mzs doc`, hover, signature
+help and the outline print contracts. Decisions:
+
+* **The error's position** is the argument's: the call expression hands its argument
+  positions to the call it is about to make (`ev.argAt`), and `invoke` takes them and clears
+  them before anything else runs, so no nested call can read another call's positions. A
+  default, a value from a `**` spread and a call a library function makes (a closure under
+  `map`) have no argument of their own and are reported at the call. A call through a module
+  (`m.f(x)`) is reported at the call too for now.
+* **What the message quotes.** A scalar (string, int, float, bool) is quoted with
+  `inspect`, cut to 24 runes as other diagnostics are; a collection, a function or a record
+  is named by its type only, so a large value never lands in a one-line message.
+* **Lenient closures.** A closure a library function calls with fewer values than it has
+  parameters gets nil for the rest (§7.7), and that nil is checked like any bound value —
+  the most conservative reading of "checked as it is bound".
+* **`number` and `task` against records** as the Design says: a record or enum of that name
+  declared in the run answers first. Every other kind name answers before any record, as it
+  did in `is`.
+* **Open questions.** `number` stays the one union (no general `|`). `mzs fmt` writes
+  `name: Kind` with one space and does not align. No lint for uncontracted exported
+  functions. Performance: a parameter without a contract costs one string comparison; a
+  contracted one, one kind test.
+
+**Part 2 (remaining).** The compile pass: resolving contract names before the program runs
+(an unknown name is today an `argument` error at the first call that reaches it), the
+literal shortcut for a statically known callee, and the warning for a record named like a
+kind. Until then the status stays *Draft (partially landed)*.
+
