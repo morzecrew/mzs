@@ -77,9 +77,9 @@ func (p *printer) stmt(s ast.Stmt, ind int) {
 	case *ast.ReturnStmt:
 		p.keywordValue("return", x.X, ind)
 	case *ast.BreakStmt:
-		p.keywordValue("break", x.X, ind)
+		p.keywordValue("break"+label(x.Label), x.X, ind)
 	case *ast.NextStmt:
-		p.keywordValue("next", x.X, ind)
+		p.keywordValue("next"+label(x.Label), x.X, ind)
 	case *ast.IncludeDecl:
 		p.include(x)
 	case *ast.ExportDecl:

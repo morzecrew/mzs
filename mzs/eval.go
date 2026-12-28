@@ -189,11 +189,17 @@ func (e ev) execStmt(s ast.Stmt) (Value, error) {
 		if err != nil {
 			return Nil(), err
 		}
+		if n.Label != "" {
+			return Nil(), labelledSignal(ctrlBreak, n.Label, v)
+		}
 		return Nil(), breakSignal(v)
 	case *ast.NextStmt:
 		v, err := e.evalOpt(n.X)
 		if err != nil {
 			return Nil(), err
+		}
+		if n.Label != "" {
+			return Nil(), labelledSignal(ctrlNext, n.Label, v)
 		}
 		return Nil(), nextSignal(v)
 	case *ast.BlockStmt:
@@ -684,7 +690,7 @@ func (e ev) evalWhile(n *ast.WhileExpr) (Value, error) {
 		}
 		if _, err := e.execBlock(n.Body); err != nil {
 			c, ok := ctrlOf(err)
-			if !ok {
+			if !ok || !c.stops(n.Label) {
 				return Nil(), err
 			}
 			switch c.kind {
@@ -786,7 +792,7 @@ func (e ev) forItem(n *ast.ForExpr, size int, item Value) (Value, bool, error) {
 	}
 	if _, err := e.in(env).execStmts(n.Body.Stmts); err != nil {
 		c, ok := ctrlOf(err)
-		if !ok {
+		if !ok || !c.stops(n.Label) {
 			return Nil(), true, err
 		}
 		switch c.kind {

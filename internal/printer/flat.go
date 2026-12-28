@@ -185,7 +185,7 @@ func (p *printer) flatNode(e ast.Expr) (string, bool) {
 		if !ok {
 			return "", false
 		}
-		return "while " + cond + " " + body, true
+		return "while" + label(x.Label) + " " + cond + " " + body, true
 	case *ast.ForExpr:
 		iter, ok := p.flat(x.Iter)
 		if !ok {
@@ -199,7 +199,7 @@ func (p *printer) flatNode(e ast.Expr) (string, bool) {
 		if !ok {
 			return "", false
 		}
-		return "for " + vars + " in " + iter + " " + body, true
+		return "for" + label(x.Label) + " " + vars + " in " + iter + " " + body, true
 	case *ast.MatchExpr:
 		return p.flatMatch(x)
 	case *ast.TryExpr:
@@ -316,9 +316,9 @@ func (p *printer) flatStmt(s ast.Stmt) (string, bool) {
 	case *ast.ReturnStmt:
 		return p.flatKeyword("return", x.X)
 	case *ast.BreakStmt:
-		return p.flatKeyword("break", x.X)
+		return p.flatKeyword("break"+label(x.Label), x.X)
 	case *ast.NextStmt:
-		return p.flatKeyword("next", x.X)
+		return p.flatKeyword("next"+label(x.Label), x.X)
 	case *ast.RecordDecl:
 		return "record " + x.Name + "(" + p.params(x.Fields) + ")", true
 	case *ast.EnumDecl:

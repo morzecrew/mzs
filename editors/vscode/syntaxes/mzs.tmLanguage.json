@@ -11,6 +11,7 @@
     { "include": "#fn-decl" },
     { "include": "#record-decl" },
     { "include": "#enum-decl" },
+    { "include": "#loop-label" },
     { "include": "#keyword" },
     { "include": "#heredoc-raw" },
     { "include": "#heredoc" },
@@ -35,6 +36,15 @@
       "begin": "#",
       "end": "$",
       "beginCaptures": { "0": { "name": "punctuation.definition.comment.mzs" } }
+    },
+
+    "loop-label": {
+      "comment": "RFC 0007: a label is glued to for, while, break or next: for@rows, break@rows.",
+      "match": "\\b(for|while|break|next)(@[A-Za-z_\\p{L}][A-Za-z0-9_\\p{L}\\p{Nd}]*)",
+      "captures": {
+        "1": { "name": "keyword.control.mzs" },
+        "2": { "name": "entity.name.label.mzs" }
+      }
     },
 
     "keyword": {

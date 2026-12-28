@@ -646,6 +646,28 @@ Program "t"
 `,
 		},
 		{
+			name: "labelled loops",
+			src:  "for@rows r in g { while@w c { break@rows 1; next@w } }",
+			want: `
+Program "t"
+  ExprStmt
+    For@rows r
+      iter:
+        Ident g
+      body:
+        Block
+          ExprStmt
+            While@w
+              cond:
+                Ident c
+              body:
+                Block
+                  Break@rows
+                    Int 1
+                  Next@w
+`,
+		},
+		{
 			name: "for over a pair",
 			src:  "for k, v in d { next }",
 			want: `
@@ -1552,6 +1574,7 @@ func TestParseErrors(t *testing.T) {
 		{"missing arm arrow", "match x { 1 2 }", "expected '->' in match arm, found 2", 1, 13},
 		{"empty match", "match x { }", "a match needs at least one arm", 1, 11},
 		{"missing for variable", "for in xs { }", "expected a loop variable, found 'in'", 1, 5},
+		{"a while modifier takes no label", "x -= 1 while@w x > 0", "a label names a loop with a body: write 'while@w cond { … }'", 1, 13},
 		{"a function name is a name", "fn 1(a) { a }", "expected a function name or '(' after 'fn', found 1", 1, 4},
 		{"an exported fn needs a name", "export fn (a) { a }", "'export' needs a name: write `export fn f(…) { … }` or `export f = fn(…) { … }`", 1, 1},
 		{"an arrow function's body is braced", "f = (x) -> x * 2",

@@ -148,7 +148,11 @@ from it. Only the first diagnostic on a line is shown, and at most 10 per compil
 | `"#{x}"` | `string interpolation is "${x}"` |
 | `1...5` | `'...' is not an mzs operator; use '..<'` |
 | `a::B` | `'::' is not an mzs operator; use '.'` |
-| `@ivar` | `'@' is reserved; instance variables do not exist in v0.1` |
+| `@ivar` | `'@' is reserved; instance variables do not exist in v0.1` — except a loop label glued to `for`, `while`, `break` or `next` |
+| `break @rows` | `a label is written right after the keyword: 'break@rows'` |
+| `break@rows` with no loop labelled `@rows` around it | `no enclosing loop is labelled '@rows'` |
+| `for@x` inside another loop labelled `@x` | `label '@x' is already in use at 1:4` |
+| `break@rows` inside `xs.each { … }` or a `fn` | `'@rows' labels a loop outside this function; a closure or 'fn' cannot break it` |
 | `x.to_s`, `.to_i`, `.to_f`, `.to_a`, `.to_h`, `.to_json` | `undefined method; use 'str' / 'int' / 'float' / 'array' / 'dict' / 'json'` |
 
 `import lib` and `use lib` produce the same message with their own name in it.
@@ -203,6 +207,7 @@ is stable; the wording is not. The current set:
 | `self-compare` | `'x == x' compares a value with itself; to test for NaN write x.is_nan` |
 | `empty-else` | `this 'else { }' discards every error and answers {}; write 'else nil' to discard on purpose` |
 | `empty-ensure` | `this 'ensure' block is empty and does nothing` |
+| `unused-label` | `label '@rows' is never used` — a `for@rows` or `while@rows` that no `break@rows` or `next@rows` names |
 | `assign-to-declaration` | `'f' is a function declared at 1:4; this function replaces it` — a second `fn` or `record` declaration of a declared name (`this record replaces it` for a record). Any other write to a declared name — `f = 2`, an `include` of it, `f := 2` in the same scope — is a compile error |
 | `assign-outward` | `'=' assigns to 'rate' declared outside this function; use ':=' for a local` — a named `fn` writing a binding outside it that its body has not read first. A nested `fn` or `record` that does so, and does not reach a `fn`'s or a `record`'s binding (that is `assign-to-declaration`), says `this function replaces 'rate' declared outside this function; rename it for a local` (`this record replaces …` for a record); "first" is source order, so a read in a branch that did not run still counts, and so does `xs.rate(…)`, which may call the binding (a record field of that name would answer instead, which the compiler cannot see) |
 

@@ -35,6 +35,7 @@ const (
 
 	IDENT
 	GVAR
+	LABEL // @rows right after for, while, break or next (RFC 0007)
 
 	INT
 	FLOAT
@@ -120,6 +121,7 @@ var kindNames = [numKinds]string{
 	SEMI:         ";",
 	IDENT:        "IDENT",
 	GVAR:         "GVAR",
+	LABEL:        "LABEL",
 	INT:          "INT",
 	FLOAT:        "FLOAT",
 	STR_BEGIN:    "STR_BEGIN",
@@ -215,7 +217,7 @@ type Pos struct {
 func (p Pos) IsValid() bool { return p.Line > 0 }
 
 // Token is one lexical unit. Value carries the lexeme for operators, the decoded text
-// for IDENT/GVAR/STR_TEXT/STR_GVAR, the digits for INT/FLOAT, and the raw pattern for
+// for IDENT/GVAR/STR_TEXT/STR_GVAR, the name without its '@' for LABEL, the digits for INT/FLOAT, and the raw pattern for
 // REGEX. Flags is used only by REGEX.
 type Token struct {
 	Kind  Kind

@@ -163,17 +163,27 @@ type ReturnStmt struct {
 }
 
 // BreakStmt ends the nearest enclosing loop, or the call a closure was passed to.
+// `break@rows` ends the loop labelled `@rows` instead (RFC 0007).
 type BreakStmt struct {
-	X    Expr
-	Kw   token.Pos
-	Stop token.Pos
+	X Expr
+	// Label is the name of a loop label without its '@', "" for none, and LabelPos is
+	// where the '@' stands (RFC 0007).
+	Label    string
+	LabelPos token.Pos
+	Kw       token.Pos
+	Stop     token.Pos
 }
 
-// NextStmt ends the current closure invocation or loop iteration.
+// NextStmt ends the current closure invocation or loop iteration. `next@rows` starts
+// the next iteration of the loop labelled `@rows` instead (RFC 0007).
 type NextStmt struct {
-	X    Expr
-	Kw   token.Pos
-	Stop token.Pos
+	X Expr
+	// Label is the name of a loop label without its '@', "" for none, and LabelPos is
+	// where the '@' stands (RFC 0007).
+	Label    string
+	LabelPos token.Pos
+	Kw       token.Pos
+	Stop     token.Pos
 }
 
 // IncludeDecl is `include name` — a built-in module of §12.8 — or
@@ -318,8 +328,12 @@ type IfExpr struct {
 type WhileExpr struct {
 	Cond Expr
 	Body *BlockStmt
-	Kw   token.Pos
-	Stop token.Pos
+	// Label is the name of a loop label without its '@', "" for none, and LabelPos is
+	// where the '@' stands (RFC 0007).
+	Label    string
+	LabelPos token.Pos
+	Kw       token.Pos
+	Stop     token.Pos
 }
 
 // ForExpr is `for k[, v] in iter { … }`. ValVar is "" for the one-variable form.
@@ -331,6 +345,10 @@ type WhileExpr struct {
 type ForExpr struct {
 	KeyVar string
 	ValVar string
+	// Label is the name of a loop label without its '@', "" for none, and LabelPos is
+	// where the '@' stands (RFC 0007).
+	Label    string
+	LabelPos token.Pos
 	// KeyPos and ValPos are where KeyVar and ValVar stand, the zero Pos for a pattern or
 	// an absent second variable, so a tool can point at a loop variable (references,
 	// rename).

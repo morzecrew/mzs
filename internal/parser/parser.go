@@ -474,6 +474,11 @@ func (p *parser) parseStmt() ast.Stmt {
 			s = &ast.IfExpr{Cond: cond, Then: blockOf(s), Kw: kw, Stop: cond.End()}
 		case token.KW_WHILE:
 			kw := p.advance().Pos
+			if p.kind() == token.LABEL {
+				// A modifier has no body of its own for a `break@x` to name.
+				t := p.advance()
+				p.errorAt(t.Pos, "a label names a loop with a body: write 'while@%s cond { … }'", t.Value)
+			}
 			cond := p.parseExpr()
 			s = &ast.WhileExpr{Cond: cond, Body: blockOf(s), Kw: kw, Stop: cond.End()}
 		default:
@@ -540,6 +545,10 @@ func (p *parser) parseBareStmt() ast.Stmt {
 	case token.KW_BREAK:
 		t := p.advance()
 		st := &ast.BreakStmt{Kw: t.Pos, Stop: t.End}
+		if p.kind() == token.LABEL {
+			l := p.advance()
+			st.Label, st.LabelPos, st.Stop = l.Value, l.Pos, l.End
+		}
 		if p.stmtValueFollows() {
 			st.X = p.parseExpr()
 			st.Stop = st.X.End()
@@ -548,6 +557,10 @@ func (p *parser) parseBareStmt() ast.Stmt {
 	case token.KW_NEXT:
 		t := p.advance()
 		st := &ast.NextStmt{Kw: t.Pos, Stop: t.End}
+		if p.kind() == token.LABEL {
+			l := p.advance()
+			st.Label, st.LabelPos, st.Stop = l.Value, l.Pos, l.End
+		}
 		if p.stmtValueFollows() {
 			st.X = p.parseExpr()
 			st.Stop = st.X.End()
@@ -2395,9 +2408,20 @@ func (p *parser) parseIf() *ast.IfExpr {
 
 func (p *parser) parseWhile() ast.Expr {
 	kw := p.advance().Pos
+	label, labelPos := p.parseLabel()
 	cond := p.parseHeaderExpr()
 	body := p.parseBody("while body")
-	return &ast.WhileExpr{Cond: cond, Body: body, Kw: kw, Stop: body.Stop}
+	return &ast.WhileExpr{Cond: cond, Body: body, Kw: kw, Stop: body.Stop, Label: label, LabelPos: labelPos}
+}
+
+// parseLabel reads the `@name` the lexer glued to a `for` or `while` (RFC 0007), and
+// gives "" when the loop has none.
+func (p *parser) parseLabel() (string, token.Pos) {
+	if p.kind() != token.LABEL {
+		return "", token.Pos{}
+	}
+	t := p.advance()
+	return t.Value, t.Pos
 }
 
 // startsPattern reports whether the token under the cursor can open a pattern: `[` for
@@ -2704,6 +2728,7 @@ func (p *parser) matchDict(pat *ast.DictPattern) *ast.DictPattern {
 func (p *parser) parseFor() ast.Expr {
 	kw := p.advance().Pos
 	node := &ast.ForExpr{Kw: kw}
+	node.Label, node.LabelPos = p.parseLabel()
 	node.KeyPos = p.cur().Pos
 	node.KeyVar, node.KeyPat = p.parseForTarget("a loop variable")
 	if node.KeyVar == "" {

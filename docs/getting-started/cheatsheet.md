@@ -137,6 +137,7 @@ filesystem before any of these names exist.
 | `fn area(w, h = 2) { w * h }; area(3, h = 5)` | `15` |
 | `x = 5; x > 3 ? "yes" : "no"` | `yes` |
 | `n = 0; n += 1 while n < 5; n` | `5` |
+| `for@r xs in [[1, 0], [2]] { for x in xs { break@r x + 10 if x == 0 } }` | `10` |
 | `a, b = [1, 2]; a + b` | `3` |
 | `{name, age: a} = {name: "Ann", age: 41}; "${name} ${a}"` | `Ann 41` |
 | `d = {kind: "paid", total: 5}; match d { {kind: "paid", total: t} -> t; else -> 0 }` | `5` |

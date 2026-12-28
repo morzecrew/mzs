@@ -69,6 +69,33 @@ r = for x in [1,2,3] { break x * 10 if x == 2 }; r        # 20
 i = 0; while true { i += 1; break if i > 2 }; i           # 3
 ```
 
+### Labelled loops
+
+A `for` or `while` may carry a label glued to its keyword. `break@label` and `next@label`
+then name that loop, past the loops inside it — no flag variable, no second test:
+
+```
+grid = [[1, 2], [3, 0, 9], [4]]
+for@rows r in grid { for c in r { break@rows [r, c] if c == 0 } }   # [[3,0,9],0]
+out = []
+for@a i in 1..3 { for j in 1..3 { next@a if j > i; out.push(j) } }; out   # [1,1,2,1,2,3]
+```
+
+A label is written with no space: `break @rows` is an error that says so. An unlabelled
+`break` or `next` still means the nearest loop, and every `ensure` on the way out runs.
+
+The label belongs to the loop's body and stops at a function. A closure passed to a call
+runs whenever the callee calls it, so it cannot leave a loop around the call:
+
+```
+for@rows r in grid { r.each { break@rows } }
+# syntax: '@rows' labels a loop outside this function; a closure or 'fn' cannot break it
+```
+
+The other mistakes are caught before the program runs too — `break@x` with no loop labelled
+`@x` around it, a label reused by a loop inside its own loop — and a label nothing names
+draws the warning `unused-label`. The `while` modifier takes no label.
+
 ## Statement modifiers
 
 Only `if` and `while`, and they bind loosest of everything.

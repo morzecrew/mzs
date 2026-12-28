@@ -166,6 +166,7 @@ const (
 
     IDENT        // foo, foo_bar, привет, it, _
     GVAR         // $__sent, $price  ($ + identifier chars)
+    LABEL        // @rows glued to for, while, break or next (§8.10; Value = "rows")
 
     INT          // 42, 1_000, 0xff, 0b1010, 0o17
     FLOAT        // 1.2, 1e9, 1.5e-3
@@ -237,7 +238,11 @@ ident       ::= ident_start ident_part*
   (`{ (_, v) -> v }`), but the language attaches no special meaning to it.
 * `$` + `ident_part+` lexes as `GVAR`. The name **includes** the `$` (`Token.Value ==
   "$__sent"`). A `$` alone, outside a string literal, is a lex error.
-* `@name` is reserved and is a lex error in v0.1 (§20).
+* `@` + `ident_part+` glued to a `for`, `while`, `break` or `next` lexes as `LABEL`, the name
+  without its `@` (`Token.Value == "rows"`), and labels that loop (§8.10). Glued means no
+  blank, comment or line break between the keyword and the `@`: `break @rows` is a lex
+  error that says to write `break@rows`, and so is a keyword as the name (`for@in`). Anywhere
+  else `@name` is reserved and is a lex error in v0.1 (§20).
 
 ### 3.5 Keywords
 
@@ -667,8 +672,8 @@ DictTargetEntry= IDENT                                       (* {name} is {name:
 DictKey        = IDENT | STRING ;                            (* a plain string: no interpolation *)
 
 ReturnStmt     = "return" [ Expr ] ;
-BreakStmt      = "break"  [ Expr ] ;
-NextStmt       = "next"   [ Expr ] ;
+BreakStmt      = "break"  [ LABEL ] [ Expr ] ;      (* LABEL: §3.4, §8.10 *)
+NextStmt       = "next"   [ LABEL ] [ Expr ] ;
 
 (* ---------- functions and closures ---------- *)
 
@@ -698,8 +703,8 @@ Variant        = IDENT [ "(" FieldList ")" ] ;         (* a record: `B` alone ha
 (* ---------- control flow (all are expressions) ---------- *)
 
 IfExpr         = "if" Expr Closure { "else" "if" Expr Closure } [ "else" Closure ] ;
-WhileExpr      = "while" Expr Closure ;
-ForExpr        = "for" ForTarget [ "," ForTarget ] "in" Expr Closure ;
+WhileExpr      = "while" [ LABEL ] Expr Closure ;
+ForExpr        = "for" [ LABEL ] ForTarget [ "," ForTarget ] "in" Expr Closure ;
 ForTarget      = IDENT | TargetPattern ;   (* a pattern binds names only: no $var, no index, no field (§8.15) *)
 MatchExpr      = "match" [ Expr ] "{" SEP* MatchArm ( SEP+ MatchArm )* SEP* "}" ;
 MatchArm       = ArmPattern { "," ArmPattern } [ "if" Expr ] "->" ( Expr | Closure )
@@ -1190,8 +1195,8 @@ type Stmt interface { Node; stmt() }   // every Expr is also a Stmt via ExprStmt
 | `Program` | `Stmts []Stmt`, `File string` |
 | `ExprStmt` | `X Expr` |
 | `ReturnStmt` | `X Expr` (may be nil) |
-| `BreakStmt` | `X Expr` (may be nil) |
-| `NextStmt` | `X Expr` (may be nil) |
+| `BreakStmt` | `X Expr` (may be nil), `Label string` ("" for none, §8.10) |
+| `NextStmt` | `X Expr` (may be nil), `Label string` |
 | `FnDecl` | `Name string` (empty for the anonymous form, §4.1), `Params []Param`, `Body *BlockStmt`, `Async bool` (§8.14) |
 | `RecordDecl` | `Name string`, `Fields []Param` (no `*rest`), `Type any` — the runtime's record type, filled at compile time the way `RegexLit.compiled` is (§7.8); `Enum *EnumDecl` — the enum it is a variant of, or nil (§7.9) |
 | `EnumDecl` | `Name string`, `Variants []*RecordDecl`, `Type any` — the runtime's enum type, filled at compile time (§7.9) |
@@ -1202,8 +1207,8 @@ type Stmt interface { Node; stmt() }   // every Expr is also a Stmt via ExprStmt
 | Node | Fields |
 |---|---|
 | `IfExpr` | `Cond Expr`, `Then *BlockStmt`, `Else Stmt` (nil, `*BlockStmt`, or a nested `*IfExpr` for `else if`) |
-| `WhileExpr` | `Cond Expr`, `Body *BlockStmt` |
-| `ForExpr` | `KeyVar string`, `ValVar string` (may be ""), `KeyPat Expr`, `ValPat Expr` (a pattern in place of the name, else nil), `Iter Expr`, `Body *BlockStmt` |
+| `WhileExpr` | `Cond Expr`, `Body *BlockStmt`, `Label string` ("" for none, §8.10) |
+| `ForExpr` | `Label string`, `KeyVar string`, `ValVar string` (may be ""), `KeyPat Expr`, `ValPat Expr` (a pattern in place of the name, else nil), `Iter Expr`, `Body *BlockStmt` |
 | `MatchExpr` | `Subject Expr` (nil for the subject-less form), `Arms []MatchArm` |
 | `TryExpr` | `X Expr`, `Var string` (may be ""), `Fallback Expr` (nil with no `else`), `Ensure *BlockStmt` (nil with no `ensure`) — `X` and `Fallback` hold a `*BlockStmt` in the braced form (§8.11) |
 
@@ -1942,6 +1947,31 @@ xs.map(double)              # where double = { (x) -> x * 2 }
 * `next v` ends the current closure invocation or loop iteration with value `v`.
 * `break v` ends the nearest enclosing loop **or** the call the closure was passed to, so
   `xs.each { break 1 }` evaluates to `1`.
+* A `while` or `for` may carry a **label**, glued to its keyword (§3.4): `for@rows r in grid
+  { … }`. `break@rows v` ends that loop with value `v`, and `next@rows v` starts its next
+  iteration, abandoning every loop inside it; each `ensure` on the way runs (§8.11), and no
+  `try` catches either. An unlabelled `break` or `next` keeps meaning the nearest loop.
+
+  ```
+  for@rows r in [[1, 2], [3, 0]] { for c in r { break@rows c if c == 0 } }   # => 0
+  ```
+
+  A label is in force in its loop's body — not in the `while` condition or the `for`
+  iterable — and is resolved by the compile pass, so each misuse is a `syntax` error before
+  the program runs:
+
+  | Written | Error |
+  |---|---|
+  | `break@x` with no enclosing loop labelled `@x` | `no enclosing loop is labelled '@x'` |
+  | a loop labelled `@x` inside another the same function labels `@x` | `label '@x' is already in use at 1:4` |
+  | `break@x` inside a closure, a `fn` or a parameter default, for a loop outside it | `'@x' labels a loop outside this function; a closure or 'fn' cannot break it` (for `next`: `… cannot start its next iteration`) |
+
+  A label does not cross a function boundary, for the reason an unlabelled `break` ends the
+  call instead: a closure runs whenever its callee calls it, perhaps after the loop is over.
+  Inside a closure the outer label is out of reach, so the closure may label a loop of its
+  own the same way. `if`, `match`, `try` and loop bodies are transparent. A label no `break`
+  or `next` names draws the warning `label '@x' is never used` (`unused-label`, §17). The
+  `while` modifier takes no label: it has no body for one to name.
 * All three are implemented as sentinel control values returned up the eval chain (a `ctrl`
   field on the evaluator or a typed error), **never** as Go panics, so cost stays predictable
   and the step budget stays accurate.
@@ -5447,6 +5477,7 @@ Rules:
   | `self-compare` | `x == x` or `x != x` on one name: true (or false) for every value but NaN, so a typo or a NaN test, which is `is_nan` (§12.5) |
   | `empty-else` | `try { … } else { }`, which discards every error and answers `{}`; `else nil` says that on purpose. The expression form `try x else {}` is a default value and is not warned about |
   | `empty-ensure` | an `ensure { }` with nothing in it |
+  | `unused-label` | a loop label (§8.10) that no `break` or `next` names |
   | `assign-to-declaration` | a second `fn` or `record` declaration of a name a named `fn` or a `record` bound, which replaces it; every other write to such a name is a compile error (§8.17). A `:=` in an inner scope and a parameter make new bindings and are not writes. A `fn` or `record` declares only for a binding in its own function, written directly in it: one in a closure records no declaration site for a binding outside the closure, because the closure runs when it is called (a binding inside the closure is its own): one in a function body that writes a binding outside that function is decided as that function's other writes are, because which binding it writes depends on when the body runs. It is `assign-to-declaration` when the binding is a `fn`'s or a `record`'s, and otherwise `assign-outward` unless the function read the name first (RFC 0004); an assignment that reaches a `fn`'s or a `record`'s binding the same way is the compile error of §8.17 |
   | `assign-outward` | a plain `=`, a destructuring `=`, or a named `fn` or `record` declaration in a named `fn`'s body that writes a binding outside that function which the body has not read first, in source order (a read in a branch that does not run still counts; a compound operator reads its target before its value runs; a method or UFCS name counts as a read of the binding it could dispatch to (§8.7), since the compiler cannot tell whether the receiver's own field answers instead; a computed callee's reads come before its call's arguments up to its first part that could write a name, such as a call or an assignment, and the rest count after the arguments; a call in the chain stops the walk after its own receiver, name and arguments). The write is decided as for a const (§8.2): it is reported when a binding outside the function receives it, including one written below the function, and not when the function itself binds the name. A counter reads first (`n = n + 1`, `n += 1`) and is not reported; a closure inside the function is part of its body, and a `for` header's names are loop variables. A write to a `fn`'s or a `record`'s binding is left to §8.17 and `assign-to-declaration` (RFC 0004) |
 
@@ -5642,7 +5673,7 @@ arithmetic or ordering operator — and it covers corpus rows 14, 15 and 29.
 ## 20. Reserved and out of scope for v0.1
 
 Reserved syntax — lexed or parsed as an error today so it can be added later without breaking
-anyone: `@ivar`, `@@cvar`, `<<`/`>>`, `|>`, `**kwargs` as a parameter, string mutation.
+anyone: `@ivar` (except a loop label glued to its keyword, §8.10), `@@cvar`, `<<`/`>>`, `|>`, `**kwargs` as a parameter, string mutation.
 
 `class`, `module`, `yield` and `defer` are **not** reserved. They are ordinary identifiers
 (§3.5): `class = 1; yield = 2; defer = 3; module = 4` binds four variables, and `defer { 1 }`

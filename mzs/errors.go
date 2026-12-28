@@ -808,7 +808,15 @@ const (
 type ctrl struct {
 	kind ctrlKind
 	val  Value
+	// label is the loop a `break@l` or `next@l` names, "" for the nearest one (RFC
+	// 0007). The compile pass proves the loop encloses the statement in the same
+	// function, so a labelled signal never meets a call boundary.
+	label string
 }
+
+// stops reports whether a loop labelled label is the one this break or next is for: the
+// nearest loop takes an unlabelled signal, and only its own loop a labelled one.
+func (c *ctrl) stops(label string) bool { return c.label == "" || c.label == label }
 
 func (c *ctrl) Error() string {
 	switch c.kind {
@@ -823,6 +831,10 @@ func (c *ctrl) Error() string {
 func returnSignal(v Value) error { return &ctrl{kind: ctrlReturn, val: v} }
 func breakSignal(v Value) error  { return &ctrl{kind: ctrlBreak, val: v} }
 func nextSignal(v Value) error   { return &ctrl{kind: ctrlNext, val: v} }
+
+func labelledSignal(kind ctrlKind, label string, v Value) error {
+	return &ctrl{kind: kind, val: v, label: label}
+}
 
 // errNilChain is the signal a `?.` sends when its receiver is nil: the whole postfix
 // chain built on top of it is skipped and its value is nil, and no argument anywhere in
@@ -869,7 +881,7 @@ func ctrlOf(err error) (*ctrl, bool) {
 // such an error unchanged; the evaluator's method-call site turns it into the value of
 // the whole call, which is what makes `xs.each { break 1 }` evaluate to 1 (§8.10).
 func isBreak(err error) (Value, bool) {
-	if c, ok := ctrlOf(err); ok && c.kind == ctrlBreak {
+	if c, ok := ctrlOf(err); ok && c.kind == ctrlBreak && c.label == "" {
 		return c.val, true
 	}
 	return Nil(), false

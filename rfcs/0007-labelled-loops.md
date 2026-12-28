@@ -1,6 +1,6 @@
 # RFC 0007 — Labelled `break` and `next`
 
-**Status:** Draft · **Area:** language · **Depends on:** — · **Audit:** L13
+**Status:** Landed (#52) · **Area:** language · **Depends on:** — · **Audit:** L13
 
 ## Summary
 
@@ -86,3 +86,33 @@ Additive; `for@x` and `break@x` are lexer errors today.
 `internal/lexer` (`@ident` after `for`/`while`/`break`/`next`), `internal/parser`,
 `mzs/eval.go` (the break/next signal carries a label; loops compare it), compile pass
 (label resolution and the diagnostics above), printer.
+
+## As landed
+
+**#52, 0.11.0** implements the design above in full. `internal/lexer` reads `@name` glued to
+`for`, `while`, `break` or `next` as a new `LABEL` token; `internal/parser` puts it on
+`WhileExpr`, `ForExpr`, `BreakStmt` and `NextStmt` (`Label`, `LabelPos`); the compile pass
+in `mzs/interp.go` resolves every label; the break and next signals in `mzs/eval.go` carry
+the label, and a loop takes a signal that has no label or has its own. Decisions:
+
+* **The open question** (labels on `xs.each@l { … }`) is answered as proposed: no. A label
+  follows only the four keywords.
+* **Where a label is in force.** Only the loop's body: a `break@x` in a `while` condition
+  or a `for` iterable is `no enclosing loop is labelled '@x'`, because at run time the
+  loop has not started taking signals there.
+* **The function boundary** counts parameter defaults: a default runs inside the call, so
+  `fn f(a = (break@x))` is refused like a `break@x` in the body. The message names both
+  shapes: `'@x' labels a loop outside this function; a closure or 'fn' cannot break it`,
+  and for `next`, `… cannot start its next iteration`.
+* **Reuse.** A label is refused only when the same function already has it in force. A
+  closure inside the loop cannot reach the outer label, so it may label a loop of its own
+  with the same name, and `break@x` there means its own loop.
+* **Glued means glued.** `break @x` and a label after a line break are lex errors that say
+  to write `break@x`, so the spelling cannot drift toward something else later. A keyword
+  as the name (`for@in`) is refused too. `@` anywhere else stays reserved.
+* **The `while` modifier** takes no label (`x -= 1 while@w x > 0` is a syntax error): it has
+  no body for a label to name.
+* **The warning** for a label nobody names has the code `unused-label`. A closure's plain
+  `break` does not count as a use: it ends the call, not the loop.
+* **Tooling.** `mzs fmt` keeps the label glued; the REPL colours it as its keyword; the VS
+  Code grammar scopes it as `entity.name.label.mzs`.

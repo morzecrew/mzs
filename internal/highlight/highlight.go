@@ -82,6 +82,9 @@ func colorOf(toks []token.Token, i int) string {
 		return Global
 	case token.REGEX:
 		return Regex
+	case token.LABEL:
+		// `break@rows` reads as one word, so the label takes its keyword's colour.
+		return Keyword
 	case token.IDENT:
 		if i+1 < len(toks) && toks[i+1].Kind == token.LPAREN {
 			return Call
