@@ -2327,9 +2327,11 @@ func (p *parser) parseContract(prm *ast.Param) {
 	case t.Kind == token.KW_FN:
 		p.errorAt(t.Pos, "a contract names a kind as 'type' spells it: write '%s: function'", prm.Name)
 		p.advance()
+		p.accept(token.QUESTION)
 	case t.Kind == token.KW_NIL:
 		p.errorAt(t.Pos, "'nil' is not a contract; a trailing '?' admits nil: '%s: int?'", prm.Name)
 		p.advance()
+		p.accept(token.QUESTION)
 	default:
 		p.errorAt(t.Pos, "expected a type name after '%s:', found %s", prm.Name, describe(t))
 	}

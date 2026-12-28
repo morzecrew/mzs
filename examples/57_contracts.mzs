@@ -5,8 +5,8 @@
 # A parameter may name the kind it accepts, `amount: int`, and the call checks it as the
 # parameter is bound (RFC 0010). A wrong kind is an `argument` error at the argument that
 # brought it, naming the function and the parameter — not a `type` error somewhere inside.
-# The names are the ones `is` accepts, `number` (an int or a float) among them; a trailing
-# `?` also admits nil. There is no conversion: "5" is not an int.
+# The names are the ones `is` accepts but `nil`, `number` (an int or a float) among them;
+# a trailing `?` admits nil instead. There is no conversion: "5" is not an int.
 #
 #   fn pay(amount: int) { … }; pay("1500")
 #   # argument: pay: 'amount' expects int, got string ("1500")

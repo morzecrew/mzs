@@ -175,7 +175,7 @@ pay("1500", "Ann")
 # -e:4:5: argument: pay: 'amount' expects int, got string ("1500")
 ```
 
-The names are the ones `is` accepts: `int`, `float`, `string`, `bool`, `array`, `dict`,
+The names are the ones `is` accepts, except `nil`: `int`, `float`, `string`, `bool`, `array`, `dict`,
 `regex`, `function`, `range`, `seq`, `time`, `task`, `number` (an int or a float), and the
 name of a record, a variant or an enum. A trailing `?` also admits nil:
 

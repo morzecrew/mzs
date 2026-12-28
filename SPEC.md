@@ -1870,7 +1870,7 @@ pay(amount: int, to: string)`, and the call checks it as the parameter is bound.
 run-time check at the door of the function, not a type system: nothing is inferred and
 nothing is checked after the call starts.
 
-* **The names** are exactly those `is` accepts (§7.2): `int`, `float`, `string`, `bool`,
+* **The names** are those `is` accepts (§7.2) except `nil`, which a trailing `?` stands for: `int`, `float`, `string`, `bool`,
   `array`, `dict`, `regex`, `function`, `range`, `seq`, `time`, `task`, `number` (an int
   or a float), or the name of a record, a variant or an enum declared in the run. They are
   the `type()` spellings, so it is `function`, not `fn`. A trailing `?` also admits nil:

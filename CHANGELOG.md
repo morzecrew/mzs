@@ -37,7 +37,7 @@ checks it.
 
 - **Parameter contracts.** `fn pay(amount: int, to: string)`, `record Money(amount: int,
   currency: string = "RUB")`, `{ (x: number) -> … }`, `*rest: int`. The names are the ones
-  `is` accepts — the kinds, `number`, `task`, a record, a variant or an enum — and a
+  `is` accepts but `nil` — the kinds, `number`, `task`, a record, a variant or an enum — and a
   trailing `?` also admits nil (SPEC §8.7). Each parameter is checked right after it is
   bound, by position, by name or by its default, and before the next default runs; every
   element of a contracted `*rest` is checked. There is no conversion.
