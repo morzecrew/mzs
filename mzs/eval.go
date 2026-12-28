@@ -1497,9 +1497,10 @@ func (e ev) assignIndex(n *ast.AssignExpr, t *ast.IndexExpr) (Value, error) {
 	if err != nil {
 		return Nil(), err
 	}
-	// The receiver and the value read from it stay rooted to the end, as a read's are in
-	// evalIndex: a compound form's read can be a slice copied out of a temporary receiver,
-	// and the right side then allocates while both are live (§14.2).
+	// The receiver, the subscript and the value read stay rooted to the end, as a read's
+	// receiver is in evalIndex: a compound form's read can be a slice copied out of a
+	// temporary receiver, a subscript can be a temporary key, and the right side then
+	// allocates while all of them are live (§14.2).
 	m := e.rs.rootMark()
 	e.rs.hold(recv)
 	defer e.rs.rootReset(m)
@@ -1507,6 +1508,7 @@ func (e ev) assignIndex(n *ast.AssignExpr, t *ast.IndexExpr) (Value, error) {
 	if err != nil {
 		return Nil(), err
 	}
+	e.rs.hold(idx)
 	cur := Nil()
 	if n.Op != token.ASSIGN && n.Op != token.DECLARE {
 		cur, err = e.index(recv, idx, Nil(), false)

@@ -135,6 +135,7 @@ work().await`},
 		{"an open slice's receiver", `(1..12000).array[0..].len`},
 		{"a closed slice's receiver", `(1..12000).array[0..-1].len`},
 		{"a two-argument slice's receiver", `(1..12000).array[0, 12000].len`},
+		{"a compound assignment's temporary key", `d = {}; d["k" * 600000] ??= "y" * 600000`},
 		{"a compound assignment's slice receiver", `(1..12000).array[0..-1] ??= 1`},
 		{"a compound assignment's read beside its right side", `keep = (1..9000).array
 keep[0..-1] ||= 1
