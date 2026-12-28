@@ -151,4 +151,3 @@ func TestArgFaultIsItsError(t *testing.T) {
 		t.Errorf("Error() = %q, want %q", got, inner.Error())
 	}
 }
-
