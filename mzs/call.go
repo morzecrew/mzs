@@ -145,7 +145,7 @@ func (e ev) invoke(fn Value, args []Value, named namedArgs, pos token.Pos) (Valu
 		}
 		// A host function standing in for a closure may end an iteration with `next`;
 		// there is no enclosing Go loop for the signal to reach, so absorb it here.
-		if c, ok := ctrlOf(err); ok && c.kind == ctrlNext {
+		if c, ok := ctrlOf(err); ok && c.kind == ctrlNext && c.label == "" {
 			return c.val, nil
 		}
 		return v, e.atCall(err, pos)
@@ -207,7 +207,7 @@ func (e ev) invoke(fn Value, args []Value, named namedArgs, pos token.Pos) (Valu
 		// `return` unwinds to the nearest enclosing named function; inside a closure it
 		// keeps travelling, so the lexically enclosing function is the one that returns.
 		return c.val, nil
-	case c.kind == ctrlNext:
+	case c.kind == ctrlNext && c.label == "":
 		// `next` ends one invocation of a closure, and behaves as `return` in a `fn`.
 		return c.val, nil
 	}

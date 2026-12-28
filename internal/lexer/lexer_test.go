@@ -17,7 +17,7 @@ func dump(toks []token.Token) string {
 			break
 		}
 		switch t.Kind {
-		case token.IDENT, token.GVAR, token.INT, token.FLOAT, token.STR_TEXT, token.STR_GVAR:
+		case token.IDENT, token.GVAR, token.LABEL, token.INT, token.FLOAT, token.STR_TEXT, token.STR_GVAR:
 			parts = append(parts, t.Kind.String()+"("+t.Value+")")
 		case token.REGEX:
 			parts = append(parts, "REGEX(/"+t.Value+"/"+t.Flags+")")
@@ -57,6 +57,17 @@ func TestLexTokens(t *testing.T) {
 		{"no question suffix", "x.empty?", "IDENT(x) . IDENT(empty) ?"},
 		{"no bang suffix", "s.strip!", "IDENT(s) . IDENT(strip) !"},
 		{"whitespace cannot change a ternary", "x.empty?1:2", "IDENT(x) . IDENT(empty) ? INT(1) : INT(2)"},
+
+		// RFC 0007 loop labels, glued to their keyword.
+		{"a labelled for", "for@rows r in g", "for LABEL(rows) IDENT(r) in IDENT(g)"},
+		{"a labelled while", "while@w x", "while LABEL(w) IDENT(x)"},
+		{"a labelled break with a value", "break@rows 1", "break LABEL(rows) INT(1)"},
+		{"a labelled next", "next@рядки", "next LABEL(рядки)"},
+		{"a label may hold digits after its first rune", "break@l2", "break LABEL(l2)"},
+		{"a labelled for header continues across a line break", "for@x\ni in xs", "for LABEL(x) IDENT(i) in IDENT(xs)"},
+		{"a labelled while header continues across a line break", "while@x\nc", "while LABEL(x) IDENT(c)"},
+		{"a labelled break ends its statement at a line break", "break@x\ny", "break LABEL(x) NEWLINE IDENT(y)"},
+		{"a labelled next ends its statement at a line break", "next@x\ny", "next LABEL(x) NEWLINE IDENT(y)"},
 		{"not-equal is one operator", "a!=b", "IDENT(a) != IDENT(b)"},
 		{"global keeps its sigil", "$__sent", "GVAR($__sent)"},
 		{"a global may be all digits", "$1", "GVAR($1)"},
@@ -327,6 +338,13 @@ func TestLexErrors(t *testing.T) {
 		col   int
 	}{
 		{"instance variable is reserved", "@x", 1, "'@' is reserved; instance variables do not exist in v0.1", 1, 1},
+		{"an '@' after another keyword is still reserved", "if@x", 1, "'@' is reserved; instance variables do not exist in v0.1", 1, 3},
+		{"an '@' after a name is still reserved", "x@y", 1, "'@' is reserved; instance variables do not exist in v0.1", 1, 2},
+		{"a label after a blank", "break @x", 1, "a label is written right after the keyword: 'break@x'", 1, 7},
+		{"a label after a line break", "for\n@x", 1, "a label is written right after the keyword: 'for@x'", 2, 1},
+		{"a keyword as a label", "for@in", 1, "'in' is a keyword and cannot be a label", 1, 4},
+		{"a label without a name", "next@ 1", 1, "'@' after 'next' must be followed by a label name", 1, 5},
+		{"a label starting with a digit", "while@1", 1, "'@' after 'while' must be followed by a label name", 1, 6},
 		{"bare dollar", "$ = 1", 1, "'$' must be followed by a variable name", 1, 1},
 		{"unterminated double quote", `"abc`, 1, "unterminated string literal", 1, 1},
 		{"unterminated single quote", `'abc`, 1, "unterminated string literal", 1, 1},

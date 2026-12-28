@@ -28,6 +28,37 @@ everything since.
 
 Nothing yet.
 
+## 0.11.0 — 2026-12-28
+
+RFC 0007: a `while` or `for` may carry a label, and `break` and `next` may name it.
+
+**Added.**
+
+- **Labelled loops.** A label is glued to the loop's keyword, and `break@label` /
+  `next@label` leave or continue that loop past the loops inside it:
+  `for@rows r in grid { for c in r { break@rows [r, c] if c == 0 } }`. `break@rows v` gives
+  the outer loop the value `v`, every `ensure` on the way out runs, and no `try` catches
+  it. An unlabelled `break` or `next` still means the nearest loop.
+- **The compile pass checks every label** (SPEC §8.10), as `syntax` errors before the
+  program runs: `no enclosing loop is labelled '@x'`, `label '@x' is already in use at
+  1:4` for a loop inside its own loop's label, and `'@x' labels a loop outside this
+  function; a closure or 'fn' cannot break it` for a closure, a `fn` or a parameter
+  default. A label stops at a function for the reason an unlabelled `break` ends the call:
+  a closure runs whenever its callee calls it. A closure may therefore label a loop of its
+  own with a name its function already uses. The `while` modifier takes no label.
+- **A new warning, `unused-label`**, for a label no `break` or `next` names. A host with
+  `StrictWarnings` sees it only on a program that uses the new syntax.
+- **`LABEL`**, a token kind (SPEC §3.3): `@` and a name glued to `for`, `while`, `break` or
+  `next`. `break @rows` is a lex error that says to write `break@rows`, and so is a keyword
+  as the name. `@` anywhere else is still reserved (§20). `mzs fmt`, the REPL's colours
+  and the VS Code grammar know the label.
+- `examples/56_labelled_loops.mzs`.
+
+**Compatibility.** Additive: `for@x`, `while@x`, `break@x` and `next@x` were lex errors
+before. The `Label` fields are new on `ast.WhileExpr`, `ast.ForExpr`, `ast.BreakStmt` and
+`ast.NextStmt`, and token kinds after `GVAR` moved up by one (their values were never
+stable, SPEC §3.3).
+
 ## 0.10.0 — 2026-12-27
 
 RFC 0006: a range index may leave out one bound, and SPEC §8.8 now specifies the range

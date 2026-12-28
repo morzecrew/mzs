@@ -112,7 +112,12 @@ type Lexer struct {
 	queue []token.Token
 	stack []frame
 
-	prev      token.Kind // kind of the last token handed to the caller
+	prev    token.Kind // kind of the last token handed to the caller
+	prevEnd token.Pos  // where that token ended, so a label can tell it is glued on
+	// labelOf is the keyword the last LABEL was glued to. A line break after the label
+	// is continued or not as one after that keyword would be (§3.10): `for@rows` may
+	// break its header across lines as `for` may, and `break@rows` ends its statement.
+	labelOf   token.Kind
 	pendingNL bool
 	nlPos     token.Pos
 
@@ -169,8 +174,20 @@ func (l *Lexer) Next() token.Token {
 			return token.Token{Kind: token.NEWLINE, Pos: l.nlPos, End: l.nlPos}
 		}
 	}
-	l.prev = t.Kind
+	if t.Kind == token.LABEL {
+		l.labelOf = l.prev
+	}
+	l.prev, l.prevEnd = t.Kind, t.End
 	return t
+}
+
+// continues reports whether a line break after the last token is swallowed: the
+// continuation set of §3.10, with a label standing in for its keyword.
+func (l *Lexer) continues() bool {
+	if l.prev == token.LABEL {
+		return token.SuppressesNewlineAfter(l.labelOf)
+	}
+	return token.SuppressesNewlineAfter(l.prev)
 }
 
 func (l *Lexer) produce() token.Token {
@@ -302,7 +319,7 @@ func (l *Lexer) scan() token.Token {
 			// A `${ … }` is always a continuation, whatever precedes the break, and a
 			// break before the first token of the file is not a statement terminator.
 			if len(l.stack) == 0 && l.prev != token.NEWLINE && l.prev != token.EOF &&
-				!token.SuppressesNewlineAfter(l.prev) {
+				!l.continues() {
 				l.pendingNL = true
 				l.nlPos = p
 			}
@@ -325,9 +342,9 @@ func (l *Lexer) scan() token.Token {
 		case r == '$':
 			return l.scanGlobal(start)
 		case r == '@':
-			// Reserved for a later version (§3.4, §20): report and skip the sigil only.
-			l.bump()
-			l.errorf(start, "'@' is reserved; instance variables do not exist in v0.1")
+			if t, ok := l.scanLabel(start); ok {
+				return t
+			}
 			continue
 		case r >= '0' && r <= '9':
 			return l.scanNumber(start)
@@ -472,6 +489,41 @@ func (l *Lexer) scanIdent(start token.Pos) token.Token {
 		return token.Token{Kind: k, Pos: start, End: l.mark()}
 	}
 	return token.Token{Kind: k, Value: name, Pos: start, End: l.mark()}
+}
+
+// labelKeywords are the keywords a label may follow, with their spelling for messages.
+var labelKeywords = map[token.Kind]string{
+	token.KW_FOR: "for", token.KW_WHILE: "while", token.KW_BREAK: "break", token.KW_NEXT: "next",
+}
+
+// scanLabel reads a loop label, `@` + ident_part+ glued to the `for`, `while`, `break` or
+// `next` before it (RFC 0007). Anywhere else `@` is still reserved (§3.4, §20), and only
+// the sigil is skipped. A label after a blank is refused rather than read, so that
+// `break @x` cannot start meaning something else later.
+func (l *Lexer) scanLabel(start token.Pos) (token.Token, bool) {
+	l.bump() // '@'
+	var sb strings.Builder
+	for l.pos < len(l.rs) && token.IsIdentPart(l.rs[l.pos]) {
+		sb.WriteRune(l.rs[l.pos])
+		l.bump()
+	}
+	name := sb.String()
+	if kw, ok := labelKeywords[l.prev]; ok {
+		switch {
+		case name == "" || !token.IsIdentStart([]rune(name)[0]):
+			l.errorf(start, "'@' after '%s' must be followed by a label name", kw)
+		case token.IsKeyword(name):
+			l.errorf(start, "'%s' is a keyword and cannot be a label", name)
+		case l.prevEnd != start:
+			l.errorf(start, "a label is written right after the keyword: '%s@%s'", kw, name)
+		default:
+			return token.Token{Kind: token.LABEL, Value: name, Pos: start, End: l.mark()}, true
+		}
+		return token.Token{}, false
+	}
+	l.pos, l.line, l.col = start.Offset+1, start.Line, start.Col+1
+	l.errorf(start, "'@' is reserved; instance variables do not exist in v0.1")
+	return token.Token{}, false
 }
 
 // scanGlobal reads `$` + ident_part+ (§3.4). The name keeps its sigil, so Value is

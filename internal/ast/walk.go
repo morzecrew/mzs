@@ -328,10 +328,10 @@ func dump(sb *strings.Builder, n Node, depth int) {
 		line("Return")
 		child(x.X)
 	case *BreakStmt:
-		line("Break")
+		line("Break" + labelOf(x.Label))
 		child(x.X)
 	case *NextStmt:
-		line("Next")
+		line("Next" + labelOf(x.Label))
 		child(x.X)
 	case *IncludeDecl:
 		if x.HasPath {
@@ -377,7 +377,7 @@ func dump(sb *strings.Builder, n Node, depth int) {
 		labeled("then:", x.Then)
 		labeled("else:", x.Else)
 	case *WhileExpr:
-		line("While")
+		line("While" + labelOf(x.Label))
 		labeled("cond:", x.Cond)
 		labeled("body:", x.Body)
 	case *ForExpr:
@@ -389,7 +389,7 @@ func dump(sb *strings.Builder, n Node, depth int) {
 				names = append(names, n)
 			}
 		}
-		line(strings.TrimSpace("For " + strings.Join(names, ", ")))
+		line(strings.TrimSpace("For" + labelOf(x.Label) + " " + strings.Join(names, ", ")))
 		labeled("key:", x.KeyPat)
 		labeled("val:", x.ValPat)
 		labeled("iter:", x.Iter)
@@ -605,4 +605,12 @@ func dumpNamed(sb *strings.Builder, ind string, as []NamedArg, depth int) {
 		}
 		dump(sb, a.Value, depth+2)
 	}
+}
+
+// labelOf spells a loop label for the dump, "" for none (RFC 0007).
+func labelOf(name string) string {
+	if name == "" {
+		return ""
+	}
+	return "@" + name
 }

@@ -1,0 +1,104 @@
+# 56 — labelled loops: leaving or continuing an outer loop from an inner one.
+#
+#   mzs examples/56_labelled_loops.mzs
+#
+# `break` and `next` reach the innermost loop. A `for` or `while` may carry a label glued
+# to its keyword, `for@rows`, and `break@rows` / `next@rows` then name that loop, past the
+# loops inside it (RFC 0007). The label lives in the loop's body and stops at a function:
+# a closure passed to `each` runs whenever `each` calls it, so it cannot leave a loop
+# around the call.
+#
+#   for@rows r in grid { grid.each { break@rows } }
+#   # syntax: '@rows' labels a loop outside this function; a closure or 'fn' cannot break it
+
+fn show(label, v) { println("${label.ljust(36)}→ ${v.inspect}") }
+
+println("=== finding a cell ===")
+println("")
+
+grid = [[3, 8, 1, 9], [4, 0, 6, 2], [7, 5, 0, 8]]
+
+# The value of `break@rows` is the value of the whole outer loop.
+first_zero = for@rows r in 0..<grid.len {
+    for c in 0..<grid[r].len {
+        break@rows [r, c] if grid[r][c] == 0
+    }
+}
+show("the first zero", first_zero)
+
+# Without the label the same search needs a flag and a second test.
+found = nil
+for row in grid {
+    for v in row {
+        if v > 7 { found = v; break }
+    }
+    break if found != nil
+}
+show("the first cell over 7, with a flag", found)
+
+over7 = for@rows row in grid {
+    for v in row { break@rows v if v > 7 }
+}
+show("the same, with a label", over7)
+
+println("")
+println("=== skipping a record with a bad field ===")
+println("")
+
+csv = ["alice,30,berlin", "bob,,paris", "carol,41,", "dave,25,oslo"]
+kept = []
+for@line line in csv {
+    fields = line.split(",")
+    for f in fields {
+        next@line if f.empty
+    }
+    kept.push(fields[0])
+}
+show("records with every field", kept)
+
+println("")
+println("=== a pair that adds up ===")
+println("")
+
+prices = [12, 31, 7, 26, 18]
+budget = 44
+pair = for@a i in 0..<prices.len {
+    for j in (i + 1)..<prices.len {
+        break@a [prices[i], prices[j]] if prices[i] + prices[j] == budget
+    }
+}
+show("two prices adding up to ${budget}", pair)
+
+println("")
+println("=== a while that gives up from inside ===")
+println("")
+
+attempts = []
+tries = 0
+result = while@retry tries < 5 {
+    tries += 1
+    for step in ["connect", "send", "ack"] {
+        attempts.push("${tries}:${step}")
+        # The first try fails at "send", so the rest of that try is skipped.
+        next@retry if tries == 1 && step == "send"
+        break@retry "ok after ${tries}" if step == "ack"
+    }
+}
+show("attempts", attempts)
+show("result", result)
+
+println("")
+println("=== ensure runs on the way out ===")
+println("")
+
+closed = 0
+for@files name in ["a.txt", "b.txt", "c.txt"] {
+    try {
+        for line in ["header", "STOP", "body"] {
+            next@files if line == "STOP"
+        }
+    } ensure {
+        closed += 1
+    }
+}
+show("files closed", closed)

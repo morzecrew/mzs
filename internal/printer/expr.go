@@ -157,15 +157,23 @@ func (p *printer) whileExpr(x *ast.WhileExpr, ind int) {
 		p.writeExpr(x.Cond, ind)
 		return
 	}
-	p.w("while ")
+	p.w("while" + label(x.Label) + " ")
 	p.writeExpr(x.Cond, ind)
 	p.w(" ")
 	p.writeBlock(x.Body, ind)
 }
 
+// label spells a loop label as it follows its keyword, glued to it (RFC 0007).
+func label(name string) string {
+	if name == "" {
+		return ""
+	}
+	return "@" + name
+}
+
 func (p *printer) forExpr(x *ast.ForExpr, ind int) {
 	vars, _ := p.loopVars(x)
-	p.w("for " + vars)
+	p.w("for" + label(x.Label) + " " + vars)
 	// A pattern written from its source text carries its comments with it.
 	for _, pat := range []ast.Expr{x.KeyPat, x.ValPat} {
 		if pat != nil {

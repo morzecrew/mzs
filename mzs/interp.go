@@ -300,6 +300,11 @@ type compiler struct {
 	// fnDepth counts the function bodies being compiled. A variable is a local only in
 	// one; at file scope a name is the program's, and a one-liner's `x = 1` is not dead.
 	fnDepth int
+	// labels are the loop labels in force, innermost last, and funcs counts every
+	// function the compile is inside, a parameter default included, so a label knows
+	// which function it was declared in (RFC 0007).
+	labels []loopLabel
+	funcs  int
 	// trackTargets is set while a destructuring assignment's pattern is bound, so the
 	// names it creates become unused-variable candidates (a `for` pattern's do not).
 	trackTargets bool
@@ -2144,9 +2149,11 @@ func (c *compiler) stmt(s ast.Stmt) ast.Stmt {
 		n.X = c.expr(n.X)
 		return n
 	case *ast.BreakStmt:
+		c.useLabel(n.Label, n.LabelPos, "break")
 		n.X = c.expr(n.X)
 		return n
 	case *ast.NextStmt:
+		c.useLabel(n.Label, n.LabelPos, "next")
 		n.X = c.expr(n.X)
 		return n
 	case *ast.IncludeDecl:
@@ -2180,6 +2187,71 @@ func (c *compiler) stmt(s ast.Stmt) ast.Stmt {
 		return &ast.ExprStmt{X: x}
 	}
 	return s
+}
+
+// loopLabel is one `@name` on a `for` or `while` whose body is being compiled.
+type loopLabel struct {
+	name string
+	pos  token.Pos
+	fn   int // compiler.funcs where the loop stands
+	used bool
+}
+
+// openLabel puts a loop's label in force for its body. A label the same function already
+// has in force is refused: `break@x` would have two loops to mean. One outside a closure
+// is out of reach anyway, so the closure may reuse it.
+func (c *compiler) openLabel(name string, pos token.Pos) {
+	if name == "" {
+		return
+	}
+	for _, l := range c.labels {
+		if l.name == name && l.fn == c.funcs {
+			c.syntaxErrorf(pos, "label '@%s' is already in use at %d:%d", name, l.pos.Line, l.pos.Col)
+			break
+		}
+	}
+	c.labels = append(c.labels, loopLabel{name: name, pos: pos, fn: c.funcs})
+}
+
+// closeLabel takes a loop's label out of force when its body ends, and warns about one
+// no `break` or `next` named.
+func (c *compiler) closeLabel(name string) {
+	if name == "" {
+		return
+	}
+	l := c.labels[len(c.labels)-1]
+	c.labels = c.labels[:len(c.labels)-1]
+	if !l.used {
+		c.warnAt(l.pos, "unused-label", "label '@%s' is never used", name)
+	}
+}
+
+// useLabel resolves the label of a `break@x` or `next@x` to the innermost loop carrying
+// it. A loop outside the function the statement is in cannot be left from inside it: a
+// closure runs whenever its callee calls it, perhaps after the loop is over, which is
+// the rule an unlabelled `break` follows too (§8.10).
+func (c *compiler) useLabel(name string, pos token.Pos, kw string) {
+	if name == "" {
+		return
+	}
+	for i := len(c.labels) - 1; i >= 0; i-- {
+		l := &c.labels[i]
+		if l.name != name {
+			continue
+		}
+		if l.fn != c.funcs {
+			l.used = true
+			verb := "break it"
+			if kw == "next" {
+				verb = "start its next iteration"
+			}
+			c.syntaxErrorf(pos, "'@%s' labels a loop outside this function; a closure or 'fn' cannot %s", name, verb)
+			return
+		}
+		l.used = true
+		return
+	}
+	c.syntaxErrorf(pos, "no enclosing loop is labelled '@%s'", name)
 }
 
 // fnName binds a `fn` declaration's name where it is compiled. Like `=`, it writes the
@@ -2269,6 +2341,8 @@ func (c *compiler) blockValued(b *ast.BlockStmt, valued bool) {
 // is set for a closure literal, whose unused parameter is one of §17's warnings — a named
 // `fn` is an interface and may legitimately ignore an argument.
 func (c *compiler) funcScope(params []ast.Param, body *ast.BlockStmt, warnUnused bool, kind resolve.Kind) {
+	c.funcs++
+	defer func() { c.funcs-- }()
 	c.push()
 	if c.scope.rs != nil {
 		c.scope.rs.Func = true
@@ -2517,7 +2591,9 @@ func (c *compiler) expr(x ast.Expr) ast.Expr {
 		n.Cond = c.expr(n.Cond)
 		// A loop's value is never its body's last statement — `while` gives nil and
 		// `for` its iterable — so an assignment there is not a result.
+		c.openLabel(n.Label, n.LabelPos)
 		c.blockValued(n.Body, false)
+		c.closeLabel(n.Label)
 		return n
 	case *ast.ForExpr:
 		n.Iter = c.expr(n.Iter)
@@ -2533,10 +2609,12 @@ func (c *compiler) expr(x ast.Expr) ast.Expr {
 		c.targets(n.KeyPat, token.DECLARE)
 		c.targets(n.ValPat, token.DECLARE)
 		c.trackTargets, c.loopHeader = prev, prevHeader
+		c.openLabel(n.Label, n.LabelPos)
 		if n.Body != nil {
 			c.stmtsValued(n.Body.Stmts, false)
 			n.Body.FrameSize = c.scope.size
 		}
+		c.closeLabel(n.Label)
 		c.warnUnusedVars()
 		c.pop()
 		return n

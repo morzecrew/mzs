@@ -81,6 +81,10 @@ func TestWarningCodes(t *testing.T) {
 		{"a default dict is not empty-else", "r = try 1 else {}\nr", nil},
 		{"empty ensure", "try { 1 } else { 0 } ensure { }", []string{"1:empty-ensure"}},
 		{"the old warnings have codes too", "[1].each { (x) -> 1 }", []string{"1:unused-parameter"}},
+		{"a label nobody names", "for@a i in [1] {\n  i\n}", []string{"1:unused-label"}},
+		{"a label a break names", "for@a i in [1] {\n  for j in [2] { break@a }\n}", nil},
+		{"a label only a next names", "while@a false {\n  next@a\n}", []string{"1:constant-condition"}},
+		{"a closure's plain break does not use the label", "for@a i in [1] { [1].each { break } }", []string{"1:unused-label"}},
 		{"assign in condition", "x = 1\nif x = 2 { 1 }", []string{"2:assign-in-condition"}},
 	}
 	for _, tt := range cases {
