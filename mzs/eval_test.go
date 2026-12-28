@@ -1892,10 +1892,14 @@ func TestProgramCacheContract(t *testing.T) {
 	})
 }
 
-// TestRuneSlice is the rune-counted substring behind a string slice: it walks the string
-// for byte offsets instead of building a rune buffer as wide as the receiver, and a string
-// that is not valid UTF-8 still turns each bad byte into U+FFFD.
+// TestRuneSlice is the rune-counted substring behind a string slice: runeSpan walks the
+// string for byte offsets instead of building a rune buffer as wide as the receiver, and
+// lossy turns each byte that is not valid UTF-8 into U+FFFD, as a rune decode does.
 func TestRuneSlice(t *testing.T) {
+	cut := func(s string, start, end int) string {
+		lo, hi := runeSpan(s, start, end)
+		return lossy(s[lo:hi])
+	}
 	tests := []struct {
 		s          string
 		start, end int
@@ -1911,28 +1915,60 @@ func TestRuneSlice(t *testing.T) {
 		{"\xe2\x82xé\xff", 1, 4, "\ufffdxé"},
 	}
 	for _, tt := range tests {
-		if got := runeSlice(tt.s, tt.start, tt.end); got != tt.want {
-			t.Errorf("runeSlice(%q, %d, %d) = %q, want %q", tt.s, tt.start, tt.end, got, tt.want)
+		if got := cut(tt.s, tt.start, tt.end); got != tt.want {
+			t.Errorf("cut(%q, %d, %d) = %q, want %q", tt.s, tt.start, tt.end, got, tt.want)
+		}
+		if got, want := lossyLen(tt.s), len(lossy(tt.s)); got != want {
+			t.Errorf("lossyLen(%q) = %d, want %d", tt.s, got, want)
 		}
 	}
 	big := strings.Repeat("ж", 1_000_000)
-	if n := testing.AllocsPerRun(10, func() { _ = runeSlice(big, 999_990, 1_000_000) }); n != 0 {
-		t.Errorf("runeSlice of a valid string allocated %v times, want 0", n)
+	if n := testing.AllocsPerRun(10, func() { _, _ = runeSpan(big, 999_990, 1_000_000) }); n != 0 {
+		t.Errorf("runeSpan allocated %v times, want 0", n)
 	}
-	// An invalid receiver decodes only the selection: its bytes, not a rune per
-	// receiver byte, so an 11-rune slice of a large invalid string stays small.
+	// An invalid receiver decodes only the selection, so an 11-rune slice of a large
+	// invalid string stays small.
 	bad := big + "\xff"
 	for _, tt := range [][2]int{{999_990, 1_000_001}, {0, 10}} {
 		want := string([]rune(bad)[tt[0]:tt[1]])
-		if got := runeSlice(bad, tt[0], tt[1]); got != want {
-			t.Errorf("runeSlice(bad, %d, %d) = %q, want %q", tt[0], tt[1], got, want)
+		if got := cut(bad, tt[0], tt[1]); got != want {
+			t.Errorf("cut(bad, %d, %d) = %q, want %q", tt[0], tt[1], got, want)
 		}
 	}
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	_ = runeSlice(bad, 999_990, 1_000_001)
+	_ = cut(bad, 999_990, 1_000_001)
 	runtime.ReadMemStats(&after)
 	if grew := after.TotalAlloc - before.TotalAlloc; grew > 4096 {
-		t.Errorf("runeSlice of an invalid string allocated %d bytes, want only the selection", grew)
+		t.Errorf("a cut of an invalid string allocated %d bytes, want only the selection", grew)
+	}
+}
+
+// A proper string slice is a new string, so MaxStringBytes refuses one too long before
+// it is made, counting each invalid byte at the three bytes of its U+FFFD; an empty or
+// whole selection makes nothing and is never refused.
+func TestStringSliceIsCheckedBeforeItIsMade(t *testing.T) {
+	o := DefaultOptions()
+	o.MaxStringBytes = 10
+	in := New(o)
+	run := func(src string, s string) (Value, error) {
+		return in.Eval(context.Background(), src, map[string]Value{"s": Str(s)})
+	}
+	for _, src := range []string{`$s[1..]`, `$s[..-2]`, `$s[0..10]`, `$s[1, 11]`} {
+		if _, err := run(src, strings.Repeat("a", 20)); err == nil || !strings.Contains(err.Error(), "string too large") {
+			t.Errorf("%s of 20 bytes: err = %v, want the string limit", src, err)
+		}
+	}
+	for _, src := range []string{`$s[0..]`, `$s[..-1]`, `$s[25..]`, `$s[0..9].len`} {
+		if _, err := run(src, strings.Repeat("a", 20)); err != nil {
+			t.Errorf("%s: %v, want no refusal", src, err)
+		}
+	}
+	// Four invalid bytes are four bytes in the receiver but twelve once decoded.
+	if _, err := run(`$s[0..3]`, "\xff\xff\xff\xff"); err == nil || !strings.Contains(err.Error(), "string too large") {
+		t.Errorf("a decoded invalid cut: err = %v, want the string limit", err)
+	}
+	if v, err := run(`$s[0..2]`, "\xff\xff\xff\xff"); err != nil || v.Str() != "\ufffd\ufffd\ufffd" {
+		t.Errorf("three decoded invalid bytes = %v, %v, want three U+FFFD", v, err)
 	}
 }

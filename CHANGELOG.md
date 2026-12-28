@@ -60,7 +60,9 @@ resolved after, which no program can have wanted:
 - Slicing a String no longer decodes the whole receiver into a rune buffer: an empty
   selection allocates nothing, and a non-empty one finds its byte offsets by walking the
   string. A proper slice copies its bytes, as every other cut does (RFC 0011), so it never
-  keeps a larger receiver alive behind the memory budget's back.
+  keeps a larger receiver alive behind the memory budget's back, and the copy is checked
+  against `Options.MaxStringBytes` and charged to the memory budget before it is made
+  (an invalid byte counts as the three bytes of its U+FFFD).
 - A slice's receiver stays counted by the memory budget while the copy is charged, so a
   temporary array and its full copy cannot together exceed `Options.MaxMemory`. A
   compound assignment such as `xs[0..-1] ??= v` keeps its receiver, its subscript and the

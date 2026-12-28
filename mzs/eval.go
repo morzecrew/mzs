@@ -1993,16 +1993,14 @@ func (e ev) rangeSlice(recv Value, lo, hi int64, excl, loOpen, hiOpen bool) (Val
 	return e.slice(recv, int(lo), int(max(hi-lo+1, 0)))
 }
 
-// runeSlice is s[start:end] counted in runes, with 0 <= start <= end <= the rune count.
-// It walks s for the byte offsets of the two runes, so no rune buffer as wide as s is
-// built. Only the selected bytes are decoded when they are not valid UTF-8, which turns
-// each bad byte into U+FFFD as a whole-string decode would: a cut falls on a rune
-// boundary, and decoding never looks back across one.
-func runeSlice(s string, start, end int) string {
+// runeSpan is the byte range of runes [start, end) of s, with 0 <= start <= end <= the
+// rune count. It walks s for the two offsets, so no rune buffer as wide as s is built.
+func runeSpan(s string, start, end int) (lo, hi int) {
 	if start == end {
-		return ""
+		return 0, 0
 	}
-	lo, hi, i := len(s), len(s), 0
+	lo, hi = len(s), len(s)
+	i := 0
 	for off := range s {
 		if i == start {
 			lo = off
@@ -2013,10 +2011,52 @@ func runeSlice(s string, start, end int) string {
 		}
 		i++
 	}
-	if sub := s[lo:hi]; utf8.ValidString(sub) {
-		return sub
+	return lo, hi
+}
+
+// lossyLen is the length of b once each byte that is not valid UTF-8 becomes U+FFFD, as
+// decoding it to runes does: what a cut of b will hold.
+func lossyLen(b string) int {
+	n := 0
+	for _, r := range b {
+		n += utf8.RuneLen(r)
 	}
-	return string([]rune(s[lo:hi]))
+	return n
+}
+
+// lossy is b with each byte that is not valid UTF-8 turned into U+FFFD, built at its
+// final size without a rune buffer.
+func lossy(b string) string {
+	var sb strings.Builder
+	sb.Grow(lossyLen(b))
+	for _, r := range b {
+		sb.WriteRune(r)
+	}
+	return sb.String()
+}
+
+// sliceStr is runes [start, end) of s as a value that owns its bytes (RFC 0011). A proper
+// cut is a new string, so it is checked and charged as one before it is made: an empty or
+// whole selection is shared and costs nothing, and a cut of invalid UTF-8 is charged at
+// its decoded size, since each bad byte becomes a three-byte U+FFFD.
+func (e ev) sliceStr(s string, start, end int) (Value, error) {
+	lo, hi := runeSpan(s, start, end)
+	sub := s[lo:hi]
+	valid := utf8.ValidString(sub)
+	if valid && (len(sub) == 0 || len(sub) == len(s)) {
+		return Str(sub), nil
+	}
+	n := len(sub)
+	if !valid {
+		n = lossyLen(sub)
+	}
+	if err := e.rs.allocString(n); err != nil {
+		return Nil(), err
+	}
+	if valid {
+		return Str(strings.Clone(sub)), nil
+	}
+	return Str(lossy(sub)), nil
 }
 
 // slice is `x[i, n]`: n runes of a String or n elements of an Array. A negative count
@@ -2033,8 +2073,7 @@ func (e ev) slice(recv Value, start, count int) (Value, error) {
 	count = min(count, n-start)
 	end := start + count
 	if recv.Kind() == KString {
-		// A proper slice owns its bytes, so the walk charges what it holds (RFC 0011).
-		return Str(ownStr(runeSlice(recv.Str(), start, end), recv.Str())), nil
+		return e.sliceStr(recv.Str(), start, end)
 	}
 	if err := e.rs.allocCollection(end-start, end-start); err != nil {
 		return Nil(), err
