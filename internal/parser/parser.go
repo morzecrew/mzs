@@ -2955,15 +2955,12 @@ func (p *parser) checkRegexEquality(op token.Kind, pos token.Pos, l, r ast.Expr)
 
 func isRegexLit(e ast.Expr) bool { _, ok := e.(*ast.RegexLit); return ok }
 
-// checkRangeTrailer is §4.5 rule 2: `0..5.map { … }` formally means `0..(5.map { … })`,
-// so a numeric literal carrying a trailer on the right of a range is rejected. The
-// restriction is deliberately narrow — `0..xs.len` and `0..n.abs` mean what they say.
 // endsOperand says the current token cannot begin the right operand of a binary
-// operator: a closing bracket, a separator, the end of the line or file, or the `{` that
-// closes a control-flow header (§3.11).
+// operator: a closing bracket, a separator (`,`, `;`, a ternary's `:`), the end of the
+// line or file, or the `{` that closes a control-flow header (§3.11).
 func (p *parser) endsOperand() bool {
 	switch p.kind() {
-	case token.RBRACKET, token.RPAREN, token.RBRACE, token.COMMA, token.NEWLINE, token.EOF:
+	case token.RBRACKET, token.RPAREN, token.RBRACE, token.COMMA, token.SEMI, token.COLON, token.NEWLINE, token.EOF:
 		return true
 	case token.LBRACE:
 		// A dict operand (§3.12) is still an operand in a header, as braceDict reads it:
@@ -2986,6 +2983,9 @@ func (p *parser) endsOperand() bool {
 	return false
 }
 
+// checkRangeTrailer is §4.5 rule 2: `0..5.map { … }` formally means `0..(5.map { … })`,
+// so a numeric literal carrying a trailer on the right of a range is rejected. The
+// restriction is deliberately narrow — `0..xs.len` and `0..n.abs` mean what they say.
 func (p *parser) checkRangeTrailer(rng *ast.RangeExpr) {
 	x, trailers := rng.Hi, 0
 	for {

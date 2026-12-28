@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -1905,6 +1906,9 @@ func TestRuneSlice(t *testing.T) {
 		{"привет", 0, 0, ""},
 		{"привет", 6, 6, ""},
 		{"a\xffb", 1, 3, "\ufffdb"},
+		{"\xe2\x82xé\xff", 0, 2, "\ufffd\ufffd"},
+		{"\xe2\x82xé\xff", 3, 5, "é\ufffd"},
+		{"\xe2\x82xé\xff", 1, 4, "\ufffdxé"},
 	}
 	for _, tt := range tests {
 		if got := runeSlice(tt.s, tt.start, tt.end); got != tt.want {
@@ -1914,5 +1918,21 @@ func TestRuneSlice(t *testing.T) {
 	big := strings.Repeat("ж", 1_000_000)
 	if n := testing.AllocsPerRun(10, func() { _ = runeSlice(big, 999_990, 1_000_000) }); n != 0 {
 		t.Errorf("runeSlice of a valid string allocated %v times, want 0", n)
+	}
+	// An invalid receiver decodes only the selection: its bytes, not a rune per
+	// receiver byte, so a 10-rune slice of a large invalid string stays small.
+	bad := big + "\xff"
+	for _, tt := range [][2]int{{999_990, 1_000_001}, {0, 10}} {
+		want := string([]rune(bad)[tt[0]:tt[1]])
+		if got := runeSlice(bad, tt[0], tt[1]); got != want {
+			t.Errorf("runeSlice(bad, %d, %d) = %q, want %q", tt[0], tt[1], got, want)
+		}
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_ = runeSlice(bad, 999_990, 1_000_001)
+	runtime.ReadMemStats(&after)
+	if grew := after.TotalAlloc - before.TotalAlloc; grew > 4096 {
+		t.Errorf("runeSlice of an invalid string allocated %d bytes, want only the selection", grew)
 	}
 }

@@ -1985,15 +1985,13 @@ func (e ev) rangeSlice(recv Value, lo, hi int64, excl, loOpen, hiOpen bool) (Val
 }
 
 // runeSlice is s[start:end] counted in runes, with 0 <= start <= end <= the rune count.
-// It finds the byte offsets by walking s, so no rune buffer as wide as s is built; a
-// string that is not valid UTF-8 keeps the decoding path, which turns each bad byte into
-// U+FFFD as it always has.
+// It walks s for the byte offsets of the two runes, so no rune buffer as wide as s is
+// built. Only the selected bytes are decoded when they are not valid UTF-8, which turns
+// each bad byte into U+FFFD as a whole-string decode would: a cut falls on a rune
+// boundary, and decoding never looks back across one.
 func runeSlice(s string, start, end int) string {
 	if start == end {
 		return ""
-	}
-	if !utf8.ValidString(s) {
-		return string([]rune(s)[start:end])
 	}
 	lo, hi, i := len(s), len(s), 0
 	for off := range s {
@@ -2006,7 +2004,10 @@ func runeSlice(s string, start, end int) string {
 		}
 		i++
 	}
-	return s[lo:hi]
+	if sub := s[lo:hi]; utf8.ValidString(sub) {
+		return sub
+	}
+	return string([]rune(s[lo:hi]))
 }
 
 // slice is `x[i, n]`: n runes of a String or n elements of an Array. A negative count
